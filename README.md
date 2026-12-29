@@ -99,6 +99,8 @@ Set these in `.env` (see [.env.example](.env.example) and [docs/CONFIGURATION.md
 | `AZURE_CONTENT_SAFETY_KEY` | Azure AI Content Safety key (benchmarking) | No | — |
 | `AZURE_CONTENT_SAFETY_ENDPOINT` | Azure AI Content Safety endpoint (benchmarking) | No | — |
 | `APP_PORT` | Application port | No | `9000` |
+| `APP_HOST` | Address the server listens on. The container sets `0.0.0.0` | No | `127.0.0.1` |
+| `FLASK_DEBUG` | Set `1` for the Flask debugger and reloader. For your own machine only | No | `0` |
 | `CORS_ORIGINS` | Allowed origins for `/api/*` (comma-separated or `*`) | No | `*` |
 | `RATE_LIMIT_DAILY` | Requests/day per IP | No | `1000000` |
 | `RATE_LIMIT_HOURLY` | Requests/hour per IP | No | `100000` |

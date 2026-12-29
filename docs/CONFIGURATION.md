@@ -28,6 +28,8 @@ All application settings can be configured via environment variables in the `.en
 | Variable | Description | Default | Required |
 |----------|-------------|---------|----------|
 | `APP_PORT` | Application port number | `9000` | No |
+| `APP_HOST` | Address the server listens on. The container sets `0.0.0.0` | `127.0.0.1` | No |
+| `FLASK_DEBUG` | Set `1` for the Flask debugger and reloader. For your own machine only | `0` | No |
 | `LOGS_DIR` | Log file directory | `logs` | No |
 | `LOG_FILENAME` | Log file name | `application.log` | No |
 

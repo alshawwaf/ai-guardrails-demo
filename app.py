@@ -2612,4 +2612,8 @@ def benchmark_stats():
 
 if __name__ == "__main__":
     port = int(os.getenv("APP_PORT", 9000))
-    app.run(debug=True, host="0.0.0.0", port=port)
+    # The Flask debugger runs any code sent to it, so it is off unless asked for,
+    # and without APP_HOST the server only answers on this machine.
+    host = os.getenv("APP_HOST", "127.0.0.1")
+    debug = os.getenv("FLASK_DEBUG", "0").strip().lower() in ("1", "true", "yes", "on")
+    app.run(debug=debug, host=host, port=port)

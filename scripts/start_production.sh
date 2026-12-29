@@ -21,4 +21,6 @@ GUNICORN_BIND=${GUNICORN_BIND:-0.0.0.0:9000}
 #     --error-logfile - \
 #     app:app
 
+# Inside the container the app must answer on all interfaces, or Docker cannot reach it
+export APP_HOST="${APP_HOST:-0.0.0.0}"
 exec python app.py
