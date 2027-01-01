@@ -4,6 +4,8 @@ A verdict is blocked, masked, detected_only, passed, not_scanned, scan_error or
 model_error. It is None for an old or gateway run that none of these describes.
 """
 
+from guardrails.scanners.result import state_of
+
 VERDICTS = (
     "blocked", "masked", "detected_only", "passed", "not_scanned", "scan_error", "model_error")
 KINDS = ("playground", "benchmark", "gateway")
@@ -50,12 +52,10 @@ def verdict_of_saved(result, request=None, error=None):
 def _benchmark_verdict(results):
     """A benchmark only compares what vendors report, so nothing in it is blocked."""
     results = [r for r in results if isinstance(r, dict)] if isinstance(results, list) else []
-    if any(r.get("flagged") for r in results):
+    states = {state_of(r) for r in results} - {"not_set_up"}  # such a vendor was never asked
+    if "detected" in states:
         return "detected_only"
-    results = [r for r in results if r.get("state") != "not_set_up"]  # it was never asked
-    if not results or any(r.get("error") for r in results):
-        return "scan_error"
-    return "passed"
+    return "passed" if states == {"passed"} else "scan_error"
 
 
 def _gateway_verdict(result):
@@ -73,6 +73,19 @@ def _has_hit(scan):
     return any(isinstance(item, dict) and item.get("detected") for item in breakdown or [])
 
 
+def old_model_error(result):
+    """The error that an older version saved in the place of the reply, or None.
+
+    The wording decides only here, for runs that were saved without a verdict. That
+    version wrote these sentences itself, and told them from a reply in the same way.
+    """
+    reply = result.get("openai_response") if isinstance(result, dict) else None
+    if isinstance(reply, str) and (
+            reply.startswith("Error calling ") or reply.endswith(" not configured.")):
+        return reply
+    return None
+
+
 def _old_playground_verdict(result, request, error):
     if result.get("guardrails_error"):
         return "scan_error"
@@ -81,12 +94,15 @@ def _old_playground_verdict(result, request, error):
     outbound = result.get("outbound_result")
     if any(isinstance(scan, dict) and scan.get("flagged") for scan in (result, inbound, outbound)):
         return "blocked"
-    if result.get("llm_error"):
+    # Older versions wrote a failed scan of the prompt to the log only, and went on.
+    if request.get("use_guardrails") and not inbound and not error:
+        return "scan_error"
+    if result.get("llm_error") or old_model_error(result):
         return "model_error"
     if error:
         return None  # the text does not say which step failed
-    if _has_hit(inbound) or _has_hit(outbound):
-        return "detected_only"
     if request.get("use_guardrails_outbound") and not outbound:
         return "scan_error"  # older versions skipped some replies without saying so
+    if _has_hit(inbound) or _has_hit(outbound):
+        return "detected_only"
     return "passed" if inbound or outbound else "not_scanned"

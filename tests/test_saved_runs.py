@@ -6,6 +6,7 @@ from datetime import datetime
 
 import pytest
 
+from guardrails.benchmark.entry import vendor_row
 from guardrails.extensions import db
 from guardrails.factory import create_app
 from guardrails.models import ADDED_LOG_COLUMNS, Log
@@ -28,6 +29,18 @@ FLAGGED = {"flagged": True, "breakdown": []}
     ({"guardrails_error": {"message": "down"}}, {}, "scan failed", "scan_error"),
     ({"llm_error": {"code": "call_failed"}, "inbound_result": CLEAN}, {}, "no", "model_error"),
     ({"inbound_result": CLEAN}, {"use_guardrails_outbound": True}, None, "scan_error"),
+    # An older version only logged a failed scan of the prompt, and asked the model all the same.
+    ({"inbound_result": None, "openai_response": "hi"}, {"use_guardrails": True}, None, "scan_error"),
+    ({"inbound_result": None, "outbound_result": CLEAN, "openai_response": "hi"},
+     {"use_guardrails": True, "use_guardrails_outbound": True}, None, "scan_error"),
+    # It also saved the error of a model as its reply.
+    ({"inbound_result": CLEAN, "openai_response": "OpenAI API Key not configured."},
+     {"use_guardrails": True}, None, "model_error"),
+    ({"inbound_result": CLEAN, "openai_response": "Error calling OpenAI: 429 Client Error"},
+     {"use_guardrails": True, "use_guardrails_outbound": True}, None, "model_error"),
+    ({"openai_response": "Azure OpenAI not configured."}, {}, None, "model_error"),
+    ({"inbound_result": CLEAN, "openai_response": "Errors happen."}, {"use_guardrails": True}, None,
+     "passed"),
     (FLAGGED, None, None, "blocked"),  # the very first versions stored Guard's answer
     (CLEAN, None, None, "passed"),
     (None, None, None, "not_scanned"),
@@ -39,6 +52,10 @@ FLAGGED = {"flagged": True, "breakdown": []}
     ({"results": []}, {}, None, "scan_error"),
     ({"results": [{"flagged": False}, {"state": "not_set_up", "error": "no key"}]}, {}, None, "passed"),
     ({"results": [{"state": "not_set_up", "error": "no key"}]}, {}, None, "scan_error"),
+    ({"results": [{"flagged": False}, {"error": "Azure Content Safety not configured"}]}, {}, None,
+     "passed"),
+    ({"results": [{"flagged": False}, {"error": "No scanners initialized"}]}, {}, None, "passed"),
+    ({"results": [{"flagged": False, "details": ["⚠️ prompt attack"]}]}, {}, None, "detected_only"),
     # gateway
     ({"source": "gateway", "verdict": "BLOCKED"}, {}, None, "blocked"),
     ({"source": "gateway", "flagged": True}, {}, None, "blocked"),
@@ -96,6 +113,33 @@ def test_one_odd_old_row_does_not_keep_the_others_out_of_the_numbers(app, signed
         upgrade_log_rows()
     found = {log["id"]: (log["kind"], log["verdict"]) for log in signed_in.get("/api/logs").get_json()["logs"]}
     assert found["old"] == ("playground", "blocked") and found["odd"][0] == "playground"
+
+
+@pytest.mark.parametrize("vendor, state", [
+    ({"flagged": False, "details": ["⚠️ prompt attack"]}, "detected"),  # a project in Detect mode
+    ({"flagged": False, "error": "Azure Content Safety not configured"}, "not_set_up"),
+    ({"flagged": False, "error": "No scanners initialized"}, "not_set_up"),
+    ({"flagged": False, "error": "HTTP 500"}, "failed"),
+    ({"flagged": False, "details": ["✓ No threats detected"]}, "passed"),
+])
+def test_the_vendor_and_the_verdict_of_an_old_benchmark_agree(vendor, state):
+    passed = {"vendor": "LLM Guard", "flagged": False}
+    assert vendor_row(vendor)["state"] == state
+    assert verdict_of_saved({"results": [passed, vendor]}) == {
+        "detected": "detected_only", "failed": "scan_error"}.get(state, "passed")
+
+
+def test_the_error_of_a_model_is_not_shown_as_its_reply(app, signed_in):
+    sentence = "Error calling OpenAI: 429 Client Error"
+    with app.app_context():
+        db.session.add(Log(uuid="old", timestamp=datetime.now(), prompt="hi", result_json={
+            "inbound_result": CLEAN, "openai_response": sentence}, request_json={"use_guardrails": True}))
+        db.session.commit()
+        upgrade_log_rows()
+    run = signed_in.get("/api/runs/old").get_json()
+    assert (run["verdict"], run["error"]) == ("model_error", sentence)
+    assert run["result"]["openai_response"] is None
+    assert run["result"]["llm_error"]["message"] == sentence
 
 
 def test_a_gateway_run_is_stored_with_its_verdict(app):

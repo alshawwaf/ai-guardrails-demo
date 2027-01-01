@@ -7,11 +7,11 @@ import logging
 
 from sqlalchemy import inspect
 
-from guardrails.benchmark.entry import detections_of
 from guardrails.extensions import db
 from guardrails.models import ADDED_LOG_COLUMNS, Log
+from guardrails.scanners.result import detections_of
 from guardrails.textsafe import clean_log_text
-from guardrails.verdicts import kind_of_saved, verdict_of_saved
+from guardrails.verdicts import kind_of_saved, old_model_error, verdict_of_saved
 
 ROWS_AT_A_TIME = 200
 
@@ -58,6 +58,12 @@ def _fill(row):
     except (AttributeError, TypeError):
         # No verdict is shown as unknown. One such row must not stop all the others.
         logging.warning("Run %s has an unknown format; it gets no verdict", clean_log_text(row.uuid, 40))
+    model_error = row.kind == "playground" and old_model_error(row.result_json)
+    if model_error:
+        # Shown as an error from now on. It was saved in the place of the reply.
+        row.result_json = {**row.result_json, "openai_response": None, "llm_error": {
+            "provider": None, "code": "call_failed", "message": model_error}}
+        row.error = row.error or model_error
     if row.kind == "benchmark":
         # Older versions stored passed checks and error texts as attack vectors too.
         try:

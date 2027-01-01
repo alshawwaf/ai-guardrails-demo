@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime
 
 from guardrails.scanners.registry import VENDORS
+from guardrails.scanners.result import detections_of, state_of
 
 
 def benchmark_log_entry(prompt, results, request_body):
@@ -29,18 +30,6 @@ def benchmark_log_entry(prompt, results, request_body):
     }
 
 
-def detections_of(result):
-    """What one vendor detected. Passed checks and error texts are not detections.
-
-    Scanners list them in "detections"; a caller of /api/benchmark/log that
-    leaves the field out marks them with a warning sign in "details".
-    """
-    if "detections" in result:
-        return result["detections"]
-    details = result.get("details") or []
-    return [d[len("⚠️ "):].split(": ")[0] for d in details if d.startswith("⚠️ ")]
-
-
 def vendor_row(result):
     """One vendor for the table on the page, also from a result of an older version."""
     seconds = result.get("execution_time")
@@ -50,7 +39,7 @@ def vendor_row(result):
     return {
         "vendor_id": result.get("vendor_id") or _id_of_old_name(result.get("vendor") or ""),
         "vendor": result.get("vendor") or "unknown",
-        "state": result.get("state") or _state_of_old(result),
+        "state": state_of(result),
         "error": result.get("error"),
         "ms": ms,
         "load_ms": result.get("load_ms"),
@@ -68,15 +57,6 @@ def _id_of_old_name(name):
         if part in name:
             return vendor_id
     return None
-
-
-def _state_of_old(result):
-    if result.get("flagged"):
-        return "detected"
-    error = str(result.get("error") or "")
-    if "not configured" in error.lower() or "not installed" in error:
-        return "not_set_up"
-    return "failed" if error else "passed"
 
 
 def is_incomplete(row):
