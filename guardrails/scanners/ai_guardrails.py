@@ -35,12 +35,28 @@ def setup_problem(config):
     return None if config["api_key"] else "AI Guardrails API key not configured"
 
 
-def kind_of_detector(name):
-    """The threat kind of a detector name such as "pii/email"."""
+def kind_of_detector(name, tool_definition=False):
+    """The threat kind of a detector name such as "pii/email".
+
+    The documentation describes the detectors for tool calls (Dangerous Deviation, Tool
+    Allow/Deny List) but not their names in an answer, so a part of the name decides.
+    """
+    if tool_definition:
+        return "tool_definition"
+    if name.endswith("/custom"):
+        return "custom_rule"
+    if "deviation" in name or name.startswith("tool"):
+        return "agent_action"
     return _KIND_OF_GROUP.get(name.split("/")[0], OTHER)
 
 
-def scan(messages, config):
+def detector_ran(detector, names):
+    """True when a detector, or the group it belongs to, is among the ``names`` that ran."""
+    group = detector.split("/")[0]
+    return any(name in (detector, group) or name.startswith(detector + "/") for name in names)
+
+
+def scan(messages, config, tools=()):
     """Scan the messages. ``flagged`` is also true for a hit in a Detect-mode project,
     where Guard itself never sets the flag: a benchmark compares what is detected."""
     problem = setup_problem(config)
@@ -48,7 +64,8 @@ def scan(messages, config):
         return not_set_up(empty_result(ID, NAME), problem)
     started = time.monotonic()
     try:
-        answer = screen(messages, config["api_key"], config["project_id"], url=config["url"])
+        answer = screen(messages, config["api_key"], config["project_id"], url=config["url"],
+                        tools=list(tools))
     except ScanError as exc:
         status = exc.details["status"]
         return failed(
@@ -80,18 +97,20 @@ def _details(answer, detections, flagged):
 
 
 def _checks(answer):
-    """One check per detector. It can run on several messages: the hit counts, and the
-    most confident level."""
+    """One check per detector, and one more for its look at the tool definitions. It can
+    run on several messages: the hit counts, and the most confident level."""
     by_type = {}
     for detection in answer.detectors:
-        best = by_type.get(detection.type)
+        place = (detection.type, detection.tool_id is not None)
+        best = by_type.get(place)
         rank = (not detection.detected, detection.level or "z")
         if best is None or rank < (not best.detected, best.level or "z"):
-            by_type[detection.type] = detection
+            by_type[place] = detection
     return [
         make_check(
-            name, kind_of_detector(name), "detected" if detection.detected else "clear",
+            name + (" in a tool definition" if in_tool else ""), kind_of_detector(name, in_tool),
+            "detected" if detection.detected else "clear",
             "Level %s" % detection.level if detection.level else "No level given",
             level=detection.level)
-        for name, detection in by_type.items()
+        for (name, in_tool), detection in by_type.items()
     ]

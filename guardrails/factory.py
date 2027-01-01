@@ -14,6 +14,8 @@ from guardrails.api.helpers import (
     answer_http_error,
     answer_unexpected_error,
 )
+from guardrails.batch import EXTENSION as BATCHES
+from guardrails.batch import Batches
 from guardrails.benchmark.jobs import EXTENSION, BenchmarkJobs
 from guardrails.config import (
     TRUSTED_PROXY_HOPS,
@@ -71,6 +73,7 @@ def create_app(config=None):
     ensure_sqlite_parent_dir(app.config["SQLALCHEMY_DATABASE_URI"])
     db.init_app(app)
     app.extensions[EXTENSION] = BenchmarkJobs(app)
+    app.extensions[BATCHES] = Batches(app)
     _add_routes(app)
     with app.app_context():
         _prepare_database()

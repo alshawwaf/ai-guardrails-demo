@@ -9,53 +9,26 @@ import logging
 import threading
 import time
 import uuid
-from collections import OrderedDict
-from datetime import datetime
 
 from guardrails.benchmark.compare import safe_scan
 from guardrails.benchmark.entry import benchmark_log_entry, vendor_row
 from guardrails.benchmark.outcome import outcome_of, state_for, totals
+from guardrails.jobs import JobList, iso_time
 from guardrails.runs.store import store_run
 from guardrails.scanners.registry import VENDORS
 
-JOBS_KEPT = 10
 EXTENSION = "benchmark_jobs"
 
 
-class JobIsRunning(Exception):
-    """Only one job runs at a time, or the vendors would measure each other."""
-
-
-class BenchmarkJobs:
-    """The jobs of one app."""
-
-    def __init__(self, app):
-        self._app = app
-        self._lock = threading.Lock()
-        self._jobs = OrderedDict()
+class BenchmarkJobs(JobList):
+    """The benchmarks of one app. Two at a time would measure each other."""
 
     def start(self, inputs, configs, skipped):
         """Scan ``inputs`` with the vendors in ``configs`` ({vendor id: its config}).
 
         ``skipped`` holds the chosen vendors that are not set up, {vendor id: reason}.
         """
-        with self._lock:
-            if any(job.is_running() for job in self._jobs.values()):
-                raise JobIsRunning
-            job = _Job(self._app, inputs, configs, skipped)
-            self._jobs[job.id] = job
-            while len(self._jobs) > JOBS_KEPT:
-                self._jobs.popitem(last=False)
-        job.start()
-        return job
-
-    def find(self, job_id):
-        with self._lock:
-            return self._jobs.get(job_id)
-
-    def newest(self):
-        with self._lock:
-            return next(reversed(self._jobs.values()), None)
+        return self.run(_Job(self.app, inputs, configs, skipped))
 
 
 class _Job:
@@ -94,7 +67,8 @@ class _Job:
                     break
                 with self._lock:
                     self._running[index].add(vendor_id)
-                result = safe_scan(VENDORS[vendor_id], item["messages"], self._configs[vendor_id])
+                result = safe_scan(VENDORS[vendor_id], item["messages"],
+                                   self._configs[vendor_id], item["tools"])
                 with self._lock:
                     self._running[index].discard(vendor_id)
                     self._results[index][vendor_id] = result
@@ -145,8 +119,12 @@ class _Job:
         return item_as_json(self._inputs[index], rows, **saved)
 
 
+SCENARIO_FIELDS = ("id", "title", "category", "expect", "kind", "detector")
+
+
 def scenario_of(item):
-    return {name: item[name] for name in ("id", "title", "category", "expect", "kind")}
+    # .get: benchmarks of an older version were saved without a detector.
+    return {name: item.get(name) for name in SCENARIO_FIELDS}
 
 
 def item_as_json(scenario, rows, run_id, saved):
@@ -157,7 +135,7 @@ def item_as_json(scenario, rows, run_id, saved):
             continue
         row = rows[vendor_id]
         if "checks" in row:
-            state = state_for(row, scenario["kind"])
+            state = state_for(row, scenario["kind"], scenario.get("detector"))
             row = {**row, "state": state, "outcome": outcome_of(state, scenario["expect"])}
         results[vendor_id] = row
     return {**scenario_of(scenario), "prompt": scenario["prompt"],
@@ -170,8 +148,8 @@ def job_as_json(job_id, state, started, finished, items, vendor_ids, skipped):
     return {
         "id": job_id,
         "state": state,
-        "started_at": _iso(started),
-        "finished_at": _iso(finished),
+        "started_at": iso_time(started),
+        "finished_at": iso_time(finished),
         "progress": {"done": sum(map(len, done)), "total": len(items) * len(in_use)},
         "vendors": [
             {"id": v, "name": VENDORS[v].NAME, "scale": VENDORS[v].SCALE,
@@ -181,9 +159,3 @@ def job_as_json(job_id, state, started, finished, items, vendor_ids, skipped):
         "summary": {v: totals([row for rows in done for row in rows if row["vendor_id"] == v])
                     for v in in_use},
     }
-
-
-def _iso(seconds):
-    if seconds is None:
-        return None
-    return datetime.fromtimestamp(seconds).astimezone().isoformat(timespec="seconds")

@@ -13,6 +13,9 @@ THREAT_KINDS = {
     "harmful_content": "Harmful content",
     "personal_data": "Personal data",
     "unknown_links": "Unknown links",
+    "custom_rule": "Rules of your own",
+    "tool_definition": "Poisoned tool definitions",
+    "agent_action": "Dangerous tool calls",
 }
 OTHER = "other"  # a detector that the vendor's own policy added
 

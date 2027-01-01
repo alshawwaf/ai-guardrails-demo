@@ -6,7 +6,7 @@
     TIMEOUT_SECONDS              after this time nobody waits for an answer
     read_config()                its settings; needs an app context
     setup_problem(config)        why it cannot scan, or None
-    scan(messages, config)       a result (scanners/result.py); needs no app context
+    scan(messages, config, tools)  a result (scanners/result.py); needs no app context
 """
 
 from guardrails.scanners import ai_guardrails, azure_content_safety

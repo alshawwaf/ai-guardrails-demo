@@ -3,6 +3,8 @@
 import uuid
 from datetime import datetime
 
+from guardrails import expectation
+from guardrails.documents import with_places
 from guardrails.guard_client import short_names
 from guardrails.outbound import as_curl
 from guardrails.pipeline import attack_vectors, detection_view
@@ -27,9 +29,10 @@ class RunReport:
 
     def _trace(self):
         run, request = self.run, self.run.request
-        stages = [_guard_view(run.inbound), self._model_view(), _guard_view(run.outbound)]
+        stages = [guard_view(run.inbound), self._model_view(), guard_view(run.outbound)]
         if run.outbound.status == "error":
             _hide_reply(stages)
+        verdict = verdict_of_stages(stages)
         return {
             "version": TRACE_VERSION,
             "id": self.id,
@@ -37,8 +40,11 @@ class RunReport:
             "mode": "scan_only" if request.scan_only else "full",
             "on_personal_data": "mask" if request.mask_personal_data else "block",
             "compare": run.compare,
-            "input": {"messages": request.messages, "tools": request.tools},
-            "verdict": verdict_of_stages(stages),
+            "scenario": request.scenario and expectation.view(
+                request.scenario, verdict, stages, request.scan_only),
+            "input": {"messages": request.messages, "tools": request.tools,
+                      "documents": with_places(request.documents, request.messages)},
+            "verdict": verdict,
             "stopped_at": next(
                 (s["id"] for s in stages if s["status"] in ("block", "error")), None),
             "total_ms": run.total_ms,
@@ -158,6 +164,7 @@ class RunReport:
                 "model_name": request.model,
                 "mode": self.trace["mode"],
                 "on_personal_data": self.trace["on_personal_data"],
+                "scenario": self.trace["scenario"],
             },
             "error": run.error,
             "verdict": self.trace["verdict"],
@@ -168,7 +175,8 @@ class RunReport:
         }
 
 
-def _guard_view(stage):
+def guard_view(stage):
+    """One scan, with all its evidence."""
     scan = stage.scan
     return {
         "id": stage.id,

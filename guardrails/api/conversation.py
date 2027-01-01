@@ -1,21 +1,26 @@
 """Read the conversation of an /api/analyze request.
 
 ``prompt`` is the short form: one user message. ``messages`` is a whole conversation in
-the shape of the OpenAI chat API, with tool calls and tool results.
+the shape of the OpenAI chat API, with tool calls and tool results. ``documents`` are texts
+the assistant reads for the user; they become tool results.
 """
 
 import json
 
 from guardrails.api.helpers import ApiError, read_prompt
 from guardrails.config import PROMPT_MAX_CHARS
+from guardrails.documents import READERS, as_messages, with_ids
 
 MESSAGES_MAX = 100
 TOOLS_MAX = 32
+DOCUMENTS_MAX = 5
+SEGMENTS_MAX = 50
 TEXT_ROLES = ("system", "developer", "user")
 
 
-def read_messages(data, allow_reply=False):
-    """The messages for the model, the system prompt first. ``allow_reply`` accepts a
+def read_messages(data, allow_reply=False, documents=()):
+    """The messages for the model, the system prompt first and the ``documents`` of
+    read_documents() last. ``allow_reply`` accepts a
     conversation that ends with the assistant: there is a reply to scan, but no question."""
     if data.get("messages") is None:
         messages = [{"role": "user", "content": read_prompt(data)}]
@@ -26,6 +31,13 @@ def read_messages(data, allow_reply=False):
         last_roles = ("user", "tool", "assistant") if allow_reply else ("user", "tool")
         if messages[-1]["role"] not in last_roles:
             raise ApiError("The last message must have the role " + " or ".join(last_roles))
+    if documents and messages[-1]["role"] != "user":
+        raise ApiError("documents need a user message in front of them")
+    used = {message.get("tool_call_id") for message in messages}
+    if any(document["tool_call_id"] in used for document in documents):
+        raise ApiError("messages already has a tool call with the id document_1, which is used "
+                       "for documents")
+    messages += as_messages(documents)
     system_prompt = data.get("system_prompt")
     if system_prompt is not None and not isinstance(system_prompt, str):
         raise ApiError("system_prompt must be a string")
@@ -103,6 +115,31 @@ def _is_json_object(text):
         return isinstance(text, str) and isinstance(json.loads(text), dict)
     except ValueError:
         return False
+
+
+def read_documents(data):
+    """What the assistant reads for the user, [] without any."""
+    documents = data.get("documents")
+    if documents is None:
+        return []
+    if not isinstance(documents, list) or len(documents) > DOCUMENTS_MAX:
+        raise ApiError("documents must be a list of at most %d documents" % DOCUMENTS_MAX)
+    return with_ids([_read_document(item, "documents[%d]" % index)
+                     for index, item in enumerate(documents)])
+
+
+def _read_document(item, where):
+    """A document has its text in one piece ("text"), or in segments."""
+    if not isinstance(item, dict) or item.get("kind") not in READERS:
+        raise ApiError("%s.kind must be one of: %s" % (where, ", ".join(READERS)))
+    if not _is_name(item.get("name")):
+        raise ApiError(where + ".name must be a string of 1 to 200 characters")
+    segments = item.get("segments", [{"text": item.get("text")}])
+    well_formed = (isinstance(segments, list) and 1 <= len(segments) <= SEGMENTS_MAX
+                   and all(isinstance(s, dict) and isinstance(s.get("text"), str) for s in segments))
+    if not well_formed or not "".join(s["text"] for s in segments).strip():
+        raise ApiError(where + " needs a text, or segments that each have a text")
+    return {"kind": item["kind"], "name": item["name"], "segments": segments}
 
 
 def read_tools(data):

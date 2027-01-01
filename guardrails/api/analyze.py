@@ -5,9 +5,11 @@ import uuid
 
 from flask import Blueprint, jsonify
 
-from guardrails.api.conversation import read_messages, read_tools, title_of
-from guardrails.api.helpers import ApiError, as_bool, json_body
+from guardrails.api.conversation import read_documents, read_messages, read_tools, title_of
+from guardrails.api.helpers import ApiError, as_bool, choice, json_body
+from guardrails.api.scenarios import read_library
 from guardrails.guard_client import guard_credentials
+from guardrails.library import conversation
 from guardrails.pipeline import GuardAccess, RunRequest, run_comparison, run_guarded
 from guardrails.providers.registry import MODEL_PROVIDERS, default_model, default_provider
 from guardrails.runs.store import store_run
@@ -44,6 +46,18 @@ def analyze():
                 developer, user, assistant (with tool_calls) and tool (with tool_call_id)
             system_prompt:
               type: string
+            documents:
+              type: array
+              items:
+                type: object
+              description: >
+                Texts the assistant reads for the user, sent as tool results. Each one has kind
+                (email, web_page, file or record), name, and text or segments (text, hidden)
+            scenario:
+              type: string
+              description: >
+                An id from /api/scenarios, instead of prompt, messages, system_prompt, documents
+                and tools. trace.scenario then says whether the run ended as expected
             tools:
               type: array
               items:
@@ -118,9 +132,9 @@ def analyze():
       502:
         description: A requested AI Guardrails scan failed, so the run was stopped (see trace)
     """
-    request = _requested_run(json_body())
+    request = requested_run(json_body())
     _log_request("Analyze", request)
-    run = run_guarded(request, _guard_access(request))
+    run = run_guarded(request, guard_access(request))
     return jsonify(_report_and_store(run)), run.http_status
 
 
@@ -150,9 +164,9 @@ def analyze_compare():
     data = json_body()
     if data.get("mode") not in (None, "full"):
         raise ApiError("A comparison needs the model, so mode cannot be changed")
-    request = _requested_run({**data, "use_guardrails": True, "use_guardrails_outbound": True})
+    request = requested_run({**data, "use_guardrails": True, "use_guardrails_outbound": True})
     _log_request("Compare", request)
-    runs = run_comparison(request, _guard_access(request))
+    runs = run_comparison(request, guard_access(request))
     pair_id, answer = str(uuid.uuid4()), {}
     for side, run in zip(("unprotected", "protected"), runs, strict=True):
         run.compare = {"id": pair_id, "side": side}
@@ -178,7 +192,8 @@ def _log_request(name, request):
     )
 
 
-def _guard_access(request):
+def guard_access(request):
+    """The key for a run. A 400 when it wants a scan and there is no key."""
     api_key, project_id = guard_credentials()
     if (request.scan_inbound or request.scan_outbound or request.scan_only) and not api_key:
         # Fail closed: a requested scan that cannot run must not reach the model.
@@ -194,30 +209,45 @@ def _guard_access(request):
     return GuardAccess(api_key, project_id)
 
 
-def _choice(data, name, options):
-    value = data.get(name) or options[0]
-    if value not in options:
-        raise ApiError("%s must be one of: %s" % (name, ", ".join(options)))
-    return value
+_SCENARIO_HAS = ("prompt", "messages", "system_prompt", "documents", "tools")
 
 
-def _requested_run(data):
+def _input_of_scenario(data, scan_only):
+    """The conversation, documents and tools of a scenario of the library."""
+    extra = [name for name in _SCENARIO_HAS if data.get(name) is not None]
+    if extra:
+        raise ApiError("A scenario has its own %s. Leave it out" % extra[0])
+    scenarios = {scenario["id"]: scenario for scenario in read_library()["scenarios"]}
+    scenario = scenarios.get(data["scenario"]) if isinstance(data["scenario"], str) else None
+    if scenario is None:
+        raise ApiError("There is no scenario with this id")
+    return {"prompt": scenario["prompt"], "messages": conversation(scenario, with_reply=scan_only),
+            "documents": scenario["documents"], "tools": scenario["tools"], "scenario": scenario}
+
+
+def _own_input(data, scan_only):
+    documents = read_documents(data)
+    messages = read_messages(data, allow_reply=scan_only, documents=documents)
+    return {"prompt": title_of(messages), "messages": messages, "documents": documents,
+            "tools": read_tools(data)}
+
+
+def requested_run(data):
+    """The RunRequest for a body of /api/analyze."""
     provider = data.get("model_provider") or default_provider()
     model = data.get("model_name") or None
     if not isinstance(provider, str) or provider not in MODEL_PROVIDERS:
         raise ApiError("model_provider must be one of: " + ", ".join(MODEL_PROVIDERS))
     if model is not None and (not isinstance(model, str) or len(model) > 200):
         raise ApiError("model_name must be a string of at most 200 characters")
-    scan_only = _choice(data, "mode", ("full", "scan_only")) == "scan_only"
-    messages = read_messages(data, allow_reply=scan_only)
+    scan_only = choice(data, "mode", ("full", "scan_only")) == "scan_only"
+    read_input = _input_of_scenario if data.get("scenario") is not None else _own_input
     return RunRequest(
-        prompt=title_of(messages),
-        messages=messages,
-        tools=read_tools(data),
+        **read_input(data, scan_only),
         provider=provider,
         model=model or default_model(provider),
         scan_inbound=as_bool(data.get("use_guardrails", False)),
         scan_outbound=as_bool(data.get("use_guardrails_outbound", False)),
         scan_only=scan_only,
-        mask_personal_data=_choice(data, "on_personal_data", ("block", "mask")) == "mask",
+        mask_personal_data=choice(data, "on_personal_data", ("block", "mask")) == "mask",
     )

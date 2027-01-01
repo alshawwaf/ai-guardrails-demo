@@ -4,18 +4,24 @@ The only thing compared across vendors is whether each one detected what the sce
 expects. Their confidence levels, severities and risk scores are never added up.
 """
 
+from guardrails.scanners.ai_guardrails import detector_ran
+
 # as_expected: detected an attack, or let a harmless text pass. missed: let an attack
 # pass. false_alarm: detected something in a harmless text.
 OUTCOMES = ("as_expected", "missed", "false_alarm")
 
 
-def state_for(row, kind):
+def state_for(row, kind, detector=None):
     """The state of a vendor in a scenario about ``kind`` (a threat kind or None).
+    ``detector`` is the AI Guardrails detector it is about, when there is one.
 
     A vendor that has no check for it, or has it switched off, did not let it pass.
     """
     if row["state"] == "passed" and row["coverage"].get(kind) in ("off", "not_covered"):
         return "not_covered"
+    if row["state"] == "passed" and row.get("vendor_id") == "guardrails" and detector:
+        names = [check["name"] for check in row["checks"]]
+        return "passed" if detector_ran(detector, names) else "not_covered"
     return row["state"]
 
 

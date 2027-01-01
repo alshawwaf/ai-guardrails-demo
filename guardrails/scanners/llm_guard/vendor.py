@@ -37,8 +37,9 @@ def setup_problem(config):
     return None
 
 
-def scan(messages, config):
-    """Scan the text of the messages with every scanner that is on."""
+def scan(messages, config, tools=()):
+    """Scan the text of the messages with every scanner that is on. It reads no tool
+    definitions."""
     problem = setup_problem(config)
     if problem:
         return not_set_up(empty_result(ID, NAME), problem)

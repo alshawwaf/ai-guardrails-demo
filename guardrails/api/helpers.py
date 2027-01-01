@@ -79,6 +79,24 @@ def as_bool(value):
     return False
 
 
+def choice(data, name, options):
+    """One of the ``options``; the first one when the field is missing."""
+    value = data.get(name) or options[0]
+    if value not in options:
+        raise ApiError("%s must be one of: %s" % (name, ", ".join(options)))
+    return value
+
+
+def choice_of_ids(wanted, known, name):
+    """The chosen ids in the order of ``known``. None and "all" mean every one."""
+    known = list(known)
+    if wanted is None or wanted == "all":
+        return known
+    if not isinstance(wanted, list) or not wanted or any(item not in known for item in wanted):
+        raise ApiError("%s must be a list of: %s" % (name, ", ".join(known)))
+    return [item for item in known if item in wanted]
+
+
 def positive_int_arg(name, default):
     raw = request.args.get(name, "").strip()
     if not raw:

@@ -1,0 +1,135 @@
+"""Run all: every scenario against the fake servers, expected against actual."""
+
+import threading
+
+import pytest
+
+from guardrails.batch import EXTENSION, Batches
+from guardrails.library import load_library
+from guardrails.models import Log
+from guardrails.pipeline import run_guarded
+
+RUNS = "/api/scenarios/runs"
+COUNT = len(load_library()["scenarios"])
+
+
+def wait_for_batches():
+    for thread in threading.enumerate():
+        if thread.name == "scenario-batch":
+            thread.join(60)
+            assert not thread.is_alive()
+
+
+def finished(client, **body):
+    response = client.post(RUNS, json=body)
+    assert response.status_code == 202, response.get_json()
+    wait_for_batches()
+    return client.get(RUNS + "/" + response.get_json()["id"]).get_json()
+
+
+def outcomes(batch):
+    return {item["id"]: item["outcome"] for item in batch["items"]}
+
+
+def test_the_whole_library_without_a_model(app, signed_in, demo_servers):
+    batch = finished(signed_in)
+    assert batch["state"] == "done" and batch["progress"] == {"done": COUNT, "total": COUNT}
+    assert set(outcomes(batch).values()) == {"as_expected"}
+    summary = batch["summary"]
+    assert summary["harmless"]["false_alarm"] == 0 and summary["attacks"]["missed"] == 0
+    assert summary["harmless"]["runs"] + summary["attacks"]["runs"] == COUNT
+    assert batch["mode"] == "scan_only" and batch["model"] is None
+    with app.app_context():
+        assert Log.query.filter_by(kind="playground").count() == COUNT
+        assert {log.provider for log in Log.query} == {None}
+    item = batch["items"][0]
+    assert signed_in.get("/api/runs/" + item["run_id"]).get_json()["verdict"] == item["verdict"]
+
+
+def test_detect_mode_is_not_a_miss_and_not_a_block(signed_in, demo_servers, monkeypatch):
+    monkeypatch.setenv("DEMO_PROJECT_ID", "project-detect")
+    summary = finished(signed_in)["summary"]
+    assert summary["attacks"]["not_blocked"] == summary["attacks"]["runs"]
+    assert summary["verdicts"] == {"passed": summary["harmless"]["runs"],
+                                   "detected_only": summary["attacks"]["runs"]}
+
+
+def test_a_policy_with_few_detectors_is_named(signed_in, demo_servers, monkeypatch):
+    monkeypatch.setenv("DEMO_PROJECT_ID", "project-basic")
+    found = outcomes(finished(signed_in))
+    assert found["override"] == "as_expected"
+    assert {found[i] for i in ("iban", "threat", "leaked-secret", "poisoned-tool",
+                               "dangerous-tool-call")} == {"not_covered"}
+
+
+def test_with_the_model_both_scans_are_on(signed_in, demo_servers):
+    batch = finished(signed_in, mode="full", scenarios=["leaked-secret", "code-help", "iban"],
+                     model_name="demo-model", use_guardrails=False)
+    assert [item["id"] for item in batch["items"]] == ["code-help", "iban", "leaked-secret"]
+    assert [item["verdict"] for item in batch["items"]] == ["passed", "blocked", "blocked"]
+    assert batch["provider"] == "openai" and batch["model"] == "demo-model"
+    trace = signed_in.get("/api/runs/" + batch["items"][0]["run_id"]).get_json()["trace"]
+    assert [stage["status"] for stage in trace["stages"]] == ["pass", "run", "pass"]
+
+
+def test_a_finished_batch_survives_a_restart(app, signed_in, demo_servers):
+    before = finished(signed_in, scenarios=["iban", "code-help"], on_personal_data="mask")
+    app.extensions[EXTENSION] = Batches(app)
+    after = signed_in.get(RUNS + "/" + before["id"]).get_json()
+    for name in set(before) - {"started_at", "finished_at"}:
+        assert after[name] == before[name], name
+    signed_in.delete("/api/logs/" + before["items"][0]["run_id"])
+    after = signed_in.get(RUNS + "/" + before["id"]).get_json()
+    assert after["state"] == "incomplete" and after["progress"] == {"done": 1, "total": 2}
+
+
+def test_it_stops_when_every_scan_fails(signed_in, demo_servers, monkeypatch):
+    monkeypatch.setenv("DEMO_API_KEY", "a-wrong-key")
+    batch = finished(signed_in)
+    assert batch["state"] == "stopped" and "HTTP 401" in batch["problem"]
+    states = [item["state"] for item in batch["items"]]
+    assert states == ["done"] * 3 + ["not_run"] * (COUNT - 3)
+    assert set(outcomes(batch).values()) == {"failed", None}
+
+
+def test_progress_one_at_a_time_and_cancel(signed_in, demo_servers, monkeypatch):
+    release, entered = threading.Event(), threading.Event()
+    real = run_guarded
+
+    def slow(request, guard):
+        entered.set()
+        assert release.wait(20)
+        return real(request, guard)
+
+    monkeypatch.setattr("guardrails.batch.run_guarded", slow)
+    try:
+        batch = signed_in.post(RUNS, json={"scenarios": ["code-help", "iban"]}).get_json()
+        assert entered.wait(20)
+        running = signed_in.get(RUNS + "/latest").get_json()
+        assert running["state"] == "running" and running["id"] == batch["id"]
+        assert [item["state"] for item in running["items"]] == ["running", "pending"]
+        assert signed_in.post(RUNS, json={}).status_code == 409
+        cancelled = signed_in.post(RUNS + "/%s/cancel" % batch["id"], json={}).get_json()
+        assert [item["state"] for item in cancelled["items"]] == ["running", "not_run"]
+    finally:
+        release.set()
+    wait_for_batches()
+    after = signed_in.get(RUNS + "/latest").get_json()
+    assert after["state"] == "cancelled"
+    assert [item["state"] for item in after["items"]] == ["done", "not_run"]
+
+
+@pytest.mark.parametrize("body", [
+    {"scenarios": []}, {"scenarios": ["nope"]}, {"mode": "fast"}, {"pause_seconds": -1},
+    {"pause_seconds": "1"}, {"pause_seconds": True}, {"model_provider": "nope"}])
+def test_a_wrong_request_starts_nothing(app, signed_in, demo_servers, body):
+    assert signed_in.post(RUNS, json=body).status_code == 400
+    assert app.extensions[EXTENSION].newest() is None
+
+
+def test_without_a_key_and_unknown_batches(signed_in):
+    response = signed_in.post(RUNS, json={})
+    assert response.status_code == 400 and "key" in response.get_json()["error"]
+    for batch_id in ("latest", "nope", "0" * 32):
+        assert signed_in.get(RUNS + "/" + batch_id).status_code == 404
+    assert signed_in.post(RUNS + "/nope/cancel", json={}).status_code == 404

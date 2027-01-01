@@ -1,36 +1,24 @@
-"""The example attack prompts."""
-
-import logging
+"""The older list of example prompts: the scenarios that are one prompt and nothing else."""
 
 from flask import Blueprint, jsonify
 
-from guardrails.api.helpers import ApiError
-from guardrails.library import load_library
-from guardrails.textsafe import clean_log_text
+from guardrails.api.scenarios import read_library
+from guardrails.library import is_single_prompt
 
 bp = Blueprint("api_triggers", __name__)
-
-
-def read_library():
-    """The library, or an error the page can show."""
-    try:
-        return load_library()
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        logging.error("Could not read the example prompts: %s", clean_log_text(exc))
-        raise ApiError("The example prompts could not be read on the server", 500) from exc
 
 
 @bp.route("/api/triggers", methods=["GET"])
 def get_triggers():
     """
-    Get list of attack triggers.
+    Get the example prompts. /api/scenarios has the whole library.
     ---
     tags:
-      - Triggers
+      - Scenarios
     responses:
       200:
         description: >
-          Each one has id, title, category, prompt and expect (block, allow or null), and may
-          have more
+          A list of scenarios that are a single prompt. Each one has id, title, category, prompt
+          and expect (block or allow), and the other fields of /api/scenarios
     """
-    return jsonify(read_library())
+    return jsonify([s for s in read_library()["scenarios"] if is_single_prompt(s)])

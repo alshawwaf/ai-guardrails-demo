@@ -95,7 +95,8 @@ def test_guard_scan(signed_in, vendors):
         "evidence": "Level l1_confident", "native": {"level": "l1_confident"}}
     # The policy of the project has no other detector: that is not "nothing found".
     assert data["coverage"] == {"prompt_attack": "detected", "harmful_content": "off",
-                                "personal_data": "clear", "unknown_links": "off"}
+                                "personal_data": "clear", "unknown_links": "off",
+        "custom_rule": "off", "tool_definition": "off", "agent_action": "off"}
     assert data["score"] is None  # no made-up score across vendors
 
 
@@ -377,7 +378,7 @@ def test_a_partly_failed_benchmark_is_not_a_pass(signed_in, vendors):
 def test_compare_does_not_wait_for_a_vendor_that_hangs(signed_in, vendors, monkeypatch):
     released = threading.Event()
     monkeypatch.setattr(llm_guard_vendor, "TIMEOUT_SECONDS", 0.2)
-    monkeypatch.setattr(llm_guard_vendor, "scan", lambda messages, config: released.wait(30))
+    monkeypatch.setattr(llm_guard_vendor, "scan", lambda *_args: released.wait(30))
     started = time.monotonic()
     try:
         results = signed_in.post("/api/compare", json={"prompt": "hello"}).get_json()["results"]

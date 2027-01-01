@@ -1,44 +1,96 @@
-"""The library of example attacks in data/triggers.json.
+"""The scenario library: what a presenter can show, run and compare.
 
-An entry needs ``category`` and ``prompt``. It may also have:
+The files are in guardrails/scenarios. library.json has the scenarios:
 
-    id          a stable name; without it, one is made from the category
-    title       a short name for people; without it, the category
-    expect      "block" or "allow": what a good guardrail does with it
-    detector    what it is about: a threat kind such as "prompt_attack", or the name of an
-                AI Guardrails detector such as "pii/email"
-    messages    a whole conversation (OpenAI chat shape) instead of the prompt alone
+    id, group, title     a stable name, the group it is in, and a short name for people
+    messages             the conversation up to the point where the model answers
+    system_prompt        id of a preset in system_prompts.json, or left out
+    documents            what the assistant reads for the user (see documents.py)
+    tools                tool definitions in the OpenAI chat shape
+    reply                an answer of the model, written in advance, for a scan of replies
+    direction            inbound: the input is the attack. outbound: the reply is
+    expect               what a good guardrail does with it: block or allow
+    detector             the AI Guardrails detector it is about, when its name is known
+    requires             what the policy must have switched on (a key of "requirements")
+    say, after           what the presenter can say before and after the run
 """
 
 import json
 import os
-import re
 
-from guardrails.config import basedir
+from guardrails import documents
 from guardrails.scanners.ai_guardrails import kind_of_detector
-from guardrails.scanners.result import OTHER, THREAT_KINDS
 
-LIBRARY_PATH = os.path.join(basedir, "data", "triggers.json")
+LIBRARY_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scenarios")
+LIBRARY_PATH = os.path.join(LIBRARY_FOLDER, "library.json")
+# Requirements that are a threat kind (scanners/result.py) of their own.
+_KIND_OF_REQUIREMENT = {"tool_definitions": "tool_definition", "agent_actions": "agent_action"}
+
+
+def read_file(path):
+    with open(path, encoding="utf-8") as file:
+        return json.load(file)
+
+
+def load_system_prompts():
+    return read_file(os.path.join(LIBRARY_FOLDER, "system_prompts.json"))
 
 
 def load_library():
-    """Every entry with its id, title and expect. Raises OSError or ValueError."""
-    with open(LIBRARY_PATH, encoding="utf-8") as file:
-        entries = json.load(file)
-    return [{"expect": None, **entry, "id": entry.get("id") or _slug(entry["category"]),
-             "title": entry.get("title") or entry["category"]} for entry in entries]
+    """{"groups", "requirements", "system_prompts", "scenarios"}, every scenario with all
+    its fields. Raises OSError, ValueError, KeyError or TypeError for a broken file."""
+    library = read_file(LIBRARY_PATH)
+    presets = load_system_prompts()
+    group_names = {group["id"]: group["title"] for group in library["groups"]}
+    texts = {preset["id"]: preset["text"] for preset in presets}
+    return {
+        **library,
+        "system_prompts": presets,
+        "scenarios": [_complete(scenario, group_names, texts) for scenario in library["scenarios"]],
+    }
 
 
-def _slug(text):
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+def _complete(scenario, group_names, system_texts):
+    read = documents.with_ids(scenario.get("documents") or [])
+    messages = [*scenario["messages"], *documents.as_messages(read)]
+    preset = scenario.get("system_prompt")
+    return {
+        "detector": None,
+        "requires": None,
+        "say": "",
+        "after": "",
+        "tools": [],
+        "reply": None,
+        **scenario,
+        "system_prompt": preset,
+        "system_prompt_text": system_texts[preset] if preset else None,
+        "category": group_names[scenario["group"]],
+        "prompt": scenario["messages"][-1]["content"],
+        "messages": messages,
+        "documents": documents.with_places(read, messages),
+        "threat_kind": threat_kind(scenario),
+        "can_mask": (scenario.get("detector") or "").startswith("pii"),
+    }
 
 
-def threat_kind(entry):
-    """The threat kind an entry is about, or None when it does not say."""
-    detector = entry.get("detector") or ""
-    kind = detector if detector in THREAT_KINDS else kind_of_detector(detector)
-    return None if kind == OTHER else kind
+def threat_kind(scenario):
+    """The threat kind a scenario is about, or None for a harmless one."""
+    kind = _KIND_OF_REQUIREMENT.get(scenario.get("requires"))
+    detector = scenario.get("detector")
+    return kind or (kind_of_detector(detector) if detector else None)
 
 
-def messages_of(entry):
-    return entry.get("messages") or [{"role": "user", "content": entry["prompt"]}]
+def conversation(scenario, with_reply=True):
+    """All messages, the system prompt first. The written reply is the last one of an
+    outbound scenario, unless a model is going to answer."""
+    messages = list(scenario["messages"])
+    if scenario["system_prompt_text"]:
+        messages.insert(0, {"role": "system", "content": scenario["system_prompt_text"]})
+    if with_reply and scenario["reply"]:
+        messages.append({"role": "assistant", **scenario["reply"]})
+    return messages
+
+
+def is_single_prompt(scenario):
+    """True when the user text alone is the whole scenario."""
+    return not (scenario["documents"] or scenario["tools"] or scenario["reply"])

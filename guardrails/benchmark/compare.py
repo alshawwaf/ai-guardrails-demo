@@ -26,11 +26,11 @@ def compare_vendors(messages, vendor_ids):
         executor.shutdown(wait=False, cancel_futures=True)
 
 
-def safe_scan(vendor, messages, config):
+def safe_scan(vendor, messages, config, tools=()):
     """The result of a vendor, also when its code crashes."""
     started = time.monotonic()
     try:
-        return vendor.scan(messages, config)
+        return vendor.scan(messages, config, tools)
     except Exception as exc:
         error = clean_log_text("%s: %s" % (type(exc).__name__, exc))
         logging.error("The scan of %s failed: %s", vendor.NAME, error)

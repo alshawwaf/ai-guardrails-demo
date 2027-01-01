@@ -45,9 +45,9 @@ class _CheckFailed(Exception):
     """One of the two checks gave no usable answer."""
 
 
-def scan(messages, config):
+def scan(messages, config, tools=()):
     """Scan the messages with both checks. One that fails is named in "checks_failed",
-    and is an "error" unless the other one found something."""
+    and is an "error" unless the other one found something. Neither reads tool definitions."""
     problem = setup_problem(config)
     if problem:
         return not_set_up(empty_result(ID, NAME), problem)

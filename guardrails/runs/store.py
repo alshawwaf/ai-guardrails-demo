@@ -2,8 +2,11 @@
 
 import json
 import logging
+import re
 import uuid
 from datetime import datetime
+
+from sqlalchemy import Text, cast
 
 from guardrails.extensions import db, needs_app_context
 from guardrails.models import Log
@@ -155,6 +158,20 @@ def record_gateway_log(entry):
 
 def benchmark_runs():
     return Log.query.filter(Log.kind == "benchmark")
+
+
+def runs_of_job(kind, part, job_id):
+    """The saved runs of a background job, in the order of its inputs.
+
+    Each of them has {"id", "index", "inputs"} under the name ``part`` in its request.
+    """
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        return []
+    found = Log.query.filter(Log.kind == kind, cast(Log.request_json, Text).contains(job_id))
+    parts = [((run.request_json or {}).get(part) or {}, run) for run in found]
+    return [run for job, run in sorted(
+        ((job, run) for job, run in parts if job.get("id") == job_id),
+        key=lambda pair: pair[0]["index"])]
 
 
 def find_run(run_id):

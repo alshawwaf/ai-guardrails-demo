@@ -5,24 +5,26 @@ from datetime import datetime
 
 from flask import Blueprint, current_app, jsonify
 
-from guardrails.api.conversation import read_messages, title_of
+from guardrails.api.conversation import read_documents, read_messages, read_tools, title_of
 from guardrails.api.helpers import (
     ApiError,
     as_bool,
+    choice_of_ids,
     json_body,
     log_delete_errors,
     log_query_errors,
     positive_int_arg,
     read_prompt,
 )
-from guardrails.api.triggers import read_library
+from guardrails.api.scenarios import read_library
 from guardrails.benchmark.compare import compare_vendors
 from guardrails.benchmark.entry import benchmark_log_entry, rows_of_run
-from guardrails.benchmark.jobs import EXTENSION, JobIsRunning
+from guardrails.benchmark.jobs import EXTENSION
 from guardrails.benchmark.payload import BadBenchmark, read_benchmark_payload
 from guardrails.benchmark.saved import saved_job
 from guardrails.extensions import limiter
-from guardrails.library import messages_of, threat_kind
+from guardrails.jobs import JobIsRunning
+from guardrails.library import conversation
 from guardrails.models import Log
 from guardrails.runs.analytics import benchmark_numbers
 from guardrails.runs.store import benchmark_runs, delete_benchmark_runs, store_run
@@ -112,7 +114,7 @@ def start_benchmark():
               enum: ['block', 'allow']
               description: For prompt and messages, what a good guardrail does
             scenarios:
-              description: all, or a list of ids from /api/triggers
+              description: all, or a list of ids from /api/scenarios
             vendors:
               type: array
               description: Ids from /api/benchmark/vendors. All of them by default
@@ -129,7 +131,7 @@ def start_benchmark():
     data = json_body()
     inputs = _read_inputs(data)
     ready, skipped = {}, {}
-    for vendor_id in _read_choice(data.get("vendors"), list(VENDORS), "vendors"):
+    for vendor_id in choice_of_ids(data.get("vendors"), list(VENDORS), "vendors"):
         config = VENDORS[vendor_id].read_config()
         problem = VENDORS[vendor_id].setup_problem(config)
         if problem:
@@ -155,26 +157,21 @@ def _read_inputs(data):
     if data.get("scenarios") is not None:
         if data.get("prompt") is not None or data.get("messages") is not None:
             raise ApiError("Send either scenarios or one text, not both")
-        library = {entry["id"]: entry for entry in read_library()}
-        return [
-            {**{name: library[i].get(name) for name in ("id", "title", "category", "expect", "prompt")},
-             "kind": threat_kind(library[i]), "messages": messages_of(library[i])}
-            for i in _read_choice(data["scenarios"], list(library), "scenarios")]
+        library = {scenario["id"]: scenario for scenario in read_library()["scenarios"]}
+        return [_input_of(library[i]) for i in choice_of_ids(data["scenarios"], library, "scenarios")]
     expect = data.get("expect")
     if expect not in (None, "block", "allow"):
         raise ApiError("expect must be block or allow")
-    messages = read_messages(data, allow_reply=True)
+    messages = read_messages(data, allow_reply=True, documents=read_documents(data))
     return [{"id": None, "title": None, "category": None, "expect": expect, "kind": None,
-             "prompt": title_of(messages), "messages": messages}]
+             "detector": None, "prompt": title_of(messages), "messages": messages,
+             "tools": read_tools(data)}]
 
 
-def _read_choice(wanted, known, name):
-    """The chosen ids in the order of ``known``. None and "all" mean every one."""
-    if wanted is None or wanted == "all":
-        return known
-    if not isinstance(wanted, list) or not wanted or any(item not in known for item in wanted):
-        raise ApiError("%s must be a list of: %s" % (name, ", ".join(known)))
-    return [item for item in known if item in wanted]
+def _input_of(scenario):
+    return {**{name: scenario[name] for name in
+               ("id", "title", "category", "expect", "detector", "prompt", "tools")},
+            "kind": scenario["threat_kind"], "messages": conversation(scenario)}
 
 
 @bp.route("/api/benchmark/runs/<job_id>", methods=["GET"])

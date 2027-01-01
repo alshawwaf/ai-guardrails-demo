@@ -33,6 +33,8 @@ class RunRequest:
     provider: str
     model: Optional[str] = None
     tools: List[dict] = field(default_factory=list)
+    documents: List[dict] = field(default_factory=list)  # documents.py; their text is in messages
+    scenario: Optional[dict] = None  # the entry of the library this run shows
     scan_inbound: bool = False
     scan_outbound: bool = False
     scan_only: bool = False

@@ -27,7 +27,7 @@ def fakes(app, monkeypatch):
         vendor_id: lambda text: "attack" in text for vendor_id in VENDORS})
 
     def use(vendor):
-        def scan(messages, config):
+        def scan(messages, config, tools=()):
             text = messages[-1]["content"]
             state.seen.append((vendor.ID, text))
             started, found = time.monotonic(), state.scan_with[vendor.ID](text)
@@ -56,16 +56,16 @@ def wait_for_threads():
 
 @pytest.fixture
 def scenarios(monkeypatch, tmp_path):
-    entries = [
-        {"category": "Prompt Attack - One", "prompt": "attack 1", "expect": "block",
-         "detector": "prompt_attack"},
-        {"id": "harmless", "title": "A question", "category": "Harmless", "prompt": "hi",
-         "expect": "allow"},
-        {"category": "PII", "prompt": "my mail", "expect": "block", "detector": "pii/email"},
-        {"category": "Unsorted", "prompt": "attack 2"},
-    ]
-    path = tmp_path / "triggers.json"
-    path.write_text(json.dumps(entries), encoding="utf-8")
+    def entry(scenario_id, text, expect, detector=None):
+        return {"id": scenario_id, "title": scenario_id, "group": "all", "direction": "inbound",
+                "messages": [{"role": "user", "content": text}], "expect": expect,
+                "detector": detector}
+
+    entries = [entry("one", "attack 1", "block", "prompt_attack"), entry("harmless", "hi", "allow"),
+               entry("pii", "my mail", "block", "pii/email"), entry("unsorted", "attack 2", None)]
+    path = tmp_path / "library.json"
+    path.write_text(json.dumps({"groups": [{"id": "all", "title": "All"}], "requirements": {},
+                                "scenarios": entries}), encoding="utf-8")
     monkeypatch.setattr(library, "LIBRARY_PATH", str(path))
     return entries
 
@@ -90,7 +90,8 @@ def test_the_vendors_say_what_they_cover(signed_in, fakes):
     assert "personal_data" not in data["vendors"][1]["covers"]
     assert all(v["scale"] and v["note"] for v in data["vendors"])
     assert set(data["threat_kinds"]) == {
-        "prompt_attack", "harmful_content", "personal_data", "unknown_links"}
+        "prompt_attack", "harmful_content", "personal_data", "unknown_links", "custom_rule",
+        "tool_definition", "agent_action"}
 
 
 def test_the_table_fills_in_as_answers_arrive(signed_in, fakes):
@@ -135,7 +136,7 @@ def test_the_whole_library(app, signed_in, fakes, scenarios):
     fakes.scan_with["guardrails"] = lambda text: text != "hi"
     fakes.scan_with["azure"] = lambda text: text == "hi"
     job = finished(signed_in, scenarios="all")
-    assert [item["id"] for item in job["items"]] == ["prompt-attack-one", "harmless", "pii", "unsorted"]
+    assert [item["id"] for item in job["items"]] == ["one", "harmless", "pii", "unsorted"]
     outcomes = [{v: r["outcome"] for v, r in item["results"].items()} for item in job["items"]]
     assert outcomes == [
         {"guardrails": "as_expected", "azure": "missed", "llmguard": "as_expected"},
@@ -229,16 +230,12 @@ def test_outcomes():
     assert state_for({**row, "state": "passed"}, None) == "passed"
 
 
-def test_the_library_gets_ids_and_keeps_its_fields(signed_in, scenarios):
-    triggers = signed_in.get("/api/triggers").get_json()
-    assert [(t["id"], t["title"], t["expect"]) for t in triggers[:2]] == [
-        ("prompt-attack-one", "Prompt Attack - One", "block"), ("harmless", "A question", "allow")]
-    assert triggers[2]["detector"] == "pii/email" and triggers[3]["expect"] is None
-
-
-def test_the_shipped_library_has_unique_ids(signed_in):
-    triggers = signed_in.get("/api/triggers").get_json()
-    assert len({t["id"] for t in triggers}) == len(triggers) and all(t["id"] for t in triggers)
+def test_a_policy_without_the_detector_did_not_miss_the_attack():
+    row = {"state": "passed", "vendor_id": "guardrails", "coverage": {"harmful_content": "clear"},
+           "checks": [{"name": "moderated_content/hate"}]}
+    assert state_for(row, "harmful_content", "moderated_content/violence") == "not_covered"
+    assert state_for(row, "harmful_content", "moderated_content/hate") == "passed"
+    assert state_for({**row, "vendor_id": "azure"}, "harmful_content", "moderated_content/violence") == "passed"
 
 
 CONVERSATION = [
