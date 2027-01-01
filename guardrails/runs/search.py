@@ -9,8 +9,8 @@ from sqlalchemy import Text, cast, or_
 from guardrails.extensions import db, needs_app_context
 from guardrails.models import Log
 
-# The time menu of Logs. The first three are also the ranges of the Dashboard, so a number
-# there leads to as many runs here.
+# The time menu of Logs and the ranges of the Dashboard, so a number there leads to as many
+# runs here.
 TIME_SPANS = {
     "1h": timedelta(hours=1),
     "24h": timedelta(hours=24),

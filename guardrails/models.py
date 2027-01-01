@@ -10,7 +10,10 @@ class Log(db.Model):
     __tablename__ = "logs"
     __table_args__ = (
         db.Index("ix_logs_timestamp", "timestamp"),
-        db.Index("ix_logs_kind_timestamp", "kind", "timestamp"),
+        # Everything the Dashboard counts, so that it does not have to read the recorded
+        # answers of every run, which are many times larger.
+        db.Index("ix_logs_dashboard", "kind", "timestamp", "verdict", "provider", "model",
+                 "total_ms", "inbound_ms", "model_ms", "outbound_ms", "model_status", "stopped_at"),
     )
     id = db.Column(db.Integer, primary_key=True)
     uuid = db.Column(db.String(36), unique=True, nullable=False)
@@ -26,6 +29,13 @@ class Log(db.Model):
     provider = db.Column(db.String(40), nullable=True)
     model = db.Column(db.String(200), nullable=True)
     total_ms = db.Column(db.Integer, nullable=True)
+    # From the trace (runs/timing.py), because reading it for every run takes too long. None
+    # when the run has no such step or the step gave no answer.
+    inbound_ms = db.Column(db.Integer, nullable=True)
+    model_ms = db.Column(db.Integer, nullable=True)
+    outbound_ms = db.Column(db.Integer, nullable=True)
+    model_status = db.Column(db.String(10), nullable=True)  # status of the model step
+    stopped_at = db.Column(db.String(20), nullable=True)  # id of the step that stopped the run
     # Only read for a single run: with its recorded requests it can be large.
     trace_json = db.deferred(db.Column(db.JSON(none_as_null=True), nullable=True))
 
@@ -49,7 +59,9 @@ class Log(db.Model):
         }
 
 
-ADDED_LOG_COLUMNS = ("kind", "verdict", "provider", "model", "total_ms", "trace_json")
+ADDED_LOG_COLUMNS = (
+    "kind", "verdict", "provider", "model", "total_ms", "inbound_ms", "model_ms", "outbound_ms",
+    "model_status", "stopped_at", "trace_json")
 
 
 class Settings(db.Model):

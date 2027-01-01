@@ -168,6 +168,7 @@ def test_analytics_counts_runs_and_threats(app, signed_in):
         "total_scans", "threats_blocked", "success_rate", "threat_distribution",
         "attack_vector_distribution", "timeline", "recent_logs", "range", "total_runs",
         "threats_detected", "verdicts", "kinds", "top_threats", "timeline_points",
+        "period", "blocked_at", "latency", "models", "recent_runs", "saved_runs",
     }
     assert data["total_runs"] == 3
     assert data["kinds"] == {"playground": 3, "gateway": 0, "benchmark": 1}
@@ -272,7 +273,7 @@ def test_the_time_ranges_are_those_of_the_dashboard(app, signed_in):
     expected = {"1h": 1, "24h": 2, "7d": 3, "30d": 4}
     for name, runs in expected.items():
         assert signed_in.get("/api/logs?range=" + name).get_json()["pagination"]["total_logs"] == runs
-    for name in ("1h", "24h", "7d"):
+    for name in expected:
         assert signed_in.get("/api/analytics?range=" + name).get_json()["total_runs"] == expected[name]
     assert signed_in.get("/api/logs?range=1y").status_code == 400
 

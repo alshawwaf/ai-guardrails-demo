@@ -10,6 +10,7 @@ from sqlalchemy import Text, cast
 
 from guardrails.extensions import db, needs_app_context
 from guardrails.models import Log
+from guardrails.runs.timing import step_columns
 from guardrails.textsafe import clean_log_text
 from guardrails.verdicts import VERDICTS, kind_of_saved, verdict_of_saved
 
@@ -28,6 +29,7 @@ def save_log_to_db(entry):
         model=entry.get("model"),
         total_ms=entry.get("total_ms"),
         trace_json=entry.get("trace"),
+        **step_columns(entry.get("trace")),
         uuid=entry["id"],
         timestamp=datetime.strptime(entry["timestamp"], "%Y-%m-%d %H:%M:%S"),
         prompt=entry["prompt"],

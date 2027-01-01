@@ -83,7 +83,7 @@ def test_an_old_database_gets_the_new_columns_and_keeps_its_rows(tmp_path, admin
             names = {c["name"] for c in db.inspect(db.engine).get_columns("logs")}
             assert set(ADDED_LOG_COLUMNS) < names
             indexes = {i["name"] for i in db.inspect(db.engine).get_indexes("logs")}
-            assert {"ix_logs_timestamp", "ix_logs_kind_timestamp"} <= indexes
+            assert {"ix_logs_timestamp", "ix_logs_dashboard"} <= indexes
             db.session.remove()
             db.engine.dispose()
 
