@@ -1,0 +1,8 @@
+/* Keys on the keyboard, and the dialog that lists them (js/components/shortcuts.js). */
+@layer components {
+  .key { display: inline-block; min-width: 1.75em; padding: 0 0.375em; border: 1px solid var(--border-control); border-radius: 4px; background: var(--surface-2); color: var(--text); font-family: var(--font-sans); font-size: var(--fs-xs); font-weight: 600; line-height: 1.6; text-align: center; white-space: nowrap; }
+  .keys { display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-sm); }
+  .keys > div { display: grid; grid-template-columns: 9rem minmax(0, 1fr); align-items: baseline; gap: var(--sp-3); }
+  .keys dt { color: var(--text-muted); white-space: nowrap; }
+  .keys ~ .small { margin-block: var(--sp-4); }
+}
