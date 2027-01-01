@@ -559,7 +559,7 @@ def chartjs_src():
 
 @app.context_processor
 def _template_helpers():
-    return {"chartjs_src": chartjs_src}
+    return {"chartjs_src": chartjs_src, "gateway_mode_enabled": GATEWAY_MODE_ENABLED}
 
 
 def content_security_policy(endpoint):
@@ -1630,11 +1630,17 @@ def get_ollama_models():
 
 
 # --- Gateway Mode (Check Point AI Agent Security demo console) ---
+# Off unless GATEWAY_MODE_ENABLED is set: the console can sign in to any
+# management server the user names, which a shared or public site must not offer.
 # Registered before the DB init below so any tables it declares get created.
 # Its routes sit behind the global login gate (enforce_same_origin_and_login).
-from gateway_mode import init_gateway_mode  # noqa: E402
+from gateway_mode import init_gateway_mode, install_sigterm_exit  # noqa: E402
 
-init_gateway_mode(app, get_setting=get_setting, record_log=record_gateway_log)
+GATEWAY_MODE_ENABLED = env_flag("GATEWAY_MODE_ENABLED", False)
+if GATEWAY_MODE_ENABLED:
+    init_gateway_mode(app, get_setting=get_setting, record_log=record_gateway_log)
+# Python ignores "docker stop" (SIGTERM) when it is process 1, so both modes need this.
+install_sigterm_exit()
 
 # Initialize DB
 with app.app_context():

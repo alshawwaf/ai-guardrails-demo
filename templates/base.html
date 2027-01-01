@@ -60,6 +60,7 @@
             </svg>
             Playground
           </a>
+          {% if gateway_mode_enabled %}
           <a
             href="{{ url_for('gateway.index') }}"
             class="nav-link {{ 'active' if request.blueprint == 'gateway' else '' }}"
@@ -77,6 +78,7 @@
             </svg>
             Gateway Mode
           </a>
+          {% endif %}
           <div class="nav-item dropdown">
             <a href="#" class="nav-link dropdown-toggle {{ 'active' if request.endpoint in ['dashboard', 'logs', 'benchmarking'] else '' }}">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

@@ -90,8 +90,9 @@ def _stub_class(qualname):
     return type(qualname.rsplit(".", 1)[-1], (_StubCallable,), {"_what": qualname})
 
 
-def install_stubs():
-    if _is_missing("transformers"):
+def install_stubs(force_ml=False):
+    """Stub what is not installed; ``force_ml`` also stubs an installed transformers."""
+    if force_ml or _is_missing("transformers"):
 
         class AutoTokenizer:
             @classmethod
@@ -241,6 +242,8 @@ os.environ.update(
         "LOGS_DIR": TEST_LOGS_DIR,
         "INSTANCE_DIR": TEST_INSTANCE_DIR,
         "AIGUARD_HOME": os.path.join(TEST_ROOT, "aiguard-home"),
+        # Off by default in the app; tests/test_gateway_mode_switch.py covers "off".
+        "GATEWAY_MODE_ENABLED": "true",
         "FLASK_SECRET_KEY": secrets.token_hex(32),
         "SETTINGS_ENCRYPTION_KEY": base64.b64encode(secrets.token_bytes(32)).decode("ascii"),
         "DEFAULT_ADMIN_EMAIL": ADMIN_EMAIL,

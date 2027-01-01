@@ -893,10 +893,10 @@ def test_record_gateway_log_analyze_shape(app_module):
     assert "results" not in entry["result"] and entry["result"]["probe_results"] == [{"x": 1}]
 
 
-def test_gateway_mode_initialised_with_callbacks():
-    source = open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "app.py"), encoding="utf-8").read()
-    assert "from gateway_mode import init_gateway_mode" in source
-    assert "init_gateway_mode(app, get_setting=get_setting, record_log=record_gateway_log)" in source
+def test_gateway_mode_initialised_with_callbacks(app_module):
+    context = app_module.app.extensions["gateway_mode"]
+    assert context.get_setting is app_module.get_setting
+    assert context.record_log is app_module.record_gateway_log
 
 
 def test_security_headers(client):
