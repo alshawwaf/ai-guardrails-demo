@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<!-- Every component in every state. Not part of the app: start it with
+     python tests/frontend/gallery_server.py  and open the address it prints. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Component gallery</title>
+    <link rel="icon" type="image/png" href="/static/favicon.png" />
+    <script src="/static/js/theme-init.js"></script>
+    <link rel="stylesheet" href="/static/css/main.css" />
+    <link rel="stylesheet" href="/static/css/tokens.css" />
+    <link rel="stylesheet" href="/static/css/base.css" />
+    <link rel="stylesheet" href="/static/css/layout.css" />
+    <link rel="stylesheet" href="/static/css/components/button.css" />
+    <link rel="stylesheet" href="/static/css/components/form.css" />
+    <link rel="stylesheet" href="/static/css/components/card.css" />
+    <link rel="stylesheet" href="/static/css/components/status.css" />
+    <link rel="stylesheet" href="/static/css/components/dialog.css" />
+    <link rel="stylesheet" href="/static/css/components/table.css" />
+    <link rel="stylesheet" href="/static/css/components/progress.css" />
+    <link rel="stylesheet" href="/static/css/components/pipeline.css" />
+    <script type="module" src="gallery.js"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="site-header__bar">
+        <a class="brand" href="#main"><span class="brand__name">Component gallery</span></a>
+        <nav class="site-nav" id="site-nav" aria-label="Main">
+          <a class="nav-link active" href="#main" aria-current="page">Gallery</a>
+          <div class="menu">
+            <button class="nav-link menu__button" type="button" data-menu aria-expanded="false" aria-controls="demo-menu">Menu</button>
+            <div class="menu__panel" id="demo-menu">
+              <a class="menu__item" href="#buttons">Buttons</a>
+              <a class="menu__item" href="#forms">Forms</a>
+              <a class="menu__item" href="#tables">Tables</a>
+            </div>
+          </div>
+        </nav>
+        <div class="site-tools">
+          <button class="btn btn--ghost" id="present-toggle" type="button" aria-pressed="false">Present</button>
+          <button class="btn btn--ghost" id="theme-toggle" type="button">Theme</button>
+        </div>
+        <button class="btn btn--ghost site-nav-toggle" id="site-nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+      </div>
+    </header>
+    <main class="page stack stack--loose" id="main" tabindex="-1"></main>
+  </body>
+</html>
