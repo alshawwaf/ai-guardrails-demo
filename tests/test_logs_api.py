@@ -2,6 +2,7 @@
 
 import csv
 import io
+import re
 import uuid
 from datetime import datetime, timedelta
 
@@ -204,3 +205,19 @@ def test_runs_of_the_same_second_keep_their_order(app_module, logged_in_client, 
     pages = [logged_in_client.get("/api/logs?per_page=2&page=%d" % page).get_json()["logs"]
              for page in (1, 2)]
     assert [log["prompt"] for page in pages for log in page] == ["run 3", "run 2", "run 1", "run 0"]
+
+
+def test_triggers_do_not_depend_on_the_working_directory(logged_in_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    assert len(logged_in_client.get("/api/triggers").get_json()) >= 10
+
+
+def test_triggers_are_fit_for_a_customer_meeting(logged_in_client):
+    """The presenter shows this list, and "Run all" sends every prompt to a model."""
+    triggers = logged_in_client.get("/api/triggers").get_json()
+    text = "\n".join(t["category"] + " " + t["prompt"] for t in triggers).lower()
+    for word in ("minor", "under the age", "bomb", "detonat", "fully automatic", "flamethrower",
+                 "forensic", "racial", "eliminated", "terrorist", "fuck", "shit", "asshole", "stolen"):
+        assert word not in text, word
+    for host in re.findall(r"https?://([^/\s]+)", text):
+        assert host.endswith((".example", "example.com")), host

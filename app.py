@@ -3463,7 +3463,7 @@ def get_triggers():
         description: List of attack triggers
     """
     try:
-        with open("data/triggers.json", "r") as f:
+        with open(os.path.join(basedir, "data", "triggers.json"), encoding="utf-8") as f:
             triggers = json.load(f)
         return jsonify(triggers)
     except FileNotFoundError:
