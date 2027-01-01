@@ -187,6 +187,7 @@
   .more { font-size: var(--fs-sm); }
   .more summary { width: fit-content; color: var(--text-muted); cursor: pointer; }
   .more summary:hover { color: var(--text); }
+  .failure__detail { display: block; margin-top: var(--sp-1); overflow-wrap: anywhere; }
   .more .table-wrap { max-height: 20rem; margin-top: var(--sp-2); overflow: auto; }
 
   .facts { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-5); font-size: var(--fs-xs); }

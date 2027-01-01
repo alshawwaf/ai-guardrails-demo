@@ -6,7 +6,7 @@ import { formatMs } from "../../core/format.js";
 import { verdictInfo } from "../../domain/verdicts.js";
 import { icon } from "../icons.js";
 import { createPipeline } from "../pipeline.js";
-import { callout, pill, verdictPanel } from "../status.js";
+import { callout, failureText, pill, verdictPanel } from "../status.js";
 import { evidence } from "./evidence.js";
 import { textFlow } from "./flow.js";
 import { canInspect, openInspect } from "./inspect.js";
@@ -46,7 +46,7 @@ export function failureView(trace) {
   return help && callout("warn", "What to do next",
     el("p", {}, help.text),
     help.link && el("p", {}, el("a", { href: help.link.href }, help.link.label)),
-    el("p", { class: "small muted" }, help.message));
+    failureText(help.message, { class: "small muted" }));
 }
 
 /**

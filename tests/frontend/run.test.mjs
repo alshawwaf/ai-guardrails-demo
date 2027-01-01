@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { factsOf, playgroundUrl, savedReply, titleOf, whyNoTrace } from "../../static/js/pages/run/about.js";
+import { delivery } from "../../static/js/pages/logs/details.js";
 import { readyProviders } from "../../static/js/pages/playground/start.js";
 import { isWriting } from "../../static/js/components/shortcuts.js";
 
@@ -54,6 +55,13 @@ test("the reply of a blocked old run is not shown as received", () => {
   assert.equal("text" in savedReply({ kind: "playground", verdict: "blocked", result }), false);
   assert.deepEqual(savedReply({ kind: "playground", verdict: "passed", result }), { text: "a secret" });
   assert.equal(savedReply({ kind: "benchmark", result }), null);
+});
+
+test("a gateway run says the same about the reply here and in the quick view", () => {
+  for (const verdict of ["blocked", "model_error", "passed", "not_scanned"]) {
+    assert.deepEqual(savedReply({ kind: "gateway", verdict }), delivery({ kind: "gateway", verdict }));
+  }
+  assert.match(savedReply({ kind: "gateway", verdict: "blocked" }).note, /^Nothing from the model\./);
 });
 
 test("an Ollama address counts as a model only after it answered", () => {

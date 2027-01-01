@@ -24,6 +24,13 @@ export const isAbort = (error) => Boolean(error) && error.name === "AbortError";
 /** True for the error that is thrown while the browser is already on its way to the sign-in page. */
 export const isSignedOut = (error) => error instanceof ApiError && error.status === 401;
 
+/** The words for a failure on a page. A mistake in the page itself has none that help a reader. */
+export function messageOf(error) {
+  if (error instanceof ApiError) return error.message;
+  console.error(error);
+  return "A part of this page failed. Reload it.";
+}
+
 let leaving = false;
 
 /** Go to the sign-in page, once, however many calls fail. */

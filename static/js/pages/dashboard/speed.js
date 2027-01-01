@@ -2,6 +2,7 @@
 
 import { createChart } from "../../components/chart.js";
 import { emptyState } from "../../components/state.js";
+import { scanTitle } from "../../components/trace/words.js";
 import { el } from "../../core/dom.js";
 import { formatCount, formatMs } from "../../core/format.js";
 import { providerLabel } from "../../domain/providers.js";
@@ -11,16 +12,16 @@ import { scanCost, slowEndText } from "./words.js";
 
 // Scans stand out and the model steps back. Colours are left to the results.
 const STEPS = [
-  { id: "inbound", label: "Scan of the prompt", token: "--text" },
+  { id: "inbound", label: scanTitle({ id: "inbound" }), token: "--text" },
   { id: "model", label: "Model", token: "--border-control" },
-  { id: "outbound", label: "Scan of the reply", token: "--text" },
+  { id: "outbound", label: scanTitle({ id: "outbound" }), token: "--text" },
 ];
 
 export function createStepTimes() {
   let steps = null;
   const rows = () => STEPS.filter((step) => steps[step.id].runs);
   const cost = el("div", { class: "dash-cost" });
-  const note = el("p", { class: "muted small help" }, "Agent walk-throughs and Gateway Mode runs are not in it. Steps that failed are left out.");
+  const note = el("p", { class: "muted small help" }, "Not in it: agent walk-throughs, Gateway Mode runs, steps that failed, and runs that an older version saved without times.");
   const legend = el("ul", { class: "dash-legend" });
 
   const chart = createChart({
@@ -96,9 +97,12 @@ export function createStepTimes() {
 
 export function createModels() {
   const body = el("div", { class: "table-wrap" });
+  // The list in Logs is longer than "Asked": it has the runs that were stopped before the model too.
+  const note = el("p", { class: "muted small help" }, "A name opens all runs with this model, also those that were stopped before it was asked. Runs that an older version saved without times are not counted here.");
   return {
-    element: el("section", { class: "card card--flush dash-models" }, el("div", { class: "card__head" }, el("h2", { class: "dash-title" }, "Models in Playground runs")), body),
+    element: el("section", { class: "card card--flush dash-models" }, el("div", { class: "card__head" }, el("h2", { class: "dash-title" }, "Models in Playground runs")), body, note),
     update({ models }, period) {
+      note.hidden = !models.length;
       if (!models.length) {
         body.replaceChildren(emptyState("No model was asked", "Scans without a model and blocked prompts never reach one."));
         return;

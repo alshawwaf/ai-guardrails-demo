@@ -5,7 +5,7 @@ import { icon } from "../icons.js";
 import { createDocument } from "./document.js";
 import { deliveredText, joinPieces, markedText, plantedText, textBox } from "./texts.js";
 import { callText, toolDefinitions } from "./tools.js";
-import { isOnlyCall, nothingWords, stageOf } from "./words.js";
+import { isForTheApp, isOnlyCall, nothingWords, stageOf } from "./words.js";
 
 const nothing = (text) => el("p", { class: "flow__nothing" }, icon("off"), el("span", {}, text));
 
@@ -71,6 +71,9 @@ export function whatTheModelSaw(trace, input = "Everything that came in", masked
   ];
 }
 
+/** The heading over whatTheUserReceives(). */
+export const receivesTitle = (trace) => `What the ${isForTheApp(trace) ? "app" : "user"} receives`;
+
 /**
  * @param {(() => void)|null} onWithheld opens the presenter view with a reply that was held back
  * @param {string|null} planted a made-up secret to mark in the reply
@@ -97,5 +100,5 @@ export function textFlow(trace, { onWithheld, revealed } = {}) {
   return el("div", { class: "flow" },
     column("input", "What came in", whatCameIn(trace, revealed)),
     column("model", "What the model saw", whatTheModelSaw(trace)),
-    column("delivered", "What the user receives", whatTheUserReceives(trace, onWithheld)));
+    column("delivered", receivesTitle(trace), whatTheUserReceives(trace, onWithheld)));
 }

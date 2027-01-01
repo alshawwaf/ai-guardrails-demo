@@ -3,27 +3,21 @@
 
 import { el } from "../../core/dom.js";
 import { formatMs } from "../../core/format.js";
-import { callout, detectorTag, pill, verdictPanel } from "../../components/status.js";
+import { callout, detectorTag, failureText, pill, verdictPanel } from "../../components/status.js";
 import { textBox } from "../../components/trace/texts.js";
 import { verdictText } from "../../domain/runs.js";
+import { vendorLook } from "../../domain/vendors.js";
 import { savedReply, whyNoTrace } from "./about.js";
 
-const STATE = Object.freeze({
-  detected: ["Found a threat", { tone: "warn", icon: "alert" }],
-  passed: ["Found nothing", { tone: "ok", icon: "check" }],
-  not_covered: ["Not covered", { icon: "off" }],
-  not_set_up: ["Not set up", { icon: "off" }],
-  failed: ["Failed", { tone: "warn", icon: "error", failed: true }],
-});
 
 const tags = (types) => el("span", { class: "cluster" }, types.map(detectorTag));
 
 function vendors(rows) {
   const row = (vendor) => {
-    const [label, look] = Object.hasOwn(STATE, String(vendor.state)) ? STATE[vendor.state] : ["Unknown", { tone: "warn", icon: "help" }];
+    const look = vendorLook(vendor.state);
     return el("tr", {},
       el("th", { scope: "row" }, vendor.vendor),
-      el("td", {}, pill(label, look)),
+      el("td", {}, pill(look.label, look)),
       el("td", {}, vendor.error ? vendor.error : tags(vendor.detections)),
       el("td", { class: "num" }, vendor.ms === null ? "" : formatMs(vendor.ms)));
   };
@@ -38,7 +32,7 @@ export function createSummary(run) {
   const part = (title, ...content) => el("section", { class: "stack" }, el("h2", { class: "run__part" }, title), content);
   return el("div", { class: "trace" },
     verdictPanel(run.verdict, { text: verdictText(run) }),
-    run.error && callout("warn", "What went wrong", el("p", {}, run.error)),
+    run.error && callout("warn", "What went wrong", failureText(run.error)),
     callout("info", "This run has no single steps to show", el("p", {}, whyNoTrace(run))),
     run.vendors?.length > 0 && part("What each vendor said", vendors(run.vendors)),
     !run.vendors && run.attack_vectors.length > 0 && part("What was found", tags(run.attack_vectors)),

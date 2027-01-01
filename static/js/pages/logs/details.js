@@ -2,8 +2,9 @@
 // /api/runs/<id>. Runs of the benchmark, of Gateway Mode and of older versions have none.
 
 import { stageLook } from "../../components/pipeline.js";
+import { scanTitle } from "../../components/trace/words.js";
+import { gatewayDelivery } from "../../domain/runs.js";
 
-const STAGES = { inbound: "Prompt scan", model: "Model", outbound: "Reply scan" };
 const PLACES = {
   prompt: "In the prompt", reply: "In the reply", tool_result: "In a tool result or document",
   tool: "In a tool definition", history: "Earlier in the conversation", system: "In the system prompt",
@@ -38,7 +39,8 @@ export function timing(run) {
 
 function stageName(trace, stage) {
   const step = (trace.steps || []).find((candidate) => candidate.stage_id === stage.id);
-  return step ? `Step ${step.number}` : STAGES[stage.id] || stage.id;
+  if (step) return `Step ${step.number}`;
+  return stage.kind === "guard" ? scanTitle(stage) : stage.id === "model" ? "Model" : stage.id;
 }
 
 /** The prompt as the model got it, when something in it was masked: [{text, masked}], else null. */
@@ -50,18 +52,13 @@ export function maskedPrompt(run) {
 }
 
 const NOTHING = {
-  blocked_inbound: "Nothing. The prompt was stopped before the model saw it.",
-  blocked_outbound: "Nothing. The model wrote a reply, and the reply scan stopped it. The page of this run has the text.",
+  blocked_inbound: "Nothing. The request was stopped before the model saw it.",
+  blocked_outbound: "Nothing. The model wrote a reply, and the outbound scan stopped it. The page of this run has the text.",
   scan_error: "Nothing. A scan failed, so the run was stopped.",
   model_error: "Nothing. The model did not answer.",
   scan_only: "No model was asked. This run only scanned the text.",
 };
 
-// A gateway run has no reply in the logs. Without one, its result says so.
-const GATEWAY = {
-  blocked: "Nothing from the model. The gateway stopped the prompt.",
-  model_error: "Nothing. The request got no answer.",
-};
 
 /**
  * What the user received.
@@ -69,7 +66,7 @@ const GATEWAY = {
  */
 export function delivery(run) {
   const { trace } = run;
-  if (run.kind === "gateway") return { note: GATEWAY[run.verdict] || "The reply. Gateway Mode does not save its text." };
+  if (run.kind === "gateway") return { note: gatewayDelivery(run.verdict) };
   if (trace?.mode === "agent") return agentDelivery(trace);
   if (trace) {
     const { reason, segments = [], tool_calls: calls = [] } = trace.delivered || {};
@@ -88,13 +85,3 @@ function agentDelivery(trace) {
   return { note: [`Stopped at step ${stopped.number} of ${trace.steps.length}: ${stopped.title}.`, stopped.effect].filter(Boolean).join(" ") };
 }
 
-const VENDOR_STATES = {
-  detected: { label: "Found a threat", tone: "warn", icon: "alert" },
-  passed: { label: "Found nothing", tone: "ok", icon: "check" },
-  not_covered: { label: "Not covered", tone: "neutral", icon: "off" },
-  not_set_up: { label: "Not set up", tone: "neutral", icon: "off" },
-  failed: { label: "Failed", tone: "warn", icon: "error", failed: true },
-};
-
-/** How the state of a vendor in a benchmark is shown. */
-export const vendorLook = (state) => VENDOR_STATES[state] || { label: "Unknown", tone: "warn", icon: "help", failed: true };

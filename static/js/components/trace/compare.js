@@ -7,13 +7,13 @@ import { verdictInfo } from "../../domain/verdicts.js";
 import { icon } from "../icons.js";
 import { createPipeline } from "../pipeline.js";
 import { verdictPanel } from "../status.js";
-import { differenceWords, leakedSecret, repliesDiffer } from "./difference.js";
+import { differenceWords, leakedSecret, repliesDiffer, speedWords } from "./difference.js";
 import { evidence } from "./evidence.js";
-import { maskedTexts, whatTheModelSaw, whatTheUserReceives } from "./flow.js";
+import { maskedTexts, receivesTitle, whatTheModelSaw, whatTheUserReceives } from "./flow.js";
 import { canInspect, openInspect } from "./inspect.js";
 import { pipelineStages, plannedStages } from "./stages.js";
 import { failureView, outcomeLine, sampleNote } from "./view.js";
-import { timesOf, verdictLines } from "./words.js";
+import { verdictLines } from "./words.js";
 
 // Half the width has no room for the long names, and a second line would put the parts out of step.
 const SHORT = { inbound: "Inbound", outbound: "Outbound" };
@@ -39,13 +39,6 @@ export function comparisonPlan(setup) {
   }));
 }
 
-function speed(result) {
-  if (result.protected.trace.verdict === "scan_error") return null; // the time of an error says nothing
-  const [plain, guarded] = [timesOf(result.unprotected.trace), timesOf(result.protected.trace)];
-  if (!plain || !guarded?.scans) return null;
-  return el("p", { class: "small muted" }, "The scans took ", el("b", { class: "num" }, formatMs(guarded.scans)),
-    result.unprotected.trace.verdict !== "model_error" && plain.model > 0 && [". The model alone took ", el("b", { class: "num" }, formatMs(plain.model))], ".");
-}
 
 /**
  * @param {{unprotected: {trace: object}, protected: {trace: object}}} result the answer of /api/analyze/compare
@@ -56,6 +49,7 @@ function speed(result) {
 export function createComparison(result, { animate = false, secrets = [], onShown } = {}) {
   const [plain, guarded] = [result.unprotected.trace, result.protected.trace];
   const sentences = differenceWords(plain, guarded, leakedSecret(plain, secrets), leakedSecret(guarded, secrets));
+  const speed = speedWords(guarded);
   const differenceId = uniqueId("difference");
   const late = []; // what appears after the paths have played
 
@@ -67,7 +61,7 @@ export function createComparison(result, { animate = false, secrets = [], onShow
     const part = (title, name, ...content) => el("div", { class: "side__part", dataset: { part: name } }, el("h4", {}, title), content);
     const rows = [
       verdictPanel(trace.verdict, { text: text.map((line) => el("span", { class: "trace__line" }, line)) }),
-      part("What the user receives", "delivered", whatTheUserReceives(trace, () => openInspect(trace, "withheld"), leakedSecret(trace, secrets))),
+      part(receivesTitle(trace), "delivered", whatTheUserReceives(trace, () => openInspect(trace, "withheld"), leakedSecret(trace, secrets))),
       part("What the model saw", "model", whatTheModelSaw(trace, "The whole input", maskedTexts(guarded), trace === guarded), failureView(trace)),
       el("div", { class: "side__foot" }, canInspect(trace) && el("button", { class: "btn btn--sm", type: "button", "aria-label": `Inspect requests and answers: ${about[1]}`, "aria-keyshortcuts": trace === guarded ? "I" : null, onclick: () => openInspect(trace) }, icon("search"), "Inspect requests and answers")),
     ];
@@ -79,7 +73,7 @@ export function createComparison(result, { animate = false, secrets = [], onShow
   const difference = el("div", { class: "difference", role: "status", "aria-labelledby": differenceId },
     el("h3", { class: "difference__label", id: differenceId }, "The difference"),
     el("p", { class: "difference__text" }, sentences.map((sentence) => el("span", { class: "trace__line" }, `${sentence} `))),
-    speed(result));
+    speed && el("p", { class: "small muted num" }, speed));
   const end = el("div", { class: "trace__rest" },
     repliesDiffer(plain, guarded) && el("p", { class: "small muted" }, "The model was asked twice, so its two replies can have different words."),
     outcomeLine(guarded),

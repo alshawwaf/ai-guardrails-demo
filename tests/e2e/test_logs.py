@@ -167,7 +167,7 @@ def test_days_filter_by_the_time_of_this_browser(open_page, app, saved):
 
 
 @pytest.mark.parametrize("text, verdict, expected", [
-    ("Charge card", "Masked", ["[CREDIT CARD]", "In the prompt", "PII: credit card", "Prompt scan"]),
+    ("Charge card", "Masked", ["[CREDIT CARD]", "In the prompt", "PII: credit card", "Inbound scan"]),
     ("parental leave", "Blocked", ["Nothing. The model wrote a reply", "In the reply"]),
     ("Read ticket", "Blocked", ["Stopped at step 3 of 4", "A support ticket takes over an agent"]),
     ("capital of Canada", "Not scanned", ["This is an answer of the demo model."]),

@@ -4,15 +4,16 @@
 import { wireDialog } from "../../components/dialog.js";
 import { icon } from "../../components/icons.js";
 import { errorState, loadingState } from "../../components/state.js";
-import { callout, detectorTag, pill, verdictPanel } from "../../components/status.js";
-import { api, isSignedOut } from "../../core/api.js";
+import { callout, detectorTag, failureText, pill, verdictPanel } from "../../components/status.js";
+import { api, isSignedOut, messageOf } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { formatMoment, formatMs } from "../../core/format.js";
 import { withinTime } from "../../core/patience.js";
 import { latestOnly } from "../../core/poll.js";
 import { providerLabel } from "../../domain/providers.js";
 import { kindLabel, runUrl, verdictText } from "../../domain/runs.js";
-import { delivery, findings, maskedPrompt, timing, vendorLook } from "./details.js";
+import { vendorLook } from "../../domain/vendors.js";
+import { delivery, findings, maskedPrompt, timing } from "./details.js";
 
 const BESIDE_THE_TABLE = "(min-width: 900px)";
 
@@ -61,7 +62,7 @@ export function createRunPanel({ onStep, onDelete, onClose }) {
       body.scrollTop = 0;
     } catch (error) {
       if (isSignedOut(error)) return;
-      body.replaceChildren(errorState(error.status === 404 ? "This run is not in the logs any more" : "Could not load the run", error.status === 404 ? "Somebody deleted it." : error.message, error.status === 404 ? null : () => show(id)));
+      body.replaceChildren(errorState(error.status === 404 ? "This run is not in the logs any more" : "Could not load the run", error.status === 404 ? "Somebody deleted it." : messageOf(error), error.status === 404 ? null : () => show(id)));
     } finally {
       clearTimeout(waiting);
     }
@@ -99,12 +100,12 @@ function runDetails(run) {
   const reason = run.kind === "gateway" && run.result?.reason;
   return [
     verdictPanel(run.verdict, { text: verdictText(run) }),
-    run.error && callout("warn", "What went wrong", el("p", {}, run.error)),
+    run.error && callout("warn", "What went wrong", failureText(run.error)),
     facts(run),
     section(run.trace?.mode === "agent" ? "The user asked" : "Prompt", textBox([{ text: run.prompt }]),
       documents.length > 0 && el("p", { class: "small muted" }, `The model also read: ${documents.map((item) => item.name || item.kind).join(", ")}.`)),
     masked && section("The model received", textBox(masked)),
-    run.vendors?.length > 0 && section("Products", vendorList(run.vendors)),
+    run.vendors?.length > 0 && section("Vendors", vendorList(run.vendors)),
     !isBenchmark && section(run.trace?.mode === "agent" ? "What happened" : "The user received",
       received.segments && textBox(received.segments), received.note && el("p", {}, received.note)),
     found.length > 0 && section("Found", found.map(({ place, types }) => el("div", { class: "run-panel__found" },

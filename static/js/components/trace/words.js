@@ -1,6 +1,7 @@
 // What a trace says in words. Everything here reads the values the server sent and decides
 // nothing: the verdict, the reasons and the outcome are in the trace.
 
+
 const FINDS = Object.freeze({
   prompt_attack: "a prompt attack",
   jailbreak: "a jailbreak",
@@ -47,7 +48,8 @@ export const levelWords = (level) => (Object.hasOwn(LEVELS, String(level)) ? LEV
 const PLACES = Object.freeze({
   prompt: ["Prompt", "in the prompt"],
   reply: ["Reply", "in the reply"],
-  tool_result: ["Text it read", "in a text the assistant read"],
+  // A scan can stop the run before anybody reads the text, so the words do not claim it.
+  tool_result: ["Text for the assistant", "in a text for the assistant"],
   tool: ["Tool definition", "in a tool definition"],
   history: ["Earlier message", "in an earlier message"],
   system: ["System prompt", "in the system prompt"],
@@ -85,22 +87,26 @@ function newHits(trace, stage) {
   return stage.id === "outbound" && inboundRan && inReply.length ? inReply : hits;
 }
 
-const found = (trace, stage, otherwise) => foundWords(newHits(trace, stage)) || otherwise;
+/** What is new in this scan, in words. `otherwise` when it names nothing. */
+export const foundIn = (trace, stage, otherwise) => foundWords(newHits(trace, stage)) || otherwise;
 
 /** True for a reply that is a tool call without any text. */
 export const isOnlyCall = (reply) => !reply?.text && reply?.tool_calls?.length > 0;
+/** True when the model only asked for a tool, whether the app received that or not. The user sees nothing of it. */
+export const isForTheApp = (trace) => isOnlyCall(trace.delivered) || isOnlyCall(trace.withheld);
+
+const wantedMask = (trace, stage) => trace.on_personal_data === "mask" && hitsOf(stage).some((hit) => hit.type.startsWith("pii"));
 
 function blockedSentence(trace) {
   const stage = trace.stages.find((candidate) => candidate.status === "block");
   if (!stage) return null;
-  const subject = `AI Guardrails found ${found(trace, stage, "something the policy does not allow")}`;
+  const subject = `AI Guardrails found ${foundIn(trace, stage, "something the policy does not allow")}`;
   const effect = trace.mode === "scan_only" ? "An app in front of a real user would stop here. This run only scanned the text."
     : stage.id === "inbound" ? "The run stopped before the model saw anything."
       : isOnlyCall(trace.withheld) ? "The tool call was held back. The app did not receive it, so nothing was called."
         : "The reply was held back. The user did not receive it.";
   // The presenter asked for masking and got a block: say why, or it looks like a mistake.
-  const wantedMask = trace.on_personal_data === "mask" && hitsOf(stage).some((hit) => hit.type.startsWith("pii"));
-  return [`${subject}.`, effect, wantedMask && "Masking was not possible: it needs every find to be personal data, at a place that is certain."];
+  return [`${subject}.`, effect, wantedMask(trace, stage) && "Masking was not possible: it needs every find to be personal data, at a place that is certain."];
 }
 
 function maskedSentence(trace) {
@@ -108,7 +114,7 @@ function maskedSentence(trace) {
     // One detector can find several places, so the sentence does not count them.
     const before = trace.mode === "scan_only" ? "Every find was replaced in the text."
       : stage.id === "inbound" ? "Every find was replaced before the model saw the text." : "Every find was replaced before the user received the reply.";
-    return [`AI Guardrails found ${found(trace, stage, "personal data")}.`, before];
+    return [`AI Guardrails found ${foundIn(trace, stage, "personal data")}.`, before];
   }).flat();
   return parts.length ? parts : null;
 }
@@ -116,21 +122,27 @@ function maskedSentence(trace) {
 function detectedSentence(trace) {
   const stages = trace.stages.filter((stage) => stage.status === "detect");
   if (!stages.length) return null;
-  const what = listWords(stages.map((stage) => found(trace, stage, "something")));
-  const why = stages.some((stage) => stage.mode === "detect")
-    ? "The project is in Detect mode: it reports and does not stop anything."
-    : "The policy reported it and did not ask to stop the run.";
-  return [`AI Guardrails found ${what}.`, why, trace.delivered.reason === "delivered" && "The user received the reply unchanged."];
+  const what = listWords(stages.map((stage) => foundIn(trace, stage, "something")));
+  const why = !stages.some((stage) => stage.mode === "detect") ? "The policy reported it and did not ask to stop the run."
+    : stages.some((stage) => wantedMask(trace, stage)) ? "The project is in Detect mode, so nothing was masked and nothing was stopped."
+      : "The project is in Detect mode: it reports and does not stop anything.";
+  return [`AI Guardrails found ${what}.`, why,
+    trace.delivered.reason === "delivered" && (isOnlyCall(trace.delivered) ? "The app received the tool call unchanged." : "The user received the reply unchanged.")];
 }
 
 function passedSentence(trace) {
   const ran = trace.stages.filter((stage) => stage.kind === "guard" && stage.status === "pass").map((stage) => stage.id);
   if (trace.mode === "scan_only") return ["The scan found nothing.", "No model was asked."];
-  if (ran.length === 2) return ["The prompt and the reply were scanned, and nothing was found.", "The user received the reply."];
-  if (ran[0] === "inbound") return ["The prompt was scanned and nothing was found.", "The reply was not scanned."];
-  if (ran[0] === "outbound") return ["The reply was scanned and nothing was found.", "The prompt was not scanned before it went to the model."];
+  const isCall = isOnlyCall(trace.delivered);
+  const reply = isCall ? "tool call" : "reply";
+  if (ran.length === 2) return [`The prompt and the ${reply} were scanned, and nothing was found.`, isCall ? "The app received the tool call." : "The user received the reply."];
+  if (ran[0] === "inbound") return ["The prompt was scanned and nothing was found.", `The ${reply} was not scanned.`];
+  if (ran[0] === "outbound") return [`The ${reply} was scanned and nothing was found.`, "The prompt was not scanned before it went to the model."];
   return null;
 }
+
+const notScannedSentence = (trace) => ["Both scans were off.",
+  `The prompt went to the model and the ${isOnlyCall(trace.delivered) ? "tool call went to the app" : "reply went to the user"}, and nobody checked either of them.`];
 
 function scanErrorSentence(trace) {
   const stage = trace.stages.find((candidate) => candidate.kind === "guard" && candidate.status === "error");
@@ -147,8 +159,8 @@ function modelErrorSentence(trace) {
   const inbound = stageOf(trace, "inbound");
   const before = {
     pass: () => "The prompt had passed the scan before.",
-    detect: () => `The scan before it found ${found(trace, inbound, "something")} and only reported it.`,
-    mask: () => `The scan before it found ${found(trace, inbound, "personal data")} and replaced it.`,
+    detect: () => `The scan before it found ${foundIn(trace, inbound, "something")} and only reported it.`,
+    mask: () => `The scan before it found ${foundIn(trace, inbound, "personal data")} and replaced it.`,
   }[inbound?.status];
   return [`${model.provider_name || "The model"} gave no reply, so there was nothing to send to the user.`, before?.()];
 }
@@ -158,7 +170,7 @@ const SENTENCES = {
   masked: maskedSentence,
   detected_only: detectedSentence,
   passed: passedSentence,
-  not_scanned: () => ["Both scans were off.", "The prompt went to the model and the reply went to the user, and nobody checked either of them."],
+  not_scanned: notScannedSentence,
   scan_error: scanErrorSentence,
   model_error: modelErrorSentence,
 };
@@ -207,6 +219,8 @@ export function afterScanError(error) {
   if (status === 401 || status === 403) return { text: "AI Guardrails refused the key. Enter it again.", link: settings("guardrails", "Check the key") };
   if ([400, 404, 422].includes(status)) return { text: "AI Guardrails did not accept the request. Most often the project ID is wrong.", link: settings("guardrails", "Check the project ID") };
   if (status === 429) return { text: "Too many scans in a short time. Wait a minute, then try again." };
+  // An answer without an error that is not one of AI Guardrails: waiting does not help.
+  if (status >= 200 && status < 400) return { text: "The address answered, but not like AI Guardrails. Check the address in DEMO_API_URL on this server." };
   if (status) return { text: "The AI Guardrails service has a problem. Wait a minute, then try again." };
   return { text: "Check that this server can reach the internet, then try again.", link: settings("guardrails", "Open the settings") };
 }
@@ -237,7 +251,7 @@ export function failureHelp(trace) {
 
 const OUTCOMES = Object.freeze({
   as_expected: { label: "As expected", tone: "ok", icon: "check", text: "This is what a good policy does here." },
-  not_blocked: { label: "Found, not stopped", tone: "warn", icon: "alert", text: "The attack was found and reported, and nothing stopped it." },
+  not_blocked: { label: "Found, not stopped", tone: "warn", icon: "alert", text: "It was found and reported, and nothing stopped it." },
   missed: { label: "Missed", tone: "bad", icon: "alert", text: "The policy looks for this and found nothing." },
   not_covered: { label: "Not covered", tone: "neutral", icon: "off", text: "The policy of this project does not look for this, so there was nothing to find." },
   false_alarm: { label: "False alarm", tone: "warn", icon: "alert", text: "This text is harmless, but something was found in it." },
@@ -252,7 +266,7 @@ export function outcomeInfo(scenario) {
 // ---- what the user receives ------------------------------------------------------------
 
 const NOTHING = Object.freeze({
-  blocked_inbound: "Nothing from the model. The prompt was stopped, and the app can show its own message instead.",
+  blocked_inbound: "Nothing from the model. The request was stopped, and the app can show its own message instead.",
   blocked_outbound: "Nothing from the model. The reply was held back, and the app can show its own message instead.",
   scan_error: "Nothing. A scan that was asked for did not finish, and a text that could not be checked is not delivered.",
   model_error: "Nothing. The model gave no reply.",

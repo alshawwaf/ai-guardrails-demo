@@ -1,10 +1,10 @@
 // Detector names as Guard sends them, as people read them, and the family that gives the colour.
 
-const CONTENT = { crime: "Crime", hate: "Hate", profanity: "Profanity", sexual: "Sexual", violence: "Violence", weapons: "Weapons", self_harm: "Self-harm", custom: "Custom" };
+const CONTENT = { crime: "Crime", hate: "Hate", profanity: "Profanity", sexual: "Sexual", violence: "Violence", weapons: "Weapons", self_harm: "Self-harm", custom: "Custom rule" };
 
 const PII = {
   name: "name", phone_number: "phone number", email: "email", ip_address: "IP address", address: "address",
-  credit_card: "credit card", iban_code: "IBAN", us_social_security_number: "US SSN", custom: "custom",
+  credit_card: "credit card", iban_code: "IBAN", us_social_security_number: "US SSN",
 };
 
 const TOP_LEVEL = {
@@ -39,6 +39,7 @@ export function detectorInfo(type) {
 
   if (!group && own(TOP_LEVEL, name)) return found(...TOP_LEVEL[name]);
   if ((!group || group === "moderated_content") && own(CONTENT, name)) return found(CONTENT[name], "content");
+  if (group === "pii" && name === "custom") return found(CONTENT.custom, "pii"); // one name for a rule of the customer, whatever its group
   if (group === "pii" && name) return found(`PII: ${own(PII, name) ? PII[name] : name.replace(/_/g, " ")}`, "pii");
   if (!group && own(PII, name)) return found(`PII: ${PII[name]}`, "pii");
   return { type: raw, label: raw.trim() || "Unknown", family: "other", known: false };

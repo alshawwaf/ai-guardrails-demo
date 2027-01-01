@@ -2,6 +2,7 @@
 
 import { el } from "../core/dom.js";
 import { detectorInfo } from "../domain/detectors.js";
+import { splitDetail } from "../domain/messages.js";
 import { verdictInfo } from "../domain/verdicts.js";
 import { icon } from "./icons.js";
 
@@ -41,6 +42,13 @@ export function messagePanel({ tone, icon: name, title, text, failed = false, ve
 export function detectorTag(type) {
   const info = detectorInfo(type);
   return el("span", { class: "tag", title: info.label === info.type ? null : info.type, dataset: { family: info.family } }, info.label);
+}
+
+/** The reason of a failure for everybody, with the text of a library behind a click. */
+export function failureText(message, props = {}) {
+  const { reason, detail } = splitDetail(message);
+  return [el("p", props, reason),
+    detail && el("details", { class: "more" }, el("summary", {}, "Details"), el("code", { class: "failure__detail" }, detail))];
 }
 
 const CALLOUT_ICON = { ok: "check", bad: "error", warn: "alert", info: "info", neutral: "info" };
