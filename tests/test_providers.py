@@ -17,6 +17,7 @@ from fake_http import (
     anthropic_answer,
     gemini_answer,
     guard_answer,
+    ollama_answer,
     openai_answer,
 )
 from guardrails.providers import anthropic, gemini, ollama, openai
@@ -98,7 +99,7 @@ def test_gemini_call(signed_in, save_settings, fake_http, model_name, path):
     call, = fake_http.calls
     assert call["url"] == "%s/%s:generateContent" % (GEMINI_URL, path)
     assert call["headers"]["x-goog-api-key"] == "fake-gemini-key"
-    assert call["json"] == {"contents": "hello"}
+    assert call["json"] == {"contents": [{"role": "user", "parts": [{"text": "hello"}]}]}
     assert call["timeout"]
 
 
@@ -117,12 +118,13 @@ def test_anthropic_call(signed_in, save_settings, fake_http):
 
 
 def test_ollama_call(signed_in, app, fake_http):
-    fake_http.on("POST", OLLAMA_URL, {"response": "local says hi"})
+    fake_http.on("POST", OLLAMA_URL, ollama_answer("local says hi"))
     data = analyze(signed_in, model_provider="ollama", model_name="tiny").get_json()
     assert data["openai_response"] == "local says hi"
     call, = fake_http.calls
-    assert call["url"] == OLLAMA_URL + "/api/generate"
-    assert call["json"] == {"model": "tiny", "prompt": "hello", "stream": False}
+    assert call["url"] == OLLAMA_URL + "/api/chat"
+    assert call["json"] == {"model": "tiny", "stream": False,
+                            "messages": [{"role": "user", "content": "hello"}]}
 
 
 def test_openai_call(signed_in, save_settings, fake_http):
@@ -227,10 +229,11 @@ def test_guarded_run_is_stored_with_both_scans(app, signed_in, save_settings,
                    use_guardrails_outbound=True).get_json()
     assert data["guardrails_result"]["flagged"] is False
     assert data["guardrails_outbound_result"]["flagged"] is False
-    assert [c["json"]["messages"][0]["role"] for c in fake_http.sent_to(GUARD_URL)] == [
-        "user", "assistant"]
+    assert [[m["role"] for m in c["json"]["messages"]] for c in fake_http.sent_to(GUARD_URL)] == [
+        ["user"], ["user", "assistant"]]
     log, = signed_in.get("/api/logs").get_json()["logs"]
-    assert set(log) == {"id", "timestamp", "prompt", "attack_vectors", "result", "request", "error"}
+    assert set(log) == {"id", "timestamp", "prompt", "attack_vectors", "result", "request", "error",
+                        "kind", "verdict", "provider", "model", "total_ms"}
     assert {"flagged", "inbound_result", "outbound_result", "openai_response",
             "attack_vectors"} <= set(log["result"])
     assert log["result"]["openai_response"] == "fine"

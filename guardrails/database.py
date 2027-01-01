@@ -3,10 +3,11 @@
 import logging
 import os
 
-from sqlalchemy import event
+from sqlalchemy import event, inspect
 from sqlalchemy.engine import make_url
 
 from guardrails.extensions import db
+from guardrails.models import ADDED_LOG_COLUMNS, Log
 from guardrails.textsafe import clean_log_text
 
 
@@ -19,6 +20,25 @@ def ensure_sqlite_parent_dir(uri):
                 os.makedirs(os.path.dirname(url.database), exist_ok=True)
     except Exception:
         pass
+
+
+def add_missing_log_columns():
+    """Add the newer columns to a logs table that an older version created.
+
+    create_all() never changes an existing table. The columns are all optional, so the
+    older version still works with the table.
+    """
+    present = {column["name"] for column in inspect(db.engine).get_columns(Log.__tablename__)}
+    missing = [name for name in ADDED_LOG_COLUMNS if name not in present]
+    if not missing:
+        return []
+    with db.engine.begin() as connection:
+        for name in missing:
+            kind = Log.__table__.columns[name].type.compile(db.engine.dialect)
+            # Constant names and types from the model, no input.
+            connection.exec_driver_sql("ALTER TABLE logs ADD COLUMN %s %s" % (name, kind))
+    logging.info("Added columns to the logs table: %s", ", ".join(missing))
+    return missing
 
 
 def _sqlite_engine():

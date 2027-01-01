@@ -1,53 +1,127 @@
-"""Google Gemini models, through the google-genai SDK."""
+"""Google Gemini models, through the REST API."""
 
-import logging
+from urllib.parse import quote
 
-from google import genai
-
-from guardrails.config import LLM_TIMEOUT
-from guardrails.providers.base import ProviderError, cached_models, remember_models
+from guardrails.outbound import ApiKey
+from guardrails.providers.base import (
+    ChatResult,
+    ProviderError,
+    call_arguments,
+    checked_result,
+    post_chat,
+    read_model_list,
+    refused_reply,
+    system_text,
+    tool_call,
+    tool_names,
+)
 from guardrails.settings.store import setting_or_env
-from guardrails.textsafe import clean_log_text
 
 NAME = "Gemini"
-# The client of the last key, so that not every prompt creates one.
-GEMINI_CACHE = {"api_key": None, "model_instance": None}
+API_URL = "https://generativelanguage.googleapis.com/v1beta"
+DEFAULT_MODEL = "gemini-2.0-flash"
+# Gemini 3 refuses a function call in the conversation that carries no signature of
+# its own. Google documents this value for calls that another source wrote.
+UNSIGNED_CALL = "skip_thought_signature_validator"
+_BLOCKED_REASONS = frozenset(
+    {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "LANGUAGE"}
+)
 
 
-def gemini_client(api_key):
-    """google-genai client with a request timeout (ms) where the SDK supports it."""
-    try:
-        return genai.Client(api_key=api_key, http_options={"timeout": LLM_TIMEOUT * 1000})
-    except Exception:
-        return genai.Client(api_key=api_key)
+def _key():
+    value = setting_or_env("GEMINI_API_KEY")
+    return ApiKey("GEMINI_API_KEY", value, "x-goog-api-key") if value else None
+
+
+def is_configured():
+    return _key() is not None
 
 
 def list_models():
     """Model names, [] without a key or when the list cannot be read."""
-    api_key = setting_or_env("GEMINI_API_KEY")
-    if not api_key:
+    key = _key()
+    if key is None:
         return []
-    cached = cached_models("gemini")
-    if cached:
-        return cached
-    try:
-        found = gemini_client(api_key).models.list()
-        models = sorted({m.name.replace("models/", "") for m in found}, reverse=True)
-    except Exception as exc:
-        logging.error("Error fetching Gemini models: %s", clean_log_text(exc))
-        return []
-    return remember_models("gemini", models)
+    return read_model_list("gemini", API_URL + "/models?pageSize=1000", _names, key) or []
 
 
-def complete(prompt, model=None):
-    api_key = setting_or_env("GEMINI_API_KEY")
-    if not api_key:
+def _names(answer):
+    """Models that can answer a prompt. The list also has models for embeddings."""
+    return sorted(
+        {
+            item["name"].replace("models/", "")
+            for item in answer["models"]
+            if "generateContent" in item.get("supportedGenerationMethods", ["generateContent"])
+        },
+        reverse=True,
+    )
+
+
+def complete(messages, model=None, tools=None):
+    key = _key()
+    if key is None:
         raise ProviderError("not_configured", "Gemini API key not configured.")
-    if GEMINI_CACHE["api_key"] != api_key or GEMINI_CACHE["model_instance"] is None:
-        GEMINI_CACHE["model_instance"] = gemini_client(api_key)
-        GEMINI_CACHE["api_key"] = api_key
-    model = model or "gemini-2.0-flash"
-    if not model.startswith("models/"):
-        model = "models/" + model
-    client = GEMINI_CACHE["model_instance"]
-    return client.models.generate_content(model=model, contents=prompt).text
+    model = (model or DEFAULT_MODEL).replace("models/", "", 1)
+    body = {"contents": _contents(messages)}
+    if system_text(messages):
+        body["systemInstruction"] = {"parts": [{"text": system_text(messages)}]}
+    if tools:
+        body["tools"] = [{"functionDeclarations": [_declaration(t["function"]) for t in tools]}]
+    url = "%s/models/%s:generateContent" % (API_URL, quote(model, safe=""))
+    return _read_answer(post_chat(NAME, url, body, key), model)
+
+
+def _declaration(function):
+    fields = ("name", "description", "parameters")
+    return {name: function[name] for name in fields if function.get(name)}
+
+
+def _contents(messages):
+    names, contents = tool_names(messages), []
+    for message in messages:
+        if message["role"] in ("system", "developer"):
+            continue
+        role = "model" if message["role"] == "assistant" else "user"
+        if not contents or contents[-1]["role"] != role:
+            contents.append({"role": role, "parts": []})
+        contents[-1]["parts"].extend(_parts(message, names))
+    return contents
+
+
+def _parts(message, names):
+    if message["role"] == "tool":
+        return [{"functionResponse": {"name": names[message["tool_call_id"]],
+                                      "response": {"result": message["content"]}}}]
+    parts = [{"text": message["content"]}] if message["content"] else []
+    for index, call in enumerate(message.get("tool_calls") or []):
+        part = {"functionCall": {"name": call["function"]["name"], "args": call_arguments(call)}}
+        if index == 0:
+            part["thoughtSignature"] = UNSIGNED_CALL
+        parts.append(part)
+    return parts
+
+
+def _read_answer(exchange, model):
+    answer = exchange.response
+    try:
+        candidates = answer.get("candidates") or []
+        if not candidates:
+            reason = (answer.get("promptFeedback") or {}).get("blockReason")
+            if reason:
+                raise refused_reply(NAME, "block reason %s" % reason, exchange)
+        candidate = candidates[0] if candidates else {}
+        parts = (candidate.get("content") or {}).get("parts") or []
+        text = "".join(p.get("text") or "" for p in parts if not p.get("thought"))
+        calls = [
+            tool_call("call_%d" % (i + 1), p["functionCall"]["name"], p["functionCall"].get("args"))
+            for i, p in enumerate(parts) if "functionCall" in p
+        ]
+        finish_reason = candidate.get("finishReason")
+    except (AttributeError, KeyError, TypeError):
+        raise ProviderError(
+            "call_failed", "Error calling Gemini: the answer has an unknown format", exchange
+        ) from None
+    if finish_reason in _BLOCKED_REASONS and not text:
+        raise refused_reply(NAME, "finish reason %s" % finish_reason, exchange)
+    return checked_result(
+        NAME, ChatResult(text, answer.get("modelVersion") or model, calls, finish_reason, exchange))

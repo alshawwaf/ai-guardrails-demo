@@ -16,11 +16,11 @@ def _render_playground():
     return render_template(
         "playground.html",
         available_models=openai.list_models(),
-        azure_deployment=setting_or_env("AZURE_OPENAI_DEPLOYMENT", "gpt-4o-mini-2024-07-18"),
+        azure_deployment=azure_openai.deployment(),
         gemini_models=gemini.list_models(),
         ollama_models=ollama.list_models(),
         anthropic_models=anthropic.list_models(),
-        is_azure_openai_configured=azure_openai.has_key_and_endpoint(),
+        is_azure_openai_configured=azure_openai.is_configured(),
         is_azure_content_safety_configured=azure_content_safety.is_configured(),
         default_provider=setting_or_env("DEFAULT_LLM_PROVIDER", "ollama"),
         default_model=setting_or_env("DEFAULT_LLM_MODEL", ollama.DEFAULT_MODEL),

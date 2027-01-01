@@ -86,7 +86,8 @@ def test_a_download_does_not_switch_the_scanner_on(signed_in, model_manager, mod
 def test_a_scanner_switched_on_is_used(signed_in, model_manager):
     signed_in.post("/api/models/toggle", json={"id": "deberta-v3-base", "enabled": False})
     signed_in.post("/api/models/toggle", json={"id": "BanTopics", "enabled": True})
-    scanner, = llm_guard.get_llm_guard_pipeline()
+    (scanner,), failed = llm_guard.get_llm_guard_pipeline()
+    assert failed == {}
     assert type(scanner).__name__ == "BanTopics"
     assert scanner.options["topics"] == ["violence", "hate", "crime"]
 

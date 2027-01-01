@@ -2,147 +2,284 @@
 
 import logging
 import time
-import uuid
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Optional
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
+from typing import Any, List, Optional
 
-from guardrails.guard_client import attack_vector_names, call_guard, detected_types
-from guardrails.providers.base import ProviderError
-from guardrails.providers.registry import ask_model
+from guardrails.guard_client import Detection, ScanError, ScanResult, screen, short_names
+from guardrails.outbound import Exchange
+from guardrails.providers.base import ChatResult, ProviderError
+from guardrails.providers.registry import MODEL_PROVIDERS
+from guardrails.spans import Span, locate, masked_text, merge, segments
 from guardrails.textsafe import clean_log_text, prompt_fingerprint
+
+_TARGETS = {"user": "prompt", "tool": "tool_result", "assistant": "history"}
+
+
+@dataclass(frozen=True)
+class GuardAccess:
+    """Key and project of AI Guardrails, read once for a run."""
+
+    api_key: str
+    project_id: str = ""
+
+
+@dataclass(frozen=True)
+class RunRequest:
+    """What a caller of /api/analyze asked for."""
+
+    prompt: str  # the last user text; the title of the run
+    messages: List[dict]
+    provider: str
+    model: Optional[str] = None
+    tools: List[dict] = field(default_factory=list)
+    scan_inbound: bool = False
+    scan_outbound: bool = False
+    scan_only: bool = False
+    mask_personal_data: bool = False
+
+
+@dataclass
+class GuardStage:
+    """One scan. ``status`` is off, skip, pass, detect, mask, block or error."""
+
+    id: str
+    status: str = "off"
+    messages: List[dict] = field(default_factory=list)  # as they go on: masked if need be
+    scan: Optional[ScanResult] = None
+    error: Optional[dict] = None
+    exchange: Optional[Exchange] = None
+    spans: List[tuple] = field(default_factory=list)  # (message index, Span)
+    texts: List[dict] = field(default_factory=list)
+    kind = "guard"
+
+    @property
+    def stops(self):
+        return self.status in ("block", "error")
+
+    def target_of(self, detection):
+        """What a detection is about: prompt, reply, tool_result, history, system or tool."""
+        if detection.tool_id is not None:
+            return "tool"
+        return self.target_at(self.message_index(detection))
+
+    def target_at(self, index):
+        role = self.messages[index]["role"]
+        if role == "assistant" and index == len(self.messages) - 1:
+            return "reply"
+        return _TARGETS.get(role, "system")
+
+    def message_index(self, found):
+        """Guard names the message. An answer that does not is about the last one."""
+        index = found.message_id
+        last = len(self.messages) - 1
+        return index if index is not None and 0 <= index <= last else last
+
+    @property
+    def types(self):
+        return [hit.type for hit in self.scan.hits] if self.scan else []
+
+
+@dataclass
+class ModelStage:
+    """The model call. ``status`` is off, skip, run or error."""
+
+    provider: str
+    status: str = "skip"
+    result: Optional[ChatResult] = None
+    error: Optional[dict] = None
+    exchange: Optional[Exchange] = None
+    id = "model"
+    kind = "llm"
 
 
 @dataclass
 class GuardedRun:
-    """Everything known about one /api/analyze request."""
+    """A request and everything that happened to it."""
 
-    prompt: str
-    scan_inbound: bool
-    scan_outbound: bool
-    provider: str
-    model: Optional[str] = None
-    inbound: Optional[dict] = None
-    outbound: Optional[dict] = None
-    inbound_error: Optional[dict] = None
-    outbound_error: Optional[dict] = None
-    llm_error: Optional[dict] = None
-    reply: Optional[str] = None
+    request: RunRequest
+    inbound: GuardStage
+    model: ModelStage
+    outbound: GuardStage
     error: Optional[str] = None
+    total_ms: int = 0
+    compare: Optional[dict] = None  # which side of a comparison this is
 
-    def summary(self):
-        """The result as shown to the user. ``flagged`` means Guard said to block.
-
-        A project in Detect mode reports what it finds but never sets
-        ``flagged``: then only ``detected`` and ``attack_vectors`` are set.
-        """
-        vectors = attack_vector_names(self.inbound, self.outbound)
-        inbound_flagged = bool(self.inbound and self.inbound["flagged"])
-        outbound_flagged = bool(self.outbound and self.outbound["flagged"])
-        flagged = inbound_flagged or outbound_flagged
-        return {
-            "flagged": flagged,
-            "inbound_flagged": inbound_flagged,
-            "outbound_flagged": outbound_flagged,
-            "detected": flagged or bool(vectors),
-            "attack_vectors": vectors,
-            "llm_error": self.llm_error,
-            "openai_response": self.reply,
-        }
-
-    def response(self):
-        body = {
-            "prompt": self.prompt,
-            "guardrails_result": self.inbound,
-            "guardrails_outbound_result": self.outbound,
-            "guardrails_error": self.inbound_error,
-            "guardrails_outbound_error": self.outbound_error,
-            **self.summary(),
-        }
-        if self.error:
-            body["error"] = self.error
-        return body
-
-    def log_entry(self):
-        result = {
-            **self.summary(),
-            "inbound_result": self.inbound,
-            "outbound_result": self.outbound,
-        }
-        scan_error = self.inbound_error or self.outbound_error
-        if scan_error:
-            result["guardrails_error"] = scan_error
-        return {
-            "id": str(uuid.uuid4()),
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "prompt": self.prompt,
-            "result": result,
-            "attack_vectors": result["attack_vectors"],
-            "request": {
-                "prompt": self.prompt,
-                "use_guardrails": self.scan_inbound,
-                "use_guardrails_outbound": self.scan_outbound,
-                "model_provider": self.provider,
-                "model_name": self.model,
-            },
-            "error": self.error,
-        }
+    @property
+    def http_status(self):
+        return 502 if "error" in (self.inbound.status, self.outbound.status) else 200
 
 
-def _guard_scan(direction, role, text, api_key, project_id):
-    """Scan one message. Returns what call_guard() returns, and logs the outcome."""
+def run_guarded(request, guard):
+    """Run the request. Fails closed: when a requested scan fails or blocks, the prompt
+    is not sent to the model, or the reply is not delivered."""
+    run = _planned(request)
     started = time.monotonic()
-    result, error = call_guard(api_key, project_id, [{"role": role, "content": text}])
-    if result is not None:
-        logging.info(
-            "Guardrails %s scan ok flagged=%s detected=%s ms=%d %s",
-            direction,
-            result["flagged"],
-            clean_log_text(",".join(detected_types(result)) or "-", 200),
-            int((time.monotonic() - started) * 1000),
-            prompt_fingerprint(text) if role == "user" else "response_len=%d" % len(text),
-        )
-        if result.get("breakdown"):
-            result["attack_vectors"] = attack_vector_names(result)
-    return result, error
-
-
-def run_guarded_prompt(run, api_key, project_id):
-    """Fill in ``run``. Returns the HTTP status.
-
-    Fails closed: when a requested scan fails, the prompt is not sent, or the
-    unscanned reply is dropped.
-    """
-    if run.scan_inbound:
-        run.inbound, run.inbound_error = _guard_scan(
-            "inbound", "user", run.prompt, api_key, project_id
-        )
-        if run.inbound_error:
-            run.error = (
-                "AI Guardrails inbound scan failed (%s). The prompt was not sent to the model."
-                % run.inbound_error["message"]
-            )
-            return 502
-        if run.inbound["flagged"]:
-            return 200
-
     try:
-        reply = ask_model(run.provider, run.prompt, run.model)
+        _run_stages(run, guard)
+    finally:
+        run.total_ms = int((time.monotonic() - started) * 1000)
+    return run
+
+
+def run_comparison(request, guard):
+    """The same request twice: without any scan, and with both. Returns the two runs."""
+    variants = [
+        replace(request, scan_inbound=False, scan_outbound=False, mask_personal_data=False),
+        replace(request, scan_inbound=True, scan_outbound=True),
+    ]
+    # A local model answers one prompt at a time; two would only slow each other down.
+    workers = 1 if request.provider == "ollama" else 2
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return tuple(pool.map(lambda variant: run_guarded(variant, guard), variants))
+
+
+def _planned(request):
+    """A run in which nothing happened yet: every wanted stage is "skip"."""
+    inbound, outbound = request.scan_inbound, request.scan_outbound
+    if request.scan_only:
+        # A conversation that ends with the assistant is a reply to be judged.
+        outbound = request.messages[-1]["role"] == "assistant"
+        inbound = not outbound
+    return GuardedRun(
+        request=request,
+        inbound=GuardStage("inbound", "skip" if inbound else "off"),
+        model=ModelStage(request.provider, "off" if request.scan_only else "skip"),
+        outbound=GuardStage("outbound", "skip" if outbound else "off"),
+    )
+
+
+def _run_stages(run, guard):
+    request, messages = run.request, run.request.messages
+    if run.inbound.status != "off":
+        _scan(run, run.inbound, messages, request.tools, guard)
+        messages = run.inbound.messages
+        if run.inbound.stops or request.scan_only:
+            return
+    if run.model.status != "off":
+        _ask_model(run, messages)
+        if run.model.result is None:
+            return
+        messages = [*messages, run.model.result.as_message()]
+    if run.outbound.status != "off":
+        # Tool definitions are screened in every request that has them: once is enough.
+        tools = request.tools if run.inbound.status == "off" else []
+        _scan(run, run.outbound, messages, tools, guard)
+
+
+def _ask_model(run, messages):
+    stage, request = run.model, run.request
+    provider = MODEL_PROVIDERS[request.provider]
+    try:
+        stage.result = provider.complete(messages, request.model, request.tools or None)
     except ProviderError as exc:
         logging.error("Model call failed (%s): %s", exc.code, exc.message)
-        run.llm_error = {"provider": run.provider, "code": exc.code, "message": exc.message}
+        stage.status, stage.exchange = "error", exc.exchange
+        stage.error = {"provider": request.provider, "code": exc.code, "message": exc.message}
         run.error = exc.message
-        return 200
+        return
+    stage.status, stage.exchange = "run", stage.result.exchange
 
-    if run.scan_outbound:
-        run.outbound, run.outbound_error = _guard_scan(
-            "outbound", "assistant", reply, api_key, project_id
-        )
-        if run.outbound_error:
-            run.error = (
-                "AI Guardrails outbound scan failed (%s). The model response was withheld."
-                % run.outbound_error["message"]
-            )
-            return 502
-    run.reply = reply
-    return 200
+
+_FAILED_SCAN_EFFECT = {
+    "inbound": "The prompt was not sent to the model.",
+    "outbound": "The model response was withheld.",
+}
+
+
+def _scan(run, stage, messages, tools, guard):
+    stage.messages = messages
+    try:
+        stage.scan = screen(messages, guard.api_key, guard.project_id, tools=tools)
+    except ScanError as exc:
+        stage.status, stage.error, stage.exchange = "error", exc.details, exc.exchange
+        effect = "" if run.request.scan_only else " " + _FAILED_SCAN_EFFECT[stage.id]
+        run.error = "AI Guardrails %s scan failed (%s).%s" % (stage.id, exc.message, effect)
+        return
+    stage.exchange = stage.scan.exchange
+    all_located = _locate_matches(stage)
+    stage.status = _decide(run, stage, all_located)
+    _cut_texts(stage)
+    last_text = messages[-1]["content"]
+    logging.info(
+        "Guardrails %s scan ok status=%s flagged=%s detected=%s ms=%d %s",
+        stage.id,
+        stage.status,
+        stage.scan.flagged,
+        clean_log_text(",".join(stage.types) or "-", 200),
+        stage.exchange.ms,
+        "response_len=%d" % len(last_text)
+        if messages[-1]["role"] == "assistant" else prompt_fingerprint(last_text),
+    )
+
+
+def _locate_matches(stage):
+    """Fill in stage.spans. False when the place of a match is not certain."""
+    complete = True
+    for match in stage.scan.matches:
+        index = stage.message_index(match)
+        span = locate(stage.messages[index]["content"], match)
+        if span:
+            stage.spans.append((index, span))
+        complete = complete and span is not None
+    return complete
+
+
+def _decide(run, stage, all_located):
+    hits = stage.scan.hits
+    if stage.scan.flagged:
+        can_mask = run.request.mask_personal_data and all_located and _only_personal_data(stage)
+        return "mask" if can_mask else "block"
+    if stage.id == "outbound" and run.inbound.status != "off":
+        # Guard looks at the prompt again next to the reply. The first scan reported that.
+        hits = [hit for hit in hits if stage.target_of(hit) not in ("prompt", "tool_result")]
+    return "detect" if hits else "pass"
+
+
+def is_personal_data(detector_type):
+    return detector_type == "pii" or detector_type.startswith("pii/")
+
+
+def _only_personal_data(stage):
+    """True when hiding the located personal data removes every reason for the block."""
+    places = {(index, span.type) for index, span in stage.spans}
+    hits = stage.scan.hits
+    return bool(hits) and all(
+        is_personal_data(hit.type)
+        and hit.tool_id is None
+        and (stage.message_index(hit), hit.type) in places
+        # A prompt that already went to the model cannot be masked any more.
+        and (stage.id == "inbound" or stage.target_of(hit) == "reply")
+        for hit in hits
+    )
+
+
+def _cut_texts(stage):
+    """Texts with something found in them, in pieces; and the masked messages."""
+    masked = stage.status == "mask"
+    messages = list(stage.messages)
+    for index in sorted({index for index, _span in stage.spans}):
+        found: List[Span] = [
+            span for at, span in stage.spans
+            if at == index and (not masked or is_personal_data(span.type))
+        ]
+        pieces = segments(messages[index]["content"], merge(found), mask=masked)
+        stage.texts.append(
+            {"message_id": index, "target": stage.target_at(index), "segments": pieces})
+        if masked:
+            changed: dict[str, Any] = {**messages[index], "content": masked_text(pieces)}
+            messages[index] = changed
+    stage.messages = messages
+
+
+def attack_vectors(run):
+    """Short names of everything the scans detected, once each."""
+    return short_names(run.inbound.types + run.outbound.types)
+
+
+def detection_view(stage, detection: Detection):
+    return {
+        **detection.as_dict(),
+        "name": short_names([detection.type])[0],
+        "target": stage.target_of(detection),
+    }

@@ -70,7 +70,7 @@ def get_setting(key, default=None):
 
 def setting_or_env(key, default=""):
     """The saved value, else the environment variable of the same name, else the default."""
-    return get_setting(key) or os.getenv(key, default)
+    return get_setting(key) or os.getenv(key) or default
 
 
 def _encode_setting(key, value):

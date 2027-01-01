@@ -11,20 +11,35 @@ from sqlalchemy.exc import SQLAlchemyError
 from guardrails.extensions import db, needs_app_context
 from guardrails.models import Log
 from guardrails.textsafe import clean_log_text
+from guardrails.verdicts import VERDICTS, kind_of_saved, verdict_of_saved
 
 
 def save_log_to_db(entry):
+    """Write one run. Returns it as the pages see it.
+
+    The verdict comes with the entry, or is worked out from the stored result.
+    """
+    result, request = entry.get("result"), entry.get("request")
     log = Log(
+        kind=kind_of_saved(result),
+        verdict=entry.get("verdict") if entry.get("verdict") in VERDICTS
+        else verdict_of_saved(result, request, entry.get("error")),
+        provider=entry.get("provider"),
+        model=entry.get("model"),
+        total_ms=entry.get("total_ms"),
+        trace_json=entry.get("trace"),
         uuid=entry["id"],
         timestamp=datetime.strptime(entry["timestamp"], "%Y-%m-%d %H:%M:%S"),
         prompt=entry["prompt"],
         attack_vectors=entry.get("attack_vectors"),
-        result_json=entry.get("result"),
-        request_json=entry.get("request"),
+        result_json=result,
+        request_json=request,
         error=entry.get("error"),
     )
+    row = log.to_dict()
     db.session.add(log)
     db.session.commit()
+    return row
 
 
 # Runs shown on the dashboard, newest first. Changed in place, under the lock.
@@ -37,13 +52,14 @@ GATEWAY_PROMPT_MAX = 20000
 def store_run(entry):
     """Save one run so Logs and the Dashboard show it. Returns False when it was not saved."""
     try:
-        save_log_to_db(entry)
+        row = save_log_to_db(entry)
     except Exception as exc:
         db.session.rollback()
         logging.error("Could not save a run: %s", clean_log_text(exc, 200))
         return False
     with _ANALYSIS_LOGS_LOCK:
-        analysis_logs.insert(0, entry)
+        # Without the trace: nobody reads it from here, and it can be large.
+        analysis_logs.insert(0, {**entry, "trace": None, **row})
         if len(analysis_logs) > 100:
             analysis_logs.pop()
     return True
@@ -118,6 +134,8 @@ def record_gateway_log(entry):
     result["flagged"] = _gateway_flagged(e, result)
     result["attack_vectors"] = clean_vectors = _gateway_vectors(e, result)
     result["source"] = "gateway"
+    if e.get("verdict"):
+        result.setdefault("verdict", e["verdict"])
 
     request_part = e.get("request")
     request_part = dict(request_part) if isinstance(request_part, dict) else {}
@@ -134,6 +152,9 @@ def record_gateway_log(entry):
             "attack_vectors": clean_vectors,
             "request": request_part,
             "source": "gateway",
+            "provider": request_part.get("provider"),
+            "model": request_part.get("model"),
+            "total_ms": result.get("ms") if isinstance(result.get("ms"), int) else None,
         }
     )
     error = normalized.get("error")
@@ -178,11 +199,17 @@ def benchmark_runs():
     return Log.query.filter(Log.result_json["results"].as_string().isnot(None))
 
 
+def find_run(run_id):
+    return Log.query.filter_by(uuid=run_id).first()
+
+
 def delete_run(log_id):
-    Log.query.filter_by(uuid=log_id).delete()
+    """Returns False when there is no such run."""
+    deleted = Log.query.filter_by(uuid=log_id).delete()
     db.session.commit()
     with _ANALYSIS_LOGS_LOCK:
         analysis_logs[:] = [log for log in analysis_logs if log["id"] != log_id]
+    return deleted > 0
 
 
 def delete_all_runs():

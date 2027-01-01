@@ -3,11 +3,17 @@
 import os
 
 from flask import Flask
+from werkzeug.exceptions import HTTPException
 
 import secure_settings
 from gateway_mode import init_gateway_mode, install_sigterm_exit
 from guardrails import api, web
-from guardrails.api.helpers import ApiError, answer_api_error
+from guardrails.api.helpers import (
+    ApiError,
+    answer_api_error,
+    answer_http_error,
+    answer_unexpected_error,
+)
 from guardrails.config import (
     TRUSTED_PROXY_HOPS,
     basedir,
@@ -19,6 +25,7 @@ from guardrails.config import (
     logs_dir,
 )
 from guardrails.database import (
+    add_missing_log_columns,
     enable_sqlite_secure_delete,
     ensure_sqlite_parent_dir,
     restrict_sqlite_file_mode,
@@ -111,6 +118,8 @@ def _add_gate_and_headers(app):
 def _add_routes(app):
     """Every route sits behind the gate, those of Gateway Mode too."""
     app.register_error_handler(ApiError, answer_api_error)
+    app.register_error_handler(HTTPException, answer_http_error)
+    app.register_error_handler(Exception, answer_unexpected_error)
     for blueprint in web.BLUEPRINTS + api.BLUEPRINTS:
         app.register_blueprint(blueprint)
     if app.config["GATEWAY_MODE_ENABLED"]:
@@ -122,6 +131,7 @@ def _add_routes(app):
 def _prepare_database():
     enable_sqlite_secure_delete()
     db.create_all()
+    add_missing_log_columns()
     restrict_sqlite_file_mode()
     migrate_plaintext_secrets()
     migrate_logs_from_file()

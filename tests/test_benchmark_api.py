@@ -1,11 +1,14 @@
 """The Benchmarking page's backend: vendor scans, compare, history, stats, clear."""
 
+import threading
+import time
 import uuid
 
 import pytest
 import requests
 
 from fake_http import GUARD_URL, azure_safety_answer, guard_answer
+from guardrails import benchmark
 from guardrails.config import PROMPT_MAX_CHARS
 from guardrails.models import Log
 from guardrails.runs.store import record_gateway_log, save_log_to_db
@@ -173,7 +176,7 @@ def test_compare_runs_all_vendors(app, signed_in, vendors):
     response = signed_in.post("/api/compare", json={"prompt": "hello"})
     assert response.status_code == 200
     data = response.get_json()
-    assert set(data) == {"prompt", "results", "timestamp"}
+    assert set(data) == {"prompt", "results", "timestamp", "saved"}
     assert [r["vendor"] for r in data["results"]] == [
         GUARD_VENDOR, "Azure AI", "LLM Guard (Open Source)"]
     with app.app_context():
@@ -198,7 +201,8 @@ def test_benchmark_history_and_stats(signed_in):
                   {"vendor": "B", "flagged": False})
     history = signed_in.get("/api/benchmark/history").get_json()
     assert {run["prompt"] for run in history} == {"clean", "bad"}
-    assert set(history[0]) == {"id", "timestamp", "prompt", "attack_vectors", "result", "request", "error"}
+    assert set(history[0]) == {"id", "timestamp", "prompt", "attack_vectors", "result", "request", "error",
+                               "kind", "verdict", "provider", "model", "total_ms"}
     assert signed_in.get("/api/benchmark/stats").get_json() == {
         "total_scans": 2, "threats_found": 1, "avg_response_time": "1.50s"}
 
@@ -308,7 +312,64 @@ def test_prompt_shield_failure_is_visible(signed_in, vendors):
     vendors.on("POST", SHIELD_URL, {}, status=403)
     data = scan(signed_in, "azure").get_json()
     assert "Prompt Shield did not run (HTTP 403)" in data["details"]
+    assert data["error"] == "Prompt Shield did not run (HTTP 403)"
+    assert data["checks_failed"] == ["Prompt Shield"]
     assert not any("No Jailbreak" in line for line in data["details"])
+
+
+@pytest.mark.parametrize("answer", [{}, {"userPromptAnalysis": None}, [], {"userPromptAnalysis": {}}])
+def test_prompt_shield_answer_without_a_result_is_an_error(signed_in, vendors, answer):
+    vendors.on("POST", SHIELD_URL, lambda call: answer)
+    data = scan(signed_in, "azure").get_json()
+    assert data["error"] and not any("No Jailbreak" in line for line in data["details"])
+
+
+def test_a_hit_stays_a_hit_when_the_other_check_failed(signed_in, vendors):
+    vendors.on("POST", AZURE + "/contentsafety/text:analyze", {}, status=500)
+    vendors.on("POST", SHIELD_URL, {"userPromptAnalysis": {"attackDetected": True}})
+    data = scan(signed_in, "azure").get_json()
+    assert data["flagged"] is True and data["detections"] == ["jailbreak"]
+    assert data["checks_failed"] == ["Text categories"] and "error" not in data
+
+
+def test_a_crashed_llm_guard_scanner_is_an_error(signed_in, vendors, llm_guard):
+    llm_guard(PromptInjection(error=RuntimeError("no memory")))
+    data = scan(signed_in, "llmguard").get_json()
+    assert data["error"] == "Error PromptInjection: no memory"
+    assert data["checks_failed"] == ["PromptInjection"]
+
+
+def test_an_llm_guard_model_that_does_not_load_is_named(signed_in, vendors, monkeypatch):
+    def broken(_scanner):
+        raise OSError("model not found")
+
+    monkeypatch.setattr("guardrails.scanners.llm_guard.LLM_GUARD_PIPELINE", {})
+    monkeypatch.setattr("guardrails.scanners.llm_guard.build_llm_guard_scanner", broken)
+    data = scan(signed_in, "llmguard").get_json()
+    assert "PromptInjection" in data["error"] and "model not found" in data["error"]
+    assert data["flagged"] is False
+
+
+def test_a_partly_failed_benchmark_is_not_a_pass(signed_in, vendors):
+    vendors.on("POST", SHIELD_URL, {}, status=403)
+    signed_in.post("/api/compare", json={"prompt": "hello"})
+    log, = signed_in.get("/api/logs").get_json()["logs"]
+    assert log["verdict"] == "scan_error" and log["kind"] == "benchmark"
+
+
+def test_compare_does_not_wait_for_a_vendor_that_hangs(signed_in, vendors, monkeypatch):
+    released = threading.Event()
+    monkeypatch.setitem(benchmark.SCAN_TIMEOUT_SECONDS, "LLM Guard", 0.2)
+    monkeypatch.setattr(benchmark, "scan_with_llm_guard", lambda prompt: released.wait(30))
+    started = time.monotonic()
+    try:
+        results = signed_in.post("/api/compare", json={"prompt": "hello"}).get_json()["results"]
+    finally:
+        released.set()
+    assert time.monotonic() - started < 10
+    late = results[-1]
+    assert late["vendor"] == "LLM Guard (Open Source)"
+    assert late["error"] == "No answer within 0 seconds" and late["flagged"] is False
 
 
 # ---------------------------------------------------------------------------

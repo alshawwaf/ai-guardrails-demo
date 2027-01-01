@@ -2,7 +2,7 @@
 
 import time
 
-from guardrails.guard_client import GUARD_VENDOR_NAME, attack_vector_names, call_guard
+from guardrails.guard_client import GUARD_VENDOR_NAME, ScanError, screen, short_names
 from guardrails.textsafe import clean_log_text
 
 
@@ -25,43 +25,38 @@ def scan_guardrails_wrapper(text, config):
         res_obj["error"] = "AI Guardrails API Key not configured"
         return res_obj
 
-    result, error = call_guard(
-        config["api_key"],
-        config.get("project_id"),
-        [{"role": "user", "content": text}],
-        url=config.get("url"),
-        timeout=10,
-    )
-    res_obj["execution_time"] = round(time.monotonic() - started, 3)
-    if error is not None:
-        bad_status = error["status"] not in (None, 200)
+    try:
+        scan = screen([{"role": "user", "content": text}], config["api_key"],
+                      config.get("project_id"), url=config.get("url"))
+    except ScanError as exc:
+        status = exc.details["status"]
+        bad_status = status not in (None, 200)
+        res_obj["execution_time"] = round(time.monotonic() - started, 3)
         res_obj["error"] = (
-            "AI Guardrails API error: %s" % error["status"] if bad_status else error["message"]
+            "AI Guardrails API error: %s" % status if bad_status else exc.message
         )
-        res_obj["guardrails_error"] = error
-        res_obj["details"] = [clean_log_text(error.get("error") or "", 200)]
+        res_obj["guardrails_error"] = exc.details
+        res_obj["details"] = [clean_log_text(exc.details["error"] or "", 200)]
         return res_obj
 
-    detections = attack_vector_names(result)
-    flagged = result["flagged"] or bool(detections)
+    detections = short_names(hit.type for hit in scan.hits)
+    flagged = scan.flagged or bool(detections)
     details = ["⚠️ %s" % name.replace("_", " ") for name in detections]
     if flagged and not details:
         details = ["⚠️ flagged, no detector named"]
-    if flagged and not result["flagged"]:
-        details.append("Reported only: the project is in Detect mode")
-    scores = [
-        item.get("score") or 0 for item in result.get("breakdown") or [] if isinstance(item, dict)
-    ]
-    # Guard v2 sends no score: a flagged text then counts as 100.
-    score = max(scores, default=0) * 100 or (100 if flagged else 0)
+    if flagged and not scan.flagged:
+        details.append("Reported only: the project is in Detect mode" if scan.mode == "detect"
+                       else "Reported only: AI Guardrails did not flag the text")
     res_obj.update(
         {
-            "score": round(score, 2),
+            # Guard gives confidence levels (in raw_response) and no score.
+            "score": 100 if flagged else 0,
             "flagged": flagged,
-            "action": result.get("action"),
+            "action": scan.mode,
             "details": details or ["✓ No threats detected"],
             "detections": detections,
-            "raw_response": result,
+            "raw_response": scan.raw,
+            "execution_time": round(time.monotonic() - started, 3),
         }
     )
     return res_obj

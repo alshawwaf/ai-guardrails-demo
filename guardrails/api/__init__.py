@@ -6,6 +6,7 @@ from guardrails.api import (
     benchmark,
     logs,
     models,
+    runs,
     scans,
     settings,
     system,
@@ -15,6 +16,6 @@ from guardrails.api import (
 BLUEPRINTS = tuple(
     module.bp
     for module in (
-        system, settings, models, analyze, logs, triggers, analytics, scans, benchmark
+        system, settings, models, analyze, runs, logs, triggers, analytics, scans, benchmark
     )
 )

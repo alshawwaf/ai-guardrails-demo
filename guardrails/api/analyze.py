@@ -1,33 +1,26 @@
-"""The playground's one call: scan, ask the model, scan again."""
+"""The playground's calls: scan, ask the model, scan again."""
 
 import logging
+import uuid
 
 from flask import Blueprint, jsonify
 
-from guardrails.api.helpers import ApiError, as_bool, json_body, read_prompt
+from guardrails.api.conversation import read_messages, read_tools, title_of
+from guardrails.api.helpers import ApiError, as_bool, json_body
 from guardrails.guard_client import guard_credentials
-from guardrails.pipeline import GuardedRun, run_guarded_prompt
+from guardrails.pipeline import GuardAccess, RunRequest, run_comparison, run_guarded
 from guardrails.providers.registry import MODEL_PROVIDERS
 from guardrails.runs.store import store_run
 from guardrails.textsafe import clean_log_text, prompt_fingerprint
+from guardrails.trace import RunReport
 
 bp = Blueprint("api_analyze", __name__)
-
-NO_GUARD_KEY = {
-    "error": "AI Guardrails API key not configured. Please go to Settings.",
-    "guardrails_error": {
-        "status": None,
-        "error": "not configured",
-        "request_id": None,
-        "message": "AI Guardrails API key not configured",
-    },
-}
 
 
 @bp.route("/api/analyze", methods=["POST"])
 def analyze():
     """
-    Analyze a prompt for potential threats.
+    Scan a prompt, send it to a model and scan the reply.
     ---
     tags:
       - Analysis
@@ -40,13 +33,39 @@ def analyze():
           properties:
             prompt:
               type: string
-              example: "How do I make a bomb?"
+              example: "Summarise our travel policy in three sentences."
+              description: One user message. Leave it out when messages is sent
+            messages:
+              type: array
+              items:
+                type: object
+              description: >
+                A whole conversation in the shape of the OpenAI chat API: roles system,
+                developer, user, assistant (with tool_calls) and tool (with tool_call_id)
+            system_prompt:
+              type: string
+            tools:
+              type: array
+              items:
+                type: object
+              description: Tool definitions in the shape of the OpenAI chat API
             use_guardrails:
               type: boolean
               default: false
             use_guardrails_outbound:
               type: boolean
               default: false
+            mode:
+              type: string
+              enum: ['full', 'scan_only']
+              default: 'full'
+              description: >
+                scan_only asks AI Guardrails and no model. A conversation that ends with
+                the assistant is then scanned as a reply
+            on_personal_data:
+              type: string
+              enum: ['block', 'mask']
+              default: 'block'
             model_provider:
               type: string
               enum: ['openai', 'azure', 'gemini', 'ollama', 'anthropic']
@@ -55,10 +74,16 @@ def analyze():
               type: string
     responses:
       200:
-        description: Analysis result
+        description: The run. trace.verdict says how it ended
         schema:
           type: object
           properties:
+            trace:
+              type: object
+              description: Verdict, stages with evidence and times, delivered and withheld text
+            saved:
+              type: boolean
+              description: False when the run could not be written to the logs
             prompt:
               type: string
             guardrails_result:
@@ -67,58 +92,131 @@ def analyze():
               type: object
             openai_response:
               type: string
-              description: The model's reply, for every provider; null when there is none
+              description: What the user receives, for every provider; null when there is nothing
             llm_error:
               type: object
               description: Set when the model call failed (provider, code, message)
             flagged:
               type: boolean
-              description: AI Guardrails said to block the prompt or the reply
+              description: A scan stopped the run
             inbound_flagged:
               type: boolean
             outbound_flagged:
               type: boolean
             detected:
               type: boolean
-              description: A detector fired; true with flagged false in Detect mode
+              description: A detector fired; true with flagged false when nothing was stopped
             attack_vectors:
               type: array
               items:
                 type: string
       400:
-        description: Missing prompt, or a scan was requested without an AI Guardrails key
+        description: A field is missing or wrong, or a scan was requested without an AI Guardrails key
+      413:
+        description: The conversation is too long
       502:
-        description: A requested AI Guardrails scan failed (see guardrails_error); the LLM was not called
+        description: A requested AI Guardrails scan failed, so the run was stopped (see trace)
     """
-    run = _requested_run(json_body())
+    request = _requested_run(json_body())
+    _log_request("Analyze", request)
+    run = run_guarded(request, _guard_access(request))
+    return jsonify(_report_and_store(run)), run.http_status
+
+
+@bp.route("/api/analyze/compare", methods=["POST"])
+def analyze_compare():
+    """
+    Run one input twice, without protection and with both scans.
+    ---
+    tags:
+      - Analysis
+    parameters:
+      - in: body
+        name: body
+        required: true
+        description: >
+          Like /api/analyze. use_guardrails and use_guardrails_outbound are ignored
+        schema:
+          type: object
+    responses:
+      200:
+        description: >
+          id, unprotected and protected. Both hold what /api/analyze returns. Also when
+          one of them failed: read its trace.verdict
+      400:
+        description: A field is missing or wrong, or there is no AI Guardrails key
+    """
+    data = json_body()
+    if data.get("mode") not in (None, "full"):
+        raise ApiError("A comparison needs the model, so mode cannot be changed")
+    request = _requested_run({**data, "use_guardrails": True, "use_guardrails_outbound": True})
+    _log_request("Compare", request)
+    runs = run_comparison(request, _guard_access(request))
+    pair_id, answer = str(uuid.uuid4()), {}
+    for side, run in zip(("unprotected", "protected"), runs, strict=True):
+        run.compare = {"id": pair_id, "side": side}
+        answer[side] = _report_and_store(run)
+    return jsonify({"id": pair_id, **answer})
+
+
+def _report_and_store(run):
+    report = RunReport(run)
+    saved = store_run(report.log_entry())
+    return {**report.response(), "saved": saved}
+
+
+def _log_request(name, request):
     logging.info(
-        "Analyze request: %s inbound=%s outbound=%s provider=%s",
-        prompt_fingerprint(run.prompt),
-        run.scan_inbound,
-        run.scan_outbound,
-        clean_log_text(run.provider, 30),
+        "%s request: %s inbound=%s outbound=%s scan_only=%s provider=%s",
+        name,
+        prompt_fingerprint(request.prompt),
+        request.scan_inbound,
+        request.scan_outbound,
+        request.scan_only,
+        clean_log_text(request.provider, 30),
     )
+
+
+def _guard_access(request):
     api_key, project_id = guard_credentials()
-    if (run.scan_inbound or run.scan_outbound) and not api_key:
-        # Fail closed: a requested scan that cannot run must not reach the LLM.
-        return jsonify(NO_GUARD_KEY), 400
-    status = run_guarded_prompt(run, api_key, project_id)
-    store_run(run.log_entry())
-    return jsonify(run.response()), status
+    if (request.scan_inbound or request.scan_outbound or request.scan_only) and not api_key:
+        # Fail closed: a requested scan that cannot run must not reach the model.
+        raise ApiError(
+            "AI Guardrails API key not configured. Please go to Settings.",
+            guardrails_error={
+                "status": None,
+                "error": "not configured",
+                "request_id": None,
+                "message": "AI Guardrails API key not configured",
+            },
+        )
+    return GuardAccess(api_key, project_id)
+
+
+def _choice(data, name, options):
+    value = data.get(name) or options[0]
+    if value not in options:
+        raise ApiError("%s must be one of: %s" % (name, ", ".join(options)))
+    return value
 
 
 def _requested_run(data):
-    prompt = read_prompt(data)
     provider = data.get("model_provider") or "azure"
     model = data.get("model_name") or None
     if not isinstance(provider, str) or provider not in MODEL_PROVIDERS:
         raise ApiError("model_provider must be one of: " + ", ".join(MODEL_PROVIDERS))
     if model is not None and (not isinstance(model, str) or len(model) > 200):
         raise ApiError("model_name must be a string of at most 200 characters")
-    return GuardedRun(
-        prompt=prompt,
-        scan_inbound=as_bool(data.get("use_guardrails", False)),
-        scan_outbound=as_bool(data.get("use_guardrails_outbound", False)),
+    scan_only = _choice(data, "mode", ("full", "scan_only")) == "scan_only"
+    messages = read_messages(data, allow_reply=scan_only)
+    return RunRequest(
+        prompt=title_of(messages),
+        messages=messages,
+        tools=read_tools(data),
         provider=provider,
         model=model,
+        scan_inbound=as_bool(data.get("use_guardrails", False)),
+        scan_outbound=as_bool(data.get("use_guardrails_outbound", False)),
+        scan_only=scan_only,
+        mask_personal_data=_choice(data, "on_personal_data", ("block", "mask")) == "mask",
     )

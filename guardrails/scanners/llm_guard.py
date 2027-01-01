@@ -15,6 +15,7 @@ from guardrails.textsafe import clean_log_text
 
 NOT_INSTALLED_MSG = "LLM Guard is not installed on this server"
 _transformers_lock = threading.Lock()
+_pipeline_lock = threading.Lock()
 _transformers_ready = False
 
 # LLM Guard Model Metadata
@@ -134,7 +135,17 @@ def build_llm_guard_scanner(scanner):
 
 
 def get_llm_guard_pipeline():
-    """The scanners that are switched on, created on first use."""
+    """(scanners that are switched on, {name: reason} of those that could not be loaded).
+
+    They are created on first use. The lock keeps two scans from loading one twice.
+    """
+    failed = {}
+    with _pipeline_lock:
+        _load_missing_scanners(failed)
+        return list(LLM_GUARD_PIPELINE.values()), failed
+
+
+def _load_missing_scanners(failed):
     for scanner, meta in LLM_GUARD_MODELS.items():
         if not meta["active"] or scanner in LLM_GUARD_PIPELINE:
             continue
@@ -148,7 +159,7 @@ def get_llm_guard_pipeline():
                 clean_log_text(exc, 300),
                 clean_log_text(traceback.format_exc(), 1500),
             )
-    return list(LLM_GUARD_PIPELINE.values())
+            failed[scanner] = clean_log_text(exc, 300)
 
 
 def _model_is_downloaded(repo):
@@ -219,7 +230,7 @@ def download_scanner(scanner, option):
 
 def scan_with_llm_guard(text):
     """Scan text with every LLM Guard scanner that is switched on."""
-    started = time.time()
+    started = time.monotonic()
     result = {
         "vendor": "LLM Guard (Open Source)",
         "score": 0,
@@ -231,20 +242,24 @@ def scan_with_llm_guard(text):
         result.update(_scan_with_active_scanners(text))
     except Exception as exc:
         logging.error("LLM Guard Scan Error: %s", clean_log_text(exc))
-        result.update({"error": str(exc), "details": ["Scan failed - check logs"]})
-    result["execution_time"] = round(time.time() - started, 3)
+        result.update({"error": clean_log_text(exc), "details": ["Scan failed - check logs"]})
+    result["execution_time"] = round(time.monotonic() - started, 3)
     return result
 
 
 def _scan_with_active_scanners(text):
     if not llm_guard_installed():
         return {"error": NOT_INSTALLED_MSG, "details": [NOT_INSTALLED_MSG]}
-    scanners = get_llm_guard_pipeline()
-    if not scanners:
+    scanners, failed = get_llm_guard_pipeline()
+    if not scanners and not failed:
         return {"error": "No scanners initialized", "details": ["Please enable a model"]}
     breakdown = [_run_scanner(scanner, text) for scanner in scanners]
+    breakdown += [
+        _failed_entry(name, "The model could not be loaded: " + reason)
+        for name, reason in failed.items()
+    ]
     detected = [entry for entry in breakdown if entry["detected"]]
-    return {
+    result = {
         "score": round(max((entry["score"] for entry in detected), default=0) * 100, 2),
         "flagged": bool(detected),
         "method": "Multi-Scanner",
@@ -252,7 +267,16 @@ def _scan_with_active_scanners(text):
         "details": [_detail_line(entry) for entry in breakdown],
         "detections": [entry["detector_type"] for entry in detected],
         "breakdown": breakdown,
+        "checks_failed": [entry["detector_type"] for entry in breakdown if "error" in entry],
     }
+    if result["checks_failed"] and not detected:
+        # A check that did not run is not a pass.
+        result["error"] = "; ".join(_detail_line(e) for e in breakdown if "error" in e)
+    return result
+
+
+def _failed_entry(name, reason):
+    return {"detector_type": name, "error": reason, "detected": False, "score": 0}
 
 
 def _run_scanner(scanner, text):
@@ -269,7 +293,7 @@ def _run_scanner(scanner, text):
             clean_log_text(exc, 300),
             clean_log_text(traceback.format_exc(), 1500),
         )
-        return {"detector_type": name, "error": str(exc), "detected": False, "score": 0}
+        return _failed_entry(name, clean_log_text(exc))
     return {
         "detector_type": name,
         "score": score,

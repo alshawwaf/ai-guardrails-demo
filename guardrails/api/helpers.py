@@ -1,28 +1,54 @@
 """Reading API requests, and JSON answers for the ones that cannot be served."""
 
+import json
 import logging
+import traceback
+import uuid
 from datetime import datetime
 from functools import wraps
 
 from flask import jsonify, request
 from sqlalchemy.exc import SQLAlchemyError
+from werkzeug.exceptions import InternalServerError
 
 from guardrails.config import PROMPT_MAX_CHARS
 from guardrails.extensions import db
+from guardrails.security.gate import is_api_path
 from guardrails.textsafe import clean_log_text
 
 
 class ApiError(Exception):
     """A request the caller has to correct. The message says how."""
 
-    def __init__(self, message, status=400):
+    def __init__(self, message, status=400, **extra):
         super().__init__(message)
         self.message = message
         self.status = status
+        self.extra = extra  # more fields of the answer
 
 
 def answer_api_error(error):
-    return jsonify({"error": error.message}), error.status
+    return jsonify({"error": error.message, **error.extra}), error.status
+
+
+def answer_http_error(error):
+    """JSON for 404, 405, 413 and the like on API paths, where pages expect it."""
+    if not is_api_path(request.path):
+        return error
+    response = error.get_response()  # keeps the status and headers such as Allow
+    response.set_data(json.dumps({"error": "%s (HTTP %s)" % (error.description, error.code)}))
+    response.mimetype = "application/json"
+    return response
+
+
+def answer_unexpected_error(error):
+    """A bug. The log gets the details, the browser a number to find them with."""
+    error_id = uuid.uuid4().hex[:8]
+    logging.error("Unexpected error %s: %s", error_id,
+                  clean_log_text("".join(traceback.format_exception(error))[-4000:], 4000))
+    return answer_http_error(InternalServerError(
+        "Something went wrong on the server. The application log has the details under %s"
+        % error_id))
 
 
 def json_body():

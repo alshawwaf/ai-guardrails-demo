@@ -2,37 +2,37 @@
 
 from urllib.parse import quote
 
-import requests
-
-from guardrails.config import LLM_TIMEOUT
-from guardrails.providers.base import ProviderError, keyed_endpoint
+from guardrails.outbound import ApiKey
+from guardrails.providers.base import ProviderError, keyed_endpoint, post_chat
+from guardrails.providers.chat_completions import read_answer
+from guardrails.settings.registry import AZURE_OPENAI_DEFAULT_DEPLOYMENT
 from guardrails.settings.store import setting_or_env
 
 NAME = "Azure OpenAI"
-
-
-def has_key_and_endpoint():
-    return bool(setting_or_env("AZURE_OPENAI_API_KEY") and keyed_endpoint("AZURE_OPENAI_ENDPOINT"))
+API_VERSION = "2024-02-15-preview"
 
 
 def is_configured():
-    return has_key_and_endpoint() and bool(setting_or_env("AZURE_OPENAI_DEPLOYMENT"))
+    return bool(setting_or_env("AZURE_OPENAI_API_KEY") and keyed_endpoint("AZURE_OPENAI_ENDPOINT"))
 
 
-def complete(prompt, model=None):
-    """The deployment decides which model answers, so ``model`` is not used."""
+def deployment():
+    return setting_or_env("AZURE_OPENAI_DEPLOYMENT", AZURE_OPENAI_DEFAULT_DEPLOYMENT).strip()
+
+
+def list_models():
+    """The deployment decides which model answers, so it is the only choice."""
+    return [deployment()] if is_configured() else []
+
+
+def complete(messages, model=None, tools=None):
+    """``model`` is not used: the deployment decides."""
     if not is_configured():
         raise ProviderError("not_configured", "Azure OpenAI not configured.")
-    deployment = quote(setting_or_env("AZURE_OPENAI_DEPLOYMENT").strip(), safe="")
-    response = requests.post(
-        "%s/openai/deployments/%s/chat/completions?api-version=2024-02-15-preview"
-        % (keyed_endpoint("AZURE_OPENAI_ENDPOINT"), deployment),
-        headers={
-            "api-key": setting_or_env("AZURE_OPENAI_API_KEY"),
-            "Content-Type": "application/json",
-        },
-        json={"messages": [{"role": "user", "content": prompt}]},
-        timeout=LLM_TIMEOUT,
-    )
-    response.raise_for_status()
-    return response.json()["choices"][0]["message"]["content"]
+    url = "%s/openai/deployments/%s/chat/completions?api-version=%s" % (
+        keyed_endpoint("AZURE_OPENAI_ENDPOINT"), quote(deployment(), safe=""), API_VERSION)
+    key = ApiKey("AZURE_OPENAI_API_KEY", setting_or_env("AZURE_OPENAI_API_KEY"), "api-key")
+    body = {"messages": messages}
+    if tools:
+        body["tools"] = tools
+    return read_answer(NAME, post_chat(NAME, url, body, key), deployment())

@@ -34,6 +34,7 @@ from guardrails.config import (
     secret_key_problem,
 )
 from guardrails.guard_client import guard_api_url
+from fake_http import make_response
 from guardrails.providers.ollama import ollama_timeout_seconds
 from guardrails.runs.export import csv_safe_cell
 from guardrails.scanners.azure_content_safety import scan_with_azure
@@ -66,21 +67,8 @@ def fake_key(prefix="test"):
 # ---------------------------------------------------------------------------
 
 
-class FakeResponse:
-    def __init__(self, status_code=200, payload=None, text=None):
-        self.status_code = status_code
-        self._payload = payload
-        self.text = text if text is not None else json.dumps(payload if payload is not None else {})
-        self.headers = {"Content-Type": "application/json"}
-
-    def json(self):
-        if self._payload is None:
-            raise ValueError("no JSON")
-        return self._payload
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise requests.exceptions.HTTPError("%s error" % self.status_code)
+def FakeResponse(status_code=200, payload=None):  # noqa: N802 - reads like a class
+    return make_response(status_code, payload)
 
 
 class RecordingPost:
@@ -665,7 +653,7 @@ def test_guard_network_error_is_visible(logged_in_client, guard_configured, monk
 def test_outbound_guard_failure_withholds_response(logged_in_client, guard_configured, monkeypatch):
     def router(url, kw):
         if url == GUARD_URL_DEFAULT:
-            if kw["json"]["messages"][0]["role"] == "user":
+            if kw["json"]["messages"][-1]["role"] == "user":
                 return FakeResponse(200, {"flagged": False, "breakdown": []})
             return FakeResponse(500, {"error": "Internal error", "code": 500, "request_id": "r-1"})
         return FakeResponse(200, {"choices": [{"message": {"content": "SECRET LLM ANSWER"}}]})
@@ -734,12 +722,12 @@ def test_analyze_uses_lakera_api_url(logged_in_client, guard_configured, monkeyp
 def test_ollama_uses_configured_timeout(app_module, logged_in_client, clean_settings, monkeypatch):
     with app_module.app.app_context():
         app_module.set_setting("OLLAMA_TIMEOUT", "7")
-    fake_post = RecordingPost(lambda url, kw: FakeResponse(200, {"response": "local answer"}))
+    fake_post = RecordingPost(lambda url, kw: FakeResponse(200, {"message": {"content": "local answer"}}))
     monkeypatch.setattr(requests, "post", fake_post)
     monkeypatch.setattr("guardrails.providers.ollama.resolve_ollama_url", lambda: "http://127.0.0.1:9")
     response = logged_in_client.post("/api/analyze", json={"prompt": "hello", "model_provider": "ollama"})
     assert response.status_code == 200
-    assert fake_post.calls[0]["timeout"] == 7
+    assert fake_post.calls[0]["timeout"] == (7, 7)
 
 
 def test_ollama_timeout_bad_value_falls_back(app_module, clean_settings):
@@ -1557,7 +1545,7 @@ def test_saved_out_of_range_timeout_does_not_block_saving(app_module, logged_in_
     assert response.status_code == 302
     with app_module.app.app_context():
         assert app_module.get_setting("DEMO_API_KEY") == new_key
-        assert app_module.get_setting("OLLAMA_TIMEOUT") == "3600"
+        assert app_module.get_setting("OLLAMA_TIMEOUT") == "3600"  # the saved value is repaired
 
 
 def test_unchanged_invalid_value_does_not_block_saving(app_module, logged_in_client, clean_settings, no_model_lists, monkeypatch):

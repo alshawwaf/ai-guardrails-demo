@@ -2,8 +2,7 @@
 
 1. Replaces the ML stack (transformers, llm_guard) with stubs, also when it is
    installed: no test may load a real model, and a test that reaches for one
-   fails. Other packages (azure, google.genai, flasgger, flask_cors) are stubbed
-   only when they are not installed.
+   fails. flasgger and flask_cors are stubbed only when they are not installed.
 2. Points the app at throw-away locations and random credentials BEFORE any
    test module imports the app's code (guardrails.config reads them once):
    DATABASE_URL, LOGS_DIR, INSTANCE_DIR, AIGUARD_HOME,
@@ -74,19 +73,6 @@ def _stub(name, **attrs):
     return module
 
 
-class _StubCallable:
-    """Constructible placeholder that fails loudly if a test actually uses it."""
-
-    _what = "dependency"
-
-    def __init__(self, *args, **kwargs):
-        raise RuntimeError("%s is not installed (test stub)" % self._what)
-
-
-def _stub_class(qualname):
-    return type(qualname.rsplit(".", 1)[-1], (_StubCallable,), {"_what": qualname})
-
-
 class MlStackUsed(BaseException):
     """A test reached for a real model.
 
@@ -113,9 +99,6 @@ def install_ml_stubs():
 
 
 def install_stubs():
-    if _is_missing("google.genai"):
-        _stub("google.genai", Client=_stub_class("google.genai.Client"))
-
     if _is_missing("flasgger"):
 
         class Swagger:
@@ -149,27 +132,6 @@ def install_stubs():
             return None
 
         _stub("flask_cors", CORS=CORS)
-
-    if _is_missing("azure.ai.contentsafety"):
-        _stub("azure")
-        _stub("azure.ai")
-        _stub(
-            "azure.ai.contentsafety",
-            ContentSafetyClient=_stub_class("azure.ai.contentsafety.ContentSafetyClient"),
-        )
-        _stub(
-            "azure.ai.contentsafety.models",
-            AnalyzeTextOptions=_stub_class("azure.ai.contentsafety.models.AnalyzeTextOptions"),
-        )
-    if _is_missing("azure.core"):
-        _stub("azure")
-        _stub("azure.core")
-        _stub("azure.core.credentials", AzureKeyCredential=_stub_class("azure.core.credentials.AzureKeyCredential"))
-
-        class HttpResponseError(Exception):
-            pass
-
-        _stub("azure.core.exceptions", HttpResponseError=HttpResponseError)
 
 
 install_ml_stubs()
@@ -358,13 +320,5 @@ def fake_http(monkeypatch):
     fake = FakeHTTP()
     monkeypatch.setattr("requests.get", fake.get)
     monkeypatch.setattr("requests.post", fake.post)
-    monkeypatch.setattr("google.genai.Client", fake.gemini_client)
-    azure = "guardrails.scanners.azure_content_safety."
-    monkeypatch.setattr(azure + "ContentSafetyClient", fake.content_safety_client)
-    monkeypatch.setattr(azure + "AzureKeyCredential", lambda key: types.SimpleNamespace(key=key))
-    monkeypatch.setattr("azure.ai.contentsafety.models.AnalyzeTextOptions",
-                        lambda text: types.SimpleNamespace(text=text))
-    monkeypatch.setattr("guardrails.providers.gemini.GEMINI_CACHE",
-                        {"api_key": None, "model_instance": None})
     yield fake
     assert fake.unexpected == [], "the app called URLs the test did not expect"

@@ -24,7 +24,7 @@ def guard_answers(inbound=None, outbound=None):
     """A Guard that answers differently for the prompt and for the reply."""
 
     def answer(call):
-        role = call["json"]["messages"][0]["role"]
+        role = call["json"]["messages"][-1]["role"]
         return (inbound if role == "user" else outbound) or guard_answer()
 
     return answer
@@ -50,7 +50,7 @@ def test_every_real_reply_is_scanned_whatever_it_says(signed_in, guarded, reply)
     guarded.on("POST", OPENAI_CHAT_URL, openai_answer(reply))
     guarded.on("POST", GUARD_URL, guard_answers(outbound=guard_answer(True, ["pii/email"])))
     data = analyze(signed_in).get_json()
-    scanned = [c["json"]["messages"][0]["content"] for c in guarded.sent_to(GUARD_URL)]
+    scanned = [c["json"]["messages"][-1]["content"] for c in guarded.sent_to(GUARD_URL)]
     assert scanned == ["hello", reply]
     assert data["guardrails_outbound_result"]["flagged"] is True
     assert data["llm_error"] is None

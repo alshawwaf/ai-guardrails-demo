@@ -1,59 +1,49 @@
 """OpenAI chat models."""
 
-import logging
 import os
 
-import requests
-
-from guardrails.config import LLM_TIMEOUT
-from guardrails.providers.base import ProviderError, cached_models, remember_models
+from guardrails.outbound import ApiKey
+from guardrails.providers.base import ProviderError, post_chat, read_model_list
+from guardrails.providers.chat_completions import read_answer
 from guardrails.settings.store import setting_or_env
-from guardrails.textsafe import clean_log_text
 
 NAME = "OpenAI"
+DEFAULT_MODEL = "gpt-4o-mini"
+CHAT_PATH = "/chat/completions"
+
+
+def _key():
+    value = setting_or_env("OPENAI_API_KEY")
+    return ApiKey("OPENAI_API_KEY", value, "Authorization", "Bearer ") if value else None
+
+
+def _chat_url():
+    return os.getenv("OPENAI_API_URL") or "https://api.openai.com/v1" + CHAT_PATH
+
+
+def is_configured():
+    return _key() is not None
 
 
 def list_models():
     """Model ids of the account, [] without a key or when the list cannot be read."""
-    api_key = setting_or_env("OPENAI_API_KEY")
-    if not api_key:
+    key, chat_url = _key(), _chat_url()
+    # The list is read from the server that gets the prompts, and from no other.
+    if key is None or not chat_url.endswith(CHAT_PATH):
         return []
-    cached = cached_models("openai")
-    if cached:
-        return cached
-    try:
-        response = requests.get(
-            "https://api.openai.com/v1/models",
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=2,
-        )
-        if response.status_code != 200:
-            return []
-        models = sorted((m["id"] for m in response.json().get("data", [])), reverse=True)
-    except Exception as exc:
-        logging.error("Error fetching OpenAI models: %s", clean_log_text(exc))
-        return []
-    return remember_models("openai", models)
+    url = chat_url[: -len(CHAT_PATH)] + "/models"
+    return read_model_list("openai", url, _names, key) or []
 
 
-def complete(prompt, model=None):
-    api_key = setting_or_env("OPENAI_API_KEY")
-    if not api_key:
-        raise ProviderError("not_configured", "OpenAI API Key not configured.")
-    response = requests.post(
-        os.getenv("OPENAI_API_URL", "https://api.openai.com/v1/chat/completions"),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={
-            "model": model or "gpt-4o-mini",
-            "messages": [{"role": "user", "content": prompt}],
-        },
-        timeout=LLM_TIMEOUT,
-    )
-    if response.status_code == 429:
-        raise ProviderError(
-            "rate_limited",
-            "Error calling OpenAI: too many requests (HTTP 429). The rate limit is "
-            "reached, or the OpenAI account needs more credits.",
-        )
-    response.raise_for_status()
-    return response.json()["choices"][0]["message"]["content"]
+def _names(answer):
+    return sorted((item["id"] for item in answer["data"]), reverse=True)
+
+
+def complete(messages, model=None, tools=None):
+    key = _key()
+    if key is None:
+        raise ProviderError("not_configured", "OpenAI API key not configured.")
+    body = {"model": model or DEFAULT_MODEL, "messages": messages}
+    if tools:
+        body["tools"] = tools
+    return read_answer(NAME, post_chat(NAME, _chat_url(), body, key), body["model"])

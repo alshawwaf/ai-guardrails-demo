@@ -101,7 +101,8 @@ def test_json_export(app, signed_in):
     assert disposition.endswith(".json")
     rows = response.get_json()
     assert [row["prompt"] for row in rows] == ["new", "old"]
-    assert set(rows[0]) == {"id", "timestamp", "prompt", "attack_vectors", "result", "request", "error"}
+    assert set(rows[0]) == {"id", "timestamp", "prompt", "attack_vectors", "result", "request", "error",
+                            "kind", "verdict", "provider", "model", "total_ms"}
     filtered = signed_in.get("/api/logs/export/json?end_date=2026-03-01").get_json()
     assert [row["prompt"] for row in filtered] == ["old"]
 
@@ -114,10 +115,10 @@ def test_csv_export(app, signed_in):
     assert response.mimetype == "text/csv"
     assert '.csv"' in response.headers["Content-Disposition"]
     assert list(csv.reader(io.StringIO(response.get_data(as_text=True)))) == [
-        ["Timestamp", "Prompt", "Status", "Attack Vectors", "Flagged", "Error"],
-        ["2026-03-03 00:00:00", "broken", "Error", "", "No", "scan failed"],
-        ["2026-03-02 00:00:00", "bad", "Success", "prompt_attack, email", "Yes", ""],
-        ["2026-03-01 00:00:00", "clean", "Success", "", "No", ""],
+        ["Timestamp", "Prompt", "Status", "Attack Vectors", "Flagged", "Error", "Verdict"],
+        ["2026-03-03 00:00:00", "broken", "Error", "", "No", "scan failed", "unknown"],
+        ["2026-03-02 00:00:00", "bad", "Success", "prompt_attack, email", "Yes", "", "blocked"],
+        ["2026-03-01 00:00:00", "clean", "Success", "", "No", "", "not_scanned"],
     ]
 
 

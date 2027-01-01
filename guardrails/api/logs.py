@@ -4,7 +4,7 @@ from datetime import datetime
 
 from flask import Blueprint, jsonify, make_response
 
-from guardrails.api.helpers import date_arg, log_query_errors, positive_int_arg
+from guardrails.api.helpers import ApiError, date_arg, log_query_errors, positive_int_arg
 from guardrails.runs.export import logs_as_csv, logs_as_json
 from guardrails.runs.store import delete_all_runs, delete_run, logs_between_dates
 
@@ -87,8 +87,11 @@ def delete_log(log_id):
     responses:
       200:
         description: Log deleted successfully
+      404:
+        description: There is no run with this id
     """
-    delete_run(log_id)
+    if not delete_run(log_id):
+        raise ApiError("There is no run with this id", 404)
     return jsonify({"success": True})
 
 
