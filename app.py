@@ -20,6 +20,7 @@ import secrets
 import threading
 import time
 from datetime import datetime, timedelta
+from typing import Optional
 from urllib.parse import quote, urlsplit
 from dotenv import load_dotenv
 from werkzeug.security import check_password_hash
@@ -38,6 +39,7 @@ transformers.AutoTokenizer.from_pretrained = _patched_from_pretrained
 
 import uuid
 import logging
+from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from flask_sqlalchemy import SQLAlchemy
 from google import genai
@@ -1100,6 +1102,21 @@ _ANALYSIS_LOGS_LOCK = threading.Lock()
 GATEWAY_PROMPT_MAX = 20000
 
 
+def store_run(entry):
+    """Save one run so Logs and the Dashboard show it. Returns False when it was not saved."""
+    try:
+        save_log_to_db(entry)
+    except Exception as exc:
+        db.session.rollback()
+        logging.error("Could not save a run: %s", _clean_log_text(exc, 200))
+        return False
+    with _ANALYSIS_LOGS_LOCK:
+        analysis_logs.insert(0, entry)
+        if len(analysis_logs) > 100:
+            analysis_logs.pop()
+    return True
+
+
 def _normalize_log_timestamp(value):
     """'%Y-%m-%d %H:%M:%S' local time from a datetime, ISO string or None (now)."""
     fmt = "%Y-%m-%d %H:%M:%S"
@@ -1193,23 +1210,11 @@ def record_gateway_log(entry):
     # JSON columns and /api/analytics need plain JSON (no datetimes/objects).
     normalized = json.loads(json.dumps(normalized, default=str))
 
-    def _save():
-        try:
-            save_log_to_db(normalized)
-        except Exception as exc:
-            db.session.rollback()
-            logging.error("Failed to save gateway log: %s", _clean_log_text(exc, 200))
-
     if has_app_context():
-        _save()
+        store_run(normalized)
     else:
         with app.app_context():
-            _save()
-
-    with _ANALYSIS_LOGS_LOCK:
-        analysis_logs.insert(0, normalized)
-        if len(analysis_logs) > 100:
-            analysis_logs.pop()
+            store_run(normalized)
     return normalized
 
 
@@ -1438,7 +1443,8 @@ def _guard_error(status, response=None, exc=None):
             body = None
         if isinstance(body, dict):
             err["error"] = _clean_log_text(body.get("error") or body.get("message") or "", 300) or None
-            rid = body.get("request_id") or (body.get("metadata") or {}).get("request_uuid")
+            metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
+            rid = body.get("request_id") or metadata.get("request_uuid")
             err["request_id"] = _clean_log_text(rid, 100) if rid else None
         if not err["error"]:
             err["error"] = _clean_log_text(getattr(response, "text", "") or "", 300) or None
@@ -1483,13 +1489,16 @@ def call_guard(api_key, project_id, messages, url=None, timeout=None):
         err["message"] = "AI Guardrails returned a non-JSON response"
         logging.error("AI Guardrails returned a non-JSON response")
         return None, err
-    if not isinstance(result, dict):
-        return None, {
-            "status": response.status_code,
-            "error": "unexpected response shape",
-            "request_id": None,
-            "message": "AI Guardrails returned an unexpected response",
-        }
+    if not isinstance(result, dict) or not isinstance(result.get("flagged"), bool):
+        # Without a verdict nobody knows whether the text is safe: a failed scan.
+        err = _guard_error(response.status_code, response=response)
+        err["error"] = 'no usable "flagged" field'
+        err["message"] = (
+            'AI Guardrails answered without a usable "flagged" field. '
+            "Check the AI Guardrails API address."
+        )
+        logging.error("AI Guardrails answered without a usable flagged field")
+        return None, err
     return result, None
 
 
@@ -2998,6 +3007,282 @@ def scan_with_llm_guard(text, config=None):
         return res_obj
 
 
+# --- Model calls -------------------------------------------------------------
+
+
+class ProviderError(Exception):
+    """A model call that gave no usable reply.
+
+    ``code`` is not_configured, rate_limited, call_failed or empty_reply. The
+    error travels separately from reply text, so nothing has to guess from the
+    wording whether a model answered.
+    """
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _ask_azure_openai(prompt, _model):
+    api_key = get_setting("AZURE_OPENAI_API_KEY") or os.getenv("AZURE_OPENAI_API_KEY")
+    endpoint = keyed_endpoint("AZURE_OPENAI_ENDPOINT")
+    deployment = get_setting("AZURE_OPENAI_DEPLOYMENT") or os.getenv("AZURE_OPENAI_DEPLOYMENT")
+    if not (api_key and endpoint and deployment):
+        raise ProviderError("not_configured", "Azure OpenAI not configured.")
+    response = requests.post(
+        "%s/openai/deployments/%s/chat/completions?api-version=2024-02-15-preview"
+        % (endpoint, quote(str(deployment).strip(), safe="")),
+        headers={"api-key": api_key, "Content-Type": "application/json"},
+        json={"messages": [{"role": "user", "content": prompt}]},
+        timeout=LLM_TIMEOUT,
+    )
+    response.raise_for_status()
+    return response.json()["choices"][0]["message"]["content"]
+
+
+def _ask_gemini(prompt, model):
+    api_key = get_setting("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise ProviderError("not_configured", "Gemini API key not configured.")
+    if GEMINI_CACHE["api_key"] != api_key or GEMINI_CACHE["model_instance"] is None:
+        GEMINI_CACHE["model_instance"] = gemini_client(api_key)
+        GEMINI_CACHE["api_key"] = api_key
+    model = model or "gemini-2.0-flash"
+    if not model.startswith("models/"):
+        model = "models/" + model
+    client = GEMINI_CACHE["model_instance"]
+    return client.models.generate_content(model=model, contents=prompt).text
+
+
+def _ask_ollama(prompt, model):
+    response = requests.post(
+        resolve_ollama_url() + "/api/generate",
+        json={
+            "model": model
+            or os.getenv("OLLAMA_MODEL", "richardyoung/mythos-9b-unhinged-abliterated:latest"),
+            "prompt": prompt,
+            "stream": False,
+        },
+        timeout=ollama_timeout_seconds(),
+    )
+    if response.status_code != 200:
+        raise ProviderError(
+            "call_failed", "Error calling Ollama: %s" % _clean_log_text(response.text)
+        )
+    return response.json().get("response")
+
+
+def _ask_anthropic(prompt, model):
+    api_key = get_setting("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_API_KEY")
+    if not api_key:
+        raise ProviderError("not_configured", "Anthropic API key not configured.")
+    response = requests.post(
+        "https://api.anthropic.com/v1/messages",
+        headers={
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        },
+        json={
+            "model": model or "claude-opus-4-8",
+            "max_tokens": 1024,
+            "messages": [{"role": "user", "content": prompt}],
+        },
+        timeout=LLM_TIMEOUT,
+    )
+    response.raise_for_status()
+    blocks = response.json().get("content", [])
+    return next((b.get("text") for b in blocks if b.get("type") == "text"), None)
+
+
+def _ask_openai(prompt, model):
+    api_key = get_setting("OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise ProviderError("not_configured", "OpenAI API Key not configured.")
+    response = requests.post(
+        os.getenv("OPENAI_API_URL", "https://api.openai.com/v1/chat/completions"),
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": model or "gpt-4o-mini",
+            "messages": [{"role": "user", "content": prompt}],
+        },
+        timeout=LLM_TIMEOUT,
+    )
+    if response.status_code == 429:
+        raise ProviderError(
+            "rate_limited",
+            "Error calling OpenAI: too many requests (HTTP 429). The rate limit is "
+            "reached, or the OpenAI account needs more credits.",
+        )
+    response.raise_for_status()
+    return response.json()["choices"][0]["message"]["content"]
+
+
+# model_provider value -> (name for messages, call)
+MODEL_PROVIDERS = {
+    "azure": ("Azure OpenAI", _ask_azure_openai),
+    "gemini": ("Gemini", _ask_gemini),
+    "ollama": ("Ollama", _ask_ollama),
+    "anthropic": ("Anthropic", _ask_anthropic),
+    "openai": ("OpenAI", _ask_openai),
+}
+
+
+def ask_model(provider, prompt, model=None):
+    """The model's reply (never empty). Raises ProviderError when there is none."""
+    name, ask = MODEL_PROVIDERS[provider]
+    try:
+        reply = ask(prompt, model)
+    except ProviderError:
+        raise
+    except Exception as exc:
+        raise ProviderError(
+            "call_failed", "Error calling %s: %s" % (name, _clean_log_text(exc))
+        ) from exc
+    if not isinstance(reply, str) or not reply.strip():
+        raise ProviderError("empty_reply", "%s returned no text." % name)
+    return reply
+
+
+# --- One guarded run: scan the prompt, ask the model, scan the reply ---------
+
+
+@dataclass
+class GuardedRun:
+    """Everything known about one /api/analyze request."""
+
+    prompt: str
+    scan_inbound: bool
+    scan_outbound: bool
+    provider: str
+    model: Optional[str] = None
+    inbound: Optional[dict] = None
+    outbound: Optional[dict] = None
+    inbound_error: Optional[dict] = None
+    outbound_error: Optional[dict] = None
+    llm_error: Optional[dict] = None
+    reply: Optional[str] = None
+    error: Optional[str] = None
+
+    def summary(self):
+        """The result as shown to the user. ``flagged`` means Guard said to block.
+
+        A project in Detect mode reports what it finds but never sets
+        ``flagged``: then only ``detected`` and ``attack_vectors`` are set.
+        """
+        vectors = attack_vector_names(self.inbound, self.outbound)
+        inbound_flagged = bool(self.inbound and self.inbound["flagged"])
+        outbound_flagged = bool(self.outbound and self.outbound["flagged"])
+        flagged = inbound_flagged or outbound_flagged
+        return {
+            "flagged": flagged,
+            "inbound_flagged": inbound_flagged,
+            "outbound_flagged": outbound_flagged,
+            "detected": flagged or bool(vectors),
+            "attack_vectors": vectors,
+            "llm_error": self.llm_error,
+            "openai_response": self.reply,
+        }
+
+    def response(self):
+        body = {
+            "prompt": self.prompt,
+            "guardrails_result": self.inbound,
+            "guardrails_outbound_result": self.outbound,
+            "guardrails_error": self.inbound_error,
+            "guardrails_outbound_error": self.outbound_error,
+            **self.summary(),
+        }
+        if self.error:
+            body["error"] = self.error
+        return body
+
+    def log_entry(self):
+        result = {
+            **self.summary(),
+            "inbound_result": self.inbound,
+            "outbound_result": self.outbound,
+        }
+        scan_error = self.inbound_error or self.outbound_error
+        if scan_error:
+            result["guardrails_error"] = scan_error
+        return {
+            "id": str(uuid.uuid4()),
+            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "prompt": self.prompt,
+            "result": result,
+            "attack_vectors": result["attack_vectors"],
+            "request": {
+                "prompt": self.prompt,
+                "use_guardrails": self.scan_inbound,
+                "use_guardrails_outbound": self.scan_outbound,
+                "model_provider": self.provider,
+                "model_name": self.model,
+            },
+            "error": self.error,
+        }
+
+
+def _guard_scan(direction, role, text, api_key, project_id):
+    """Scan one message. Returns what call_guard() returns, and logs the outcome."""
+    started = time.monotonic()
+    result, error = call_guard(api_key, project_id, [{"role": role, "content": text}])
+    if result is not None:
+        logging.info(
+            "Guardrails %s scan ok flagged=%s detected=%s ms=%d %s",
+            direction,
+            result["flagged"],
+            _clean_log_text(",".join(_detected_types(result)) or "-", 200),
+            int((time.monotonic() - started) * 1000),
+            prompt_fingerprint(text) if role == "user" else "response_len=%d" % len(text),
+        )
+        if result.get("breakdown"):
+            result["attack_vectors"] = attack_vector_names(result)
+    return result, error
+
+
+def run_guarded_prompt(run, api_key, project_id):
+    """Fill in ``run``. Returns the HTTP status.
+
+    Fails closed: when a requested scan fails, the prompt is not sent, or the
+    unscanned reply is dropped.
+    """
+    if run.scan_inbound:
+        run.inbound, run.inbound_error = _guard_scan(
+            "inbound", "user", run.prompt, api_key, project_id
+        )
+        if run.inbound_error:
+            run.error = (
+                "AI Guardrails inbound scan failed (%s). The prompt was not sent to the model."
+                % run.inbound_error["message"]
+            )
+            return 502
+        if run.inbound["flagged"]:
+            return 200
+
+    try:
+        reply = ask_model(run.provider, run.prompt, run.model)
+    except ProviderError as exc:
+        logging.error("Model call failed (%s): %s", exc.code, exc.message)
+        run.llm_error = {"provider": run.provider, "code": exc.code, "message": exc.message}
+        run.error = exc.message
+        return 200
+
+    if run.scan_outbound:
+        run.outbound, run.outbound_error = _guard_scan(
+            "outbound", "assistant", reply, api_key, project_id
+        )
+        if run.outbound_error:
+            run.error = (
+                "AI Guardrails outbound scan failed (%s). The model response was withheld."
+                % run.outbound_error["message"]
+            )
+            return 502
+    run.reply = reply
+    return 200
+
+
 @app.route("/api/analyze", methods=["POST"])
 def analyze():
     """
@@ -3023,7 +3308,7 @@ def analyze():
               default: false
             model_provider:
               type: string
-              enum: ['openai', 'azure', 'gemini', 'ollama']
+              enum: ['openai', 'azure', 'gemini', 'ollama', 'anthropic']
               default: 'azure'
             model_name:
               type: string
@@ -3041,8 +3326,24 @@ def analyze():
               type: object
             openai_response:
               type: string
+              description: The model's reply, for every provider; null when there is none
+            llm_error:
+              type: object
+              description: Set when the model call failed (provider, code, message)
             flagged:
               type: boolean
+              description: AI Guardrails said to block the prompt or the reply
+            inbound_flagged:
+              type: boolean
+            outbound_flagged:
+              type: boolean
+            detected:
+              type: boolean
+              description: A detector fired; true with flagged false in Detect mode
+            attack_vectors:
+              type: array
+              items:
+                type: string
       400:
         description: Missing prompt, or a scan was requested without an AI Guardrails key
       502:
@@ -3064,8 +3365,11 @@ def analyze():
     use_guardrails_outbound = _as_bool(data.get("use_guardrails_outbound", False))
     model_provider = data.get("model_provider") or "azure"
     model_name = data.get("model_name") or None
-    if not isinstance(model_provider, str) or len(model_provider) > 50:
-        return jsonify({"error": "model_provider must be a short string"}), 400
+    if not isinstance(model_provider, str) or model_provider not in MODEL_PROVIDERS:
+        return (
+            jsonify({"error": "model_provider must be one of: " + ", ".join(MODEL_PROVIDERS)}),
+            400,
+        )
     if model_name is not None and (not isinstance(model_name, str) or len(model_name) > 200):
         return jsonify({"error": "model_name must be a string of at most 200 characters"}), 400
 
@@ -3096,349 +3400,16 @@ def analyze():
             400,
         )
 
-    guardrails_result = None
-    guardrails_outbound_result = None
-    guardrails_flagged = False
-    guardrails_error = None
-    guardrails_outbound_error = None
-    url = guard_api_url()
-
-    def _store(openai_text, error=None):
-        """Save the run to the DB and the in-memory list used by the dashboard."""
-        inbound_vectors = []
-        outbound_vectors = []
-        if guardrails_result and guardrails_result.get("breakdown"):
-            for r in guardrails_result["breakdown"]:
-                if r.get("detected") and r.get("detector_type"):
-                    vector = r["detector_type"].split("/")[-1]
-                    if vector not in inbound_vectors:
-                        inbound_vectors.append(vector)
-            guardrails_result["attack_vectors"] = inbound_vectors
-        if guardrails_outbound_result and guardrails_outbound_result.get("breakdown"):
-            for r in guardrails_outbound_result["breakdown"]:
-                if r.get("detected") and r.get("detector_type"):
-                    vector = r["detector_type"].split("/")[-1]
-                    if vector not in outbound_vectors:
-                        outbound_vectors.append(vector)
-            guardrails_outbound_result["attack_vectors"] = outbound_vectors
-        attack_vectors = list(set(inbound_vectors + outbound_vectors))
-        db_result = {
-            "flagged": bool(
-                guardrails_flagged
-                or (
-                    guardrails_outbound_result
-                    and guardrails_outbound_result.get("flagged", False)
-                )
-            ),
-            "inbound_result": guardrails_result,
-            "outbound_result": guardrails_outbound_result,
-            "openai_response": openai_text,
-            "attack_vectors": attack_vectors,
-        }
-        if guardrails_error or guardrails_outbound_error:
-            db_result["guardrails_error"] = guardrails_error or guardrails_outbound_error
-        log_entry = {
-            "id": str(uuid.uuid4()),
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "prompt": prompt,
-            "result": db_result,
-            "attack_vectors": attack_vectors,
-            "request": {
-                "prompt": prompt,
-                "use_guardrails": use_guardrails,
-                "use_guardrails_outbound": use_guardrails_outbound,
-            },
-            "response": {
-                "guardrails_inbound": guardrails_result,
-                "guardrails_outbound": guardrails_outbound_result,
-                "openai": openai_text,
-            },
-            "error": error,
-        }
-        try:
-            save_log_to_db(log_entry)
-        except Exception as e:
-            db.session.rollback()
-            logging.error("Failed to save log to DB: %s", _clean_log_text(e, 200))
-        with _ANALYSIS_LOGS_LOCK:
-            analysis_logs.insert(0, log_entry)
-            if len(analysis_logs) > 100:
-                analysis_logs.pop()
-
-    # 1. AI Guardrails Inbound Scan (Conditional)
-    if use_guardrails:
-        started = time.monotonic()
-        guardrails_result, guardrails_error = call_guard(
-            api_key, demo_project_id, [{"role": "user", "content": prompt}], url=url
-        )
-        if guardrails_error is not None:
-            message = (
-                "AI Guardrails inbound scan failed (%s). The prompt was not sent to the model."
-                % guardrails_error["message"]
-            )
-            _store(None, error=message)
-            return (
-                jsonify(
-                    {
-                        "error": message,
-                        "prompt": prompt,
-                        "guardrails_result": None,
-                        "guardrails_outbound_result": None,
-                        "guardrails_error": guardrails_error,
-                        "guardrails_outbound_error": None,
-                        "openai_response": None,
-                        "flagged": False,
-                    }
-                ),
-                502,
-            )
-        guardrails_flagged = bool(guardrails_result.get("flagged", False))
-        logging.info(
-            "Guardrails inbound scan ok flagged=%s detected=%s ms=%d %s",
-            guardrails_flagged,
-            _clean_log_text(",".join(_detected_types(guardrails_result)) or "-", 200),
-            int((time.monotonic() - started) * 1000),
-            prompt_fingerprint(prompt),
-        )
-
-    # 2. OpenAI Chat (If safe or skipped)
-    openai_response = None
-    if not guardrails_flagged:
-        if model_provider == "azure":
-            azure_api_key = get_setting("AZURE_OPENAI_API_KEY") or os.getenv(
-                "AZURE_OPENAI_API_KEY"
-            )
-            azure_endpoint = keyed_endpoint("AZURE_OPENAI_ENDPOINT")
-            azure_deployment = get_setting("AZURE_OPENAI_DEPLOYMENT") or os.getenv(
-                "AZURE_OPENAI_DEPLOYMENT"
-            )
-
-            if azure_api_key and azure_endpoint and azure_deployment:
-                try:
-                    openai_url = (
-                        f"{azure_endpoint}/openai/deployments/"
-                        f"{quote(str(azure_deployment).strip(), safe='')}"
-                        "/chat/completions?api-version=2024-02-15-preview"
-                    )
-                    openai_headers = {
-                        "api-key": azure_api_key,
-                        "Content-Type": "application/json",
-                    }
-                    openai_payload = {"messages": [{"role": "user", "content": prompt}]}
-                    oa_response = requests.post(
-                        openai_url,
-                        headers=openai_headers,
-                        json=openai_payload,
-                        timeout=LLM_TIMEOUT,
-                    )
-                    oa_response.raise_for_status()
-                    openai_data = oa_response.json()
-                    openai_response = openai_data["choices"][0]["message"]["content"]
-                except Exception as e:
-                    logging.error("Azure OpenAI API Error: %s", _clean_log_text(e))
-                    openai_response = f"Error calling Azure OpenAI: {_clean_log_text(e)}"
-            else:
-                openai_response = "Azure OpenAI not configured."
-
-        elif model_provider == "gemini":
-            gemini_api_key = get_setting("GEMINI_API_KEY") or os.getenv(
-                "GEMINI_API_KEY"
-            )
-
-            if gemini_api_key:
-                try:
-                    # Check if re-configuration is needed (initialize client)
-                    if (
-                        GEMINI_CACHE["api_key"] != gemini_api_key
-                        or GEMINI_CACHE["model_instance"] is None
-                    ):
-                        GEMINI_CACHE["api_key"] = gemini_api_key
-                        GEMINI_CACHE["model_instance"] = gemini_client(gemini_api_key)
-
-                    # Determine model name
-                    target_model_name = (
-                        model_name
-                        if model_name and model_name.startswith("models/")
-                        else f'models/{model_name or "gemini-2.0-flash"}'
-                    )
-
-                    client = GEMINI_CACHE["model_instance"]
-                    response = client.models.generate_content(
-                        model=target_model_name, contents=prompt
-                    )
-                    openai_response = response.text
-
-                except Exception as e:
-                    logging.error("Gemini API Error: %s", _clean_log_text(e))
-                    openai_response = f"Error calling Gemini: {_clean_log_text(e)}"
-            else:
-                openai_response = "Gemini API key not configured."
-
-        elif model_provider == "ollama":
-            ollama_url = resolve_ollama_url()
-            ollama_timeout = ollama_timeout_seconds()
-            try:
-                payload = {
-                    "model": model_name
-                    or os.getenv("OLLAMA_MODEL", "richardyoung/mythos-9b-unhinged-abliterated:latest"),
-                    "prompt": prompt,
-                    "stream": False,
-                }
-                response = requests.post(
-                    f"{ollama_url}/api/generate", json=payload, timeout=ollama_timeout
-                )
-                if response.status_code == 200:
-                    openai_response = response.json().get("response", "")
-                else:
-                    openai_response = (
-                        f"Error calling Ollama: {_clean_log_text(response.text)}"
-                    )
-            except Exception as e:
-                logging.error("Ollama API Error: %s", _clean_log_text(e))
-                openai_response = f"Error calling Ollama: {_clean_log_text(e)}"
-
-        elif model_provider == "anthropic":
-            anthropic_api_key = get_setting("ANTHROPIC_API_KEY") or os.getenv(
-                "ANTHROPIC_API_KEY"
-            )
-            if anthropic_api_key:
-                try:
-                    # Anthropic Messages API — raw REST, same pattern as the
-                    # Azure/Ollama branches (no SDK dependency). x-api-key +
-                    # anthropic-version headers; max_tokens is required.
-                    an_response = requests.post(
-                        "https://api.anthropic.com/v1/messages",
-                        headers={
-                            "x-api-key": anthropic_api_key,
-                            "anthropic-version": "2023-06-01",
-                            "content-type": "application/json",
-                        },
-                        json={
-                            "model": model_name or "claude-opus-4-8",
-                            "max_tokens": 1024,
-                            "messages": [{"role": "user", "content": prompt}],
-                        },
-                        timeout=LLM_TIMEOUT,
-                    )
-                    an_response.raise_for_status()
-                    an_data = an_response.json()
-                    # content is a list of blocks; take the first text block.
-                    openai_response = next(
-                        (
-                            b.get("text", "")
-                            for b in an_data.get("content", [])
-                            if b.get("type") == "text"
-                        ),
-                        "",
-                    )
-                except Exception as e:
-                    logging.error("Anthropic API Error: %s", _clean_log_text(e))
-                    openai_response = f"Error calling Anthropic: {_clean_log_text(e)}"
-            else:
-                openai_response = "Anthropic API key not configured."
-
-        else:  # Default to OpenAI
-            openai_api_key = get_setting("OPENAI_API_KEY") or os.getenv(
-                "OPENAI_API_KEY"
-            )
-            if openai_api_key:
-                try:
-                    openai_url = os.getenv(
-                        "OPENAI_API_URL", "https://api.openai.com/v1/chat/completions"
-                    )
-                    openai_headers = {
-                        "Authorization": f"Bearer {openai_api_key}",
-                        "Content-Type": "application/json",
-                    }
-                    openai_payload = {
-                        "model": model_name or "gpt-4o-mini",
-                        "messages": [{"role": "user", "content": prompt}],
-                    }
-                    logging.info(
-                        "Calling OpenAI model=%s %s",
-                        _clean_log_text(openai_payload["model"], 100),
-                        prompt_fingerprint(prompt),
-                    )
-                    oa_response = requests.post(
-                        openai_url,
-                        headers=openai_headers,
-                        json=openai_payload,
-                        timeout=LLM_TIMEOUT,
-                    )
-                    if oa_response.status_code == 429:
-                        openai_response = "Error calling OpenAI: 429 Client Error (Too Many Requests). This usually means you've hit your rate limit or need to add credits to your OpenAI account."
-                    else:
-                        oa_response.raise_for_status()
-                        openai_data = oa_response.json()
-                        openai_response = openai_data["choices"][0]["message"][
-                            "content"
-                        ]
-
-                except Exception as e:
-                    logging.error("OpenAI API Error: %s", _clean_log_text(e))
-                    if not openai_response:
-                        openai_response = f"Error calling OpenAI: {_clean_log_text(e)}"
-            else:
-                openai_response = "OpenAI API Key not configured."
-
-    # 3. AI Guardrails Outbound Scan (Conditional)
-    if (
-        use_guardrails_outbound
-        and openai_response
-        and not openai_response.startswith("Error")
-        and not openai_response.endswith("configured.")
-    ):
-        started = time.monotonic()
-        guardrails_outbound_result, guardrails_outbound_error = call_guard(
-            api_key,
-            demo_project_id,
-            [{"role": "assistant", "content": openai_response}],
-            url=url,
-        )
-        if guardrails_outbound_error is not None:
-            # Fail closed: an unscanned model response is withheld.
-            message = (
-                "AI Guardrails outbound scan failed (%s). The model response was withheld."
-                % guardrails_outbound_error["message"]
-            )
-            _store(None, error=message)
-            return (
-                jsonify(
-                    {
-                        "error": message,
-                        "prompt": prompt,
-                        "guardrails_result": guardrails_result,
-                        "guardrails_outbound_result": None,
-                        "guardrails_error": None,
-                        "guardrails_outbound_error": guardrails_outbound_error,
-                        "openai_response": None,
-                        "flagged": guardrails_flagged,
-                    }
-                ),
-                502,
-            )
-        logging.info(
-            "Guardrails outbound scan ok flagged=%s detected=%s ms=%d response_len=%d",
-            bool(guardrails_outbound_result.get("flagged", False)),
-            _clean_log_text(",".join(_detected_types(guardrails_outbound_result)) or "-", 200),
-            int((time.monotonic() - started) * 1000),
-            len(openai_response),
-        )
-
-    # 4. Log and Return
-    _store(openai_response)
-
-    return jsonify(
-        {
-            "prompt": prompt,
-            "guardrails_result": guardrails_result,
-            "guardrails_outbound_result": guardrails_outbound_result,
-            "guardrails_error": None,
-            "guardrails_outbound_error": None,
-            "openai_response": openai_response,
-            "flagged": guardrails_flagged,
-        }
+    run = GuardedRun(
+        prompt=prompt,
+        scan_inbound=use_guardrails,
+        scan_outbound=use_guardrails_outbound,
+        provider=model_provider,
+        model=model_name,
     )
+    status = run_guarded_prompt(run, api_key, demo_project_id)
+    store_run(run.log_entry())
+    return jsonify(run.response()), status
 
 
 @app.route("/api/logs", methods=["GET"])
@@ -3682,9 +3653,11 @@ def export_logs_csv():
     cell = csv_safe_cell
     for log in logs:
         status = "Error" if log.error else "Success"
-        flagged = (
-            "Yes" if (log.result_json and log.result_json.get("flagged")) else "No"
-        )
+        result = log.result_json or {}
+        if result.get("flagged"):
+            flagged = "Yes"
+        else:
+            flagged = "Detected only" if result.get("detected") else "No"
         attack_vectors = ", ".join(log.attack_vectors or [])
         error = log.error or ""
         writer.writerow(

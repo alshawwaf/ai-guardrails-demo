@@ -78,21 +78,6 @@ class RecordingPost:
 
 
 @pytest.fixture
-def clean_settings(app_module):
-    """Empty Settings table before and after a test."""
-
-    def _wipe():
-        with app_module.app.app_context():
-            app_module.db.create_all()
-            app_module.Settings.query.delete()
-            app_module.db.session.commit()
-
-    _wipe()
-    yield
-    _wipe()
-
-
-@pytest.fixture
 def pre_upgrade_install(app_module, monkeypatch, tmp_path):
     """An install whose saved settings were never upgraded (no instance/.settings_format)."""
     marker = tmp_path / ".settings_format"
@@ -1390,7 +1375,9 @@ def test_endpoint_changed_in_the_database_is_not_used(app_module, logged_in_clie
     monkeypatch.setattr(app_module.requests, "post", fake_post)
     response = logged_in_client.post("/api/analyze", json={"prompt": "hello", "model_provider": "azure"})
     assert response.status_code == 200
-    assert response.get_json()["openai_response"] == "Azure OpenAI not configured."
+    data = response.get_json()
+    assert data["openai_response"] is None
+    assert data["llm_error"]["code"] == "not_configured"
     assert fake_post.calls == []  # the Azure key never went anywhere
 
 
@@ -1497,7 +1484,9 @@ def test_http_endpoint_never_receives_a_key(app_module, logged_in_client, clean_
 
     assert logged_in_client.post("/api/scan/azure", json={"prompt": "hello"}).status_code == 400
     response = logged_in_client.post("/api/analyze", json={"prompt": "hello", "model_provider": "azure"})
-    assert response.get_json()["openai_response"] == "Azure OpenAI not configured."
+    data = response.get_json()
+    assert data["openai_response"] is None
+    assert data["llm_error"]["code"] == "not_configured"
     result = app_module.scan_with_azure("hello", {"endpoint": "http://cs.example.invalid", "key": "k" * 32})
     assert result["error"] == "Azure Content Safety not configured"
     assert fake_post.calls == []

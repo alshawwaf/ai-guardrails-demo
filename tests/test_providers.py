@@ -143,7 +143,12 @@ def test_failed_provider_call_is_reported_without_the_key(
     response = analyze(logged_in_client, model_provider=provider)
     assert response.status_code == 200
     text = response.get_data(as_text=True)
-    assert "Error calling" in text
+    data = response.get_json()
+    assert data["openai_response"] is None
+    assert data["llm_error"]["provider"] == provider
+    assert data["llm_error"]["code"] == "call_failed"
+    assert data["error"] == data["llm_error"]["message"]
+    assert data["error"].startswith("Error calling ")
     for value in PROVIDER_SETTINGS[provider].values():
         assert value.startswith("https://") or value not in text or value == "demo deployment"
 
