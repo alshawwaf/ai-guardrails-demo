@@ -50,12 +50,13 @@ ignore = [
 max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
-# Written before these rules. Only real errors are reported here (unknown names, syntax).
-"aiguard/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "F5", "F8", "I", "B", "C4", "C90", "PIE", "RET", "SIM", "UP"]
-"gateway_mode/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "F5", "F8", "I", "B", "C4", "C90", "PIE", "RET", "SIM", "UP"]
-"scripts/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "F5", "F8", "I", "B", "C4", "C90", "PIE", "RET", "SIM", "UP"]
-"tests/core/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "F5", "F8", "I", "B", "C4", "C90", "PIE", "RET", "SIM", "UP"]
-"tests/test_gateway_web.py" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "F5", "F8", "I", "B", "C4", "C90", "PIE", "RET", "SIM", "UP"]
+# Written before these rules. Only real errors are reported here (syntax, unknown and unused names,
+# wrong format strings).
+"aiguard/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "C90", "PIE", "RET", "SIM", "UP"]
+"gateway_mode/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "C90", "PIE", "RET", "SIM", "UP"]
+"scripts/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "C90", "PIE", "RET", "SIM", "UP"]
+"tests/core/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "C90", "PIE", "RET", "SIM", "UP"]
+"tests/test_gateway_web.py" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "C90", "PIE", "RET", "SIM", "UP"]
 # Names the tests read from here.
 "app.py" = ["F401"]
 # Sample prompts and answers are long lines, and a fake may take a shortcut.

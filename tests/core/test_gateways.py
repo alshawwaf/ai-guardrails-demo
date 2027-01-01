@@ -244,7 +244,6 @@ def test_listing_exposes_installed_policy_facts(connect):
 
 
 def test_cluster_with_many_interfaces_is_read_in_full(connect):
-    from fakes import make_cluster
     ifaces = [("eth%d" % i, "10.20.%d.1" % i, 24) for i in range(80)]
     cl = make_cluster("BIG-CL", "10.20.0.1", [("BIG-m1", "10.20.0.2")], interfaces=ifaces)
     srv, client = connect(gateways=[cl])
