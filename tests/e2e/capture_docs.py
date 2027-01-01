@@ -15,6 +15,7 @@ import argparse
 import contextlib
 import re
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,6 +36,8 @@ WIDTH = 1200  # of a picture of a whole page: narrow, so that text stays readabl
 WIDE = 1360  # for a picture of one part of a page
 SCALE = 2
 PATIENCE = 90_000  # ms; a busy computer needs long for the steps of Gateway Mode
+TRIES = 3  # for one picture: a busy Windows computer can run out of local ports for a while
+PAUSE = 30  # seconds before the next try
 MARGIN = 16
 STILL_APP = "tests/e2e/still_app.py"
 
@@ -122,6 +125,23 @@ def ready_to_send(page, app):
     page.locator(".library__list").evaluate("(list) => list.scrollTo(0, 0)")
 
 
+def inspect(page, app):
+    """With the strip tested first, the page behind the dialog is the same in every run."""
+    test_everything(page, app)
+    capture._inspect(page, app)
+
+
+def agent_step_by_step(page, _app):
+    """As the demo guide describes it: one step at a time, until the agent has stopped."""
+    page.get_by_role("button", name="Start the agent", exact=True).click()
+    verdict = page.locator("#agent .trace .verdict:visible")
+    following = page.get_by_role("button", name="Next step", exact=True)
+    verdict.or_(following).first.wait_for()
+    while not verdict.count():
+        following.click()
+        verdict.or_(following).first.wait_for()
+
+
 def detect_mode(page, app):
     """A project that reports attacks and blocks nothing, with everything tested."""
     capture._detect_mode(page, app)
@@ -187,14 +207,14 @@ WITH_KEYS = {
     "ready": Shot("/#override", test_everything, area="#readiness"),
     "passed": Shot("/#code-help", run, area="#result", until=".outcome"),
     "reply": Shot("/#leaked-secret", run, area="#result", until=".flow"),
-    "inspect": Shot("/#override", capture._inspect, area="dialog[open]"),
+    "inspect": Shot("/#override", inspect, area="dialog[open]"),
     "run-page": Shot("/#hidden-email", capture._open_run, until=".flow", height=1400),
     "blocked": Shot("/#override", run, area="#result", until=".outcome"),
     "compare": Shot("/#prompt-extraction", capture._compare, area="#result", until="[data-part=delivered]", height=1000),
     "masked": Shot("/#contact-data", run_masked, area="#result", until=".flow"),
     "hidden-text": Shot("/#hidden-email", capture._reveal, area="#composer", height=900),
     "run-all": Shot("/#run-all", run_all, height=900),
-    "agent": Shot("/#agent-poisoned-ticket", capture._agent, area="#agent", height=1300),
+    "agent": Shot("/#agent-poisoned-ticket", agent_step_by_step, area="#agent", height=1300),
     "settings": Shot("/settings", capture._test_connections, height=835),
 }
 WITH_RUNS = {
@@ -284,12 +304,33 @@ _FRAME = """([area, until, height, margin, note]) => {
 }"""
 
 
+class UnreachableError(Exception):
+    """The page or the app did not reach a server, so the picture would show an error or nothing."""
+
+
+def take_patiently(browser, started, state, shot, theme):
+    """The PNG of one picture, or the reason why there is none after some tries."""
+    from playwright.sync_api import Error
+
+    for attempt in range(1, TRIES + 1):
+        try:
+            return take(browser, started, state, shot, theme), None
+        except (Error, UnreachableError) as error:
+            reason = str(error).partition("\n")[0]
+        if attempt < TRIES:
+            print("  trying again in %d seconds: %s" % (PAUSE, reason), flush=True)
+            time.sleep(PAUSE)
+    return None, reason
+
+
 def take(browser, started, state, shot, theme):
     """The PNG of one picture."""
     context = browser.new_context(viewport={"width": WIDE if shot.area else WIDTH, "height": 900}, device_scale_factor=SCALE,
                                   color_scheme=theme, reduced_motion="reduce", storage_state=state)
     context.set_default_timeout(PATIENCE)
     page = context.new_page()
+    lost = []  # a page without one of its files can look almost right
+    page.on("requestfailed", lambda request: lost.append("%s: %s" % (request.url, request.failure)))
     if shot.still:
         page.clock.set_fixed_time(MOMENT)
     app = getattr(started, "app", started)
@@ -299,6 +340,11 @@ def take(browser, started, state, shot, theme):
         if shot.action:
             shot.action(page, started)
             page.wait_for_load_state("networkidle")
+        lost = [request for request in lost if "ERR_ABORTED" not in request]  # the page itself stopped those
+        if lost:
+            raise UnreachableError("a file did not load, %s" % lost[0])
+        if "could not be reached" in page.locator("body").inner_text():
+            raise UnreachableError("the page says that a stand-in could not be reached")
         page.mouse.move(0, 0)
         page.evaluate("document.activeElement?.blur()")
         page.evaluate("document.fonts.ready.then(() => scrollTo(0, 0))")
@@ -330,6 +376,7 @@ def main(argv=None):
         if browser is None:
             sys.exit("No Chromium browser is installed (Edge, Chrome, or `playwright install chromium`).")
         workbench = browser.new_page()
+        missing = []
         for start, shots in GROUPS:
             names = [name for name in shots if not args.only or name in args.only]
             if not names:
@@ -339,9 +386,15 @@ def main(argv=None):
                 for name in names:
                     for theme in ("dark", "light"):
                         file = args.folder / ("%s-%s.png" % (name, theme))
-                        file.write_bytes(shrink(workbench, take(browser, started, state, shots[name], theme)))
+                        png, problem = take_patiently(browser, started, state, shots[name], theme)
+                        if problem:
+                            missing.append("%s: %s" % (file.name, problem))
+                            continue
+                        file.write_bytes(shrink(workbench, png))
                         print("%s  %d KB" % (file.name, file.stat().st_size // 1024), flush=True)
         browser.close()
+    if missing:
+        sys.exit("These pictures were not taken. The old ones are still there.\n" + "\n".join(missing))
 
 
 if __name__ == "__main__":

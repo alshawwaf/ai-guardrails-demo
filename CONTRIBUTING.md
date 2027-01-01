@@ -63,7 +63,8 @@ CI runs all of this. Hooks for your own commits are in `.pre-commit-config.yaml`
 ## Pictures of the documents
 
 - `python tests/e2e/capture_docs.py` takes every picture in `docs/images/screens/` again. It needs Edge or Chrome, and no keys.
-- `--only compare` takes one of them. Clock and data are fixed, so unchanged pages give the same pictures.
+- `--only compare` takes one of them. Clock and data are fixed, so unchanged pages give the same pictures. It tries a
+  picture again when the computer is busy, and names at the end what it could not take.
 - `python docs/readme/draw.py` draws the banner and the icons of the README from `docs/readme/art.json`.
 
 ## Dependencies
