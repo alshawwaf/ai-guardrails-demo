@@ -39,6 +39,9 @@ class _Batch:
         self._started = time.time()
         self._finished = None
         self._cancelled = threading.Event()
+        self._go_on = threading.Event()  # cleared while the batch is paused
+        self._go_on.set()
+        self._scanning = False  # a run is on its way
         self._lock = threading.Lock()
         self._entries = []  # log entries, in the order of the requests
         self._saved = []
@@ -52,19 +55,39 @@ class _Batch:
 
     def cancel(self):
         """Stop after the run that is on its way."""
-        self._cancelled.set()
+        with self._lock:  # so that a pause at the same moment cannot win
+            self._cancelled.set()
+            self._go_on.set()
+
+    def pause(self):
+        """Wait after the run that is on its way, until resume() or cancel()."""
+        with self._lock:
+            if not self._cancelled.is_set():
+                self._go_on.clear()
+
+    def resume(self):
+        self._go_on.set()
+
+    def _may_go_on(self, index):
+        """Wait until the next run may start. False when there is no next run."""
+        if index:
+            self._cancelled.wait(self._pause)
+        self._go_on.wait()
+        return not self._cancelled.is_set()
 
     def _work(self):
         try:
             for index, request in enumerate(self._requests):
-                if index and self._cancelled.wait(self._pause):
+                if not self._may_go_on(index):
                     break
+                self._scanning = True
                 with self._app.app_context():
                     entry = self._run(index, request)
                     saved = store_run(entry)
                 with self._lock:
                     self._entries.append(entry)
                     self._saved.append(saved)
+                    self._scanning = False
                 if self._scans_keep_failing():
                     self._problem = "Stopped after %d failed scans in a row: %s" % (
                         STOP_AFTER_FAILED_SCANS, entry["error"])
@@ -88,18 +111,22 @@ class _Batch:
         return len(last) == STOP_AFTER_FAILED_SCANS and all(
             entry["verdict"] == "scan_error" for entry in last)
 
+    def _is_waiting(self):
+        return not self._go_on.is_set()
+
     def snapshot(self):
         """The batch as JSON, at any moment."""
         running = self.is_running()  # first: a batch that has finished adds no entries
         with self._lock:
             entries, saved = list(self._entries), list(self._saved)
+            scanning = self._scanning
         items = [item_of(entry, kept) for entry, kept in zip(entries, saved, strict=True)]
         for index in range(len(entries), len(self._requests)):
             waiting = "pending" if running and not self._cancelled.is_set() else "not_run"
-            first = running and index == len(entries)
+            first = running and index == len(entries) and (scanning or not self._is_waiting())
             items.append(_waiting_item(self._requests[index].scenario, "running" if first else waiting))
         if running:
-            state = "running"
+            state = "paused" if self._is_waiting() else "running"
         elif self._problem:
             state = "stopped"
         else:

@@ -119,6 +119,53 @@ def test_progress_one_at_a_time_and_cancel(signed_in, demo_servers, monkeypatch)
     assert [item["state"] for item in after["items"]] == ["done", "not_run"]
 
 
+def test_pause_waits_until_it_is_resumed_or_cancelled(signed_in, demo_servers, monkeypatch):
+    go, entered = threading.Semaphore(0), threading.Semaphore(0)
+    real = run_guarded
+
+    def slow(request, guard):
+        entered.release()
+        assert go.acquire(timeout=20)
+        return real(request, guard)
+
+    def change(name):
+        return signed_in.post("%s/%s/%s" % (RUNS, batch["id"], name), json={}).get_json()
+
+    def states(snapshot):
+        return [item["state"] for item in snapshot["items"]]
+
+    monkeypatch.setattr("guardrails.batch.run_guarded", slow)
+    try:
+        batch = signed_in.post(RUNS, json={"scenarios": ["code-help", "storm-news", "iban"]}).get_json()
+        assert entered.acquire(timeout=20)
+        paused = change("pause")
+        assert paused["state"] == "paused" and states(paused) == ["running", "pending", "pending"]
+        go.release()  # the run on its way finishes, the next one does not start
+        assert not entered.acquire(timeout=0.3)
+        waiting = signed_in.get(RUNS + "/latest").get_json()
+        assert waiting["state"] == "paused" and states(waiting) == ["done", "pending", "pending"]
+        assert signed_in.post(RUNS, json={}).status_code == 409
+        assert change("resume")["state"] == "running"
+        assert entered.acquire(timeout=20)
+        change("pause")
+        assert change("cancel")["state"] == "running"  # the second run is still on its way
+        change("pause")  # too late: a cancelled batch does not wait any more
+    finally:
+        go.release(5)
+    wait_for_batches()
+    after = signed_in.get(RUNS + "/latest").get_json()
+    assert after["state"] == "cancelled" and states(after) == ["done", "done", "not_run"]
+    assert change("pause")["state"] == "cancelled"
+
+
+def test_the_list_names_the_batches_since_the_start(signed_in, demo_servers):
+    assert signed_in.get(RUNS).get_json() == {"batches": []}
+    first, second = (finished(signed_in, scenarios=[name]) for name in ("iban", "code-help"))
+    listed = signed_in.get(RUNS).get_json()["batches"]
+    assert [batch["id"] for batch in listed] == [second["id"], first["id"]]
+    assert listed[0] == {name: second[name] for name in ("id", "state", "started_at", "progress")}
+
+
 @pytest.mark.parametrize("body", [
     {"scenarios": []}, {"scenarios": ["nope"]}, {"mode": "fast"}, {"pause_seconds": -1},
     {"pause_seconds": "1"}, {"pause_seconds": True}, {"model_provider": "nope"}])
@@ -132,4 +179,5 @@ def test_without_a_key_and_unknown_batches(signed_in):
     assert response.status_code == 400 and "key" in response.get_json()["error"]
     for batch_id in ("latest", "nope", "0" * 32):
         assert signed_in.get(RUNS + "/" + batch_id).status_code == 404
-    assert signed_in.post(RUNS + "/nope/cancel", json={}).status_code == 404
+    for change in ("cancel", "pause", "resume"):
+        assert signed_in.post(RUNS + "/nope/" + change, json={}).status_code == 404
