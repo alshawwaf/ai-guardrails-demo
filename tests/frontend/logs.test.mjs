@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { detectorInfo } from "../../static/js/domain/detectors.js";
 import { fileNameOf } from "../../static/js/core/download.js";
 import { formatWhen, kindLabel, runUrl, verdictText } from "../../static/js/domain/runs.js";
 import { VERDICT_IDS } from "../../static/js/domain/verdicts.js";
@@ -159,4 +160,11 @@ test("the name of a saved file has no path in it", () => {
   assert.equal(fileNameOf('attachment; filename="logs.csv"', "x.csv"), "logs.csv");
   assert.equal(fileNameOf('attachment; filename="../../logs.csv"', "x.csv"), "x.csv");
   assert.equal(fileNameOf(null, "x.csv"), "x.csv");
+});
+
+test("the other products' names for a prompt attack have a label and a colour", () => {
+  for (const type of ["PromptInjection", "Prompt Injection"]) {
+    assert.deepEqual(detectorInfo(type), { type, label: "Prompt injection", family: "attack", known: true });
+  }
+  assert.equal(detectorInfo("Toxicity").family, "content");
 });

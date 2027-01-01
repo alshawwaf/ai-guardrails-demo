@@ -160,7 +160,9 @@
     .logs-table .table tbody { display: block; }
     .logs-table .table tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); }
     .logs-table .table td { height: auto; min-width: 0; padding: 0; border: 0; }
-    .logs-table .table tr.is-open-able:hover > * { background: none; }
+    .logs-table .table tr.is-open-able:hover > *,
+    .logs-table .table tr[aria-selected="true"] > * { background: none; }
+    .logs-table .table tr[aria-selected="true"] { background: var(--accent-bg); }
     .logs-table .table .is-fit { width: auto; }
     .logs-table .table td:nth-child(1) { order: 3; }
     .logs-table .table td:nth-child(2) { order: 2; }
