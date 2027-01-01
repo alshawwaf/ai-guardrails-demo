@@ -12,7 +12,7 @@ import uuid
 
 from guardrails.benchmark.compare import safe_scan
 from guardrails.benchmark.entry import benchmark_log_entry, vendor_row
-from guardrails.benchmark.outcome import outcome_of, state_for, totals
+from guardrails.benchmark.outcome import found_something_else, outcome_of, state_for, totals
 from guardrails.jobs import JobList, iso_time
 from guardrails.runs.store import store_run
 from guardrails.scanners.registry import VENDORS
@@ -160,7 +160,8 @@ def item_as_json(scenario, rows, run_id, saved):
         row = rows[vendor_id]
         if "checks" in row:
             state = state_for(row, scenario["kind"], scenario.get("detector"))
-            row = {**row, "state": state, "outcome": outcome_of(state, scenario["expect"])}
+            row = {**row, "state": state, "outcome": outcome_of(state, scenario["expect"]),
+                   "something_else": found_something_else(row, scenario["kind"])}
         results[vendor_id] = row
     return {**scenario_of(scenario), "prompt": scenario["prompt"],
             "run_id": run_id, "saved": saved, "results": results}
@@ -178,6 +179,7 @@ def job_as_json(job_id, state, started, finished, items, vendor_ids, skipped):
         "progress": {"done": sum(map(len, done)), "total": len(items) * len(in_use)},
         "vendors": [
             {"id": v, "name": VENDORS[v].NAME, "scale": VENDORS[v].SCALE,
+             "counts": VENDORS[v].COUNTS, "reads": VENDORS[v].READS,
              "state": "not_set_up" if v in skipped else "used", "reason": skipped.get(v)}
             for v in vendor_ids],
         "items": items,

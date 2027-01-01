@@ -1,6 +1,6 @@
 """Benchmark jobs, read back from their saved runs: one of them, or a list of all."""
 
-from guardrails.benchmark.entry import rows_of_run
+from guardrails.benchmark.entry import is_incomplete, rows_of_run
 from guardrails.benchmark.jobs import item_as_json, job_as_json
 from guardrails.extensions import db
 from guardrails.models import Log
@@ -62,10 +62,6 @@ def _entry_of(job_id, row_ids):
     job = _job_of_runs(job_id, runs)
     items = job.pop("items")
     return {**job, "saved": len(items),
-            "incomplete": [v for v in job["summary"] if any(_incomplete(i["results"].get(v)) for i in items)],
+            "incomplete": [v for v in job["summary"]
+                           if any(is_incomplete(i["results"][v]) for i in items if v in i["results"])],
             "first": {name: items[0][name] for name in ("id", "title", "prompt", "expect")}}
-
-
-def _incomplete(row):
-    """True when some checks of a failed row did answer."""
-    return bool(row) and row["state"] == "failed" and any(c["state"] != "failed" for c in row["checks"])

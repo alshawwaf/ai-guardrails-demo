@@ -18,8 +18,11 @@ ABOUT = "Open source. Its models run on this server."
 SETUP = "models"
 COVERS = ("prompt_attack", "harmful_content")
 SCALE = "Risk score from -1 to 1. Above 0, the text is over the threshold of the scanner."
-NOTE = ("Runs on this server. Its models read the first 512 tokens of a text and know mostly "
-        "English. It gets the messages of a conversation as one text.")
+NOTE = ("This app offers three of its scanners. LLM Guard has more, such as those for personal data, "
+        "secrets and links.")
+COUNTS = "A scanner is over its threshold. The thresholds are the defaults of LLM Guard."
+READS = ("The texts of the user, the assistant and the tools, joined to one text. Its models read the first "
+         "512 tokens and know mostly English. Not the system prompt, tool calls or tool definitions.")
 MODERATES = {SCANNERS["Toxicity"].label: ("hate", "profanity", "sexual", "violence"),
              SCANNERS["BanTopics"].label: BANNED_TOPICS}
 # Loading the models for the first scan can take minutes on a small server.

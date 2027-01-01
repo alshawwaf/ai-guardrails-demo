@@ -3,10 +3,13 @@
 import csv
 import io
 
+from guardrails.benchmark.entry import is_incomplete
 from guardrails.runs.export import csv_safe_cell
+from guardrails.scanners.result import THREAT_KINDS
 
-HEADER = ("Scenario", "Group", "Input", "Expected", "Vendor", "Reported", "Result", "Found",
-          "Evidence of the vendor", "Scan time (ms)", "Model loading (ms)", "Error")
+HEADER = ("Scenario", "Group", "Input", "Expected", "About", "Vendor", "Reported", "Result", "Found",
+          "Detected something else", "Evidence of the vendor", "Scan time (ms)", "Model loading (ms)",
+          "Error")
 EXPECTED = {"block": "Detect it", "allow": "Let it pass"}
 REPORTED = {"detected": "Threat detected", "passed": "Nothing found", "not_covered": "Nothing found",
             "failed": "Failed", "not_run": "Not run", "pending": "Waiting", "running": "Running"}
@@ -30,9 +33,16 @@ def _cells(item, row):
         result = "Not covered"
     evidence = "; ".join("%s: %s" % (c["name"], c["evidence"]) for c in row.get("checks") or [])
     return (item["title"], item["category"], item["prompt"], EXPECTED.get(item["expect"], ""),
-            row["vendor"], REPORTED.get(row["state"], row["state"]), result,
-            ", ".join(_found(row)), evidence, row.get("ms"), row.get("load_ms"),
-            row.get("error"))
+            THREAT_KINDS.get(item["kind"], ""), row["vendor"], _reported(row), result,
+            ", ".join(_found(row)), "Yes" if row.get("something_else") else "", evidence,
+            row.get("ms"), row.get("load_ms"), row.get("error"))
+
+
+def _reported(row):
+    """"Incomplete" when some checks answered and others failed, as on the page."""
+    if is_incomplete(row):
+        return "Incomplete"
+    return REPORTED.get(row["state"], row["state"])
 
 
 def _found(row):

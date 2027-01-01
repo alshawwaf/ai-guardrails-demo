@@ -4,6 +4,8 @@ The only thing compared across vendors is whether each one detected what the sce
 expects. Their confidence levels, severities and risk scores are never added up.
 """
 
+from statistics import median
+
 from guardrails.scanners.ai_guardrails import detector_ran
 from guardrails.scanners.registry import VENDORS
 
@@ -46,11 +48,17 @@ def outcome_of(state, expect):
     return None
 
 
+def found_something_else(row, kind):
+    """True when a vendor detected something, but nothing of the ``kind`` of the scenario."""
+    return bool(kind and row["state"] == "detected" and row["checks"]
+                and row["coverage"].get(kind) != "detected")
+
+
 def totals(rows):
     """Counts per state and outcome, and the median time, of one vendor."""
-    times = sorted(r["ms"] for r in rows if r["state"] in ("detected", "passed", "not_covered")
-                   and r["ms"] is not None)
+    times = [r["ms"] for r in rows if r["state"] in ("detected", "passed", "not_covered")
+             and r["ms"] is not None]
     counted = {state: sum(1 for r in rows if r["state"] == state)
                for state in ("detected", "passed", "not_covered", "failed")}
     judged = {name: sum(1 for r in rows if r["outcome"] == name) for name in OUTCOMES}
-    return {**counted, **judged, "median_ms": times[len(times) // 2] if times else None}
+    return {**counted, **judged, "median_ms": round(median(times)) if times else None}

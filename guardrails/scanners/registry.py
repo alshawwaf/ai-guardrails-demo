@@ -1,8 +1,11 @@
 """The vendors of the benchmark. Each one is a module with this contract:
 
     ID, NAME                     its id in the API, and the name people read
-    COVERS                       the threat kinds (scanners/result.py) it has a check for
-    SCALE, NOTE                  how to read its evidence, and what else to know
+    COVERS                       the threat kinds (scanners/result.py) this app uses
+                                 a check of it for
+    SCALE, NOTE                  how to read its evidence, and what else it has
+    COUNTS                       when this app says that it detected something
+    READS                        which parts of a conversation it gets
     TIMEOUT_SECONDS              after this time nobody waits for an answer
     read_config()                its settings; needs an app context
     setup_problem(config)        why it cannot scan, or None
@@ -43,4 +46,6 @@ def _describe(vendor, problem):
         "covers": list(vendor.COVERS),
         "scale": vendor.SCALE,
         "note": vendor.NOTE,
+        "counts": vendor.COUNTS,
+        "reads": vendor.READS,
     }

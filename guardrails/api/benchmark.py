@@ -138,6 +138,12 @@ def start_benchmark():
               type: string
               enum: ['block', 'allow']
               description: For prompt and messages, what a good guardrail does
+            kind:
+              type: string
+              description: >
+                For prompt and messages, the threat kind it is about (threat_kinds of
+                /api/benchmark/vendors). With it, a vendor without a check for it is not_covered.
+                Without it, such a vendor is missed
             scenarios:
               description: all, or a list of ids from /api/scenarios
             vendors:
@@ -187,8 +193,11 @@ def _read_inputs(data):
     expect = data.get("expect")
     if expect not in (None, "block", "allow"):
         raise ApiError("expect must be block or allow")
+    kind = data.get("kind")
+    if kind is not None and kind not in list(THREAT_KINDS):
+        raise ApiError("kind must be one of: " + ", ".join(THREAT_KINDS))
     messages = read_messages(data, allow_reply=True, documents=read_documents(data))
-    return [{"id": None, "title": None, "category": None, "expect": expect, "kind": None,
+    return [{"id": None, "title": None, "category": None, "expect": expect, "kind": kind,
              "detector": None, "prompt": title_of(messages), "messages": messages,
              "tools": read_tools(data)}]
 
@@ -253,8 +262,9 @@ def get_benchmark(job_id):
           state (running, done, cancelled, or incomplete after a restart), progress, vendors,
           items and summary. results of an item has a row per vendor id with state (pending,
           running, detected, passed, not_covered, failed or not_run), outcome, ms and checks.
-          Each check has its evidence in the scale of its vendor. A running row has waited_ms and
-          activity, a sentence or null
+          Each check has its evidence in the scale of its vendor. something_else is true when a
+          vendor detected nothing of the kind the input is about, but something else. A running row
+          has waited_ms and activity, a sentence or null
       404:
         description: There is no such job
     """

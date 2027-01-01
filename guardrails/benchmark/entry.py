@@ -79,6 +79,11 @@ def _state_of_old(result):
     return "failed" if error else "passed"
 
 
+def is_incomplete(row):
+    """True when some checks of a failed row did answer."""
+    return row["state"] == "failed" and any(c["state"] != "failed" for c in row.get("checks") or [])
+
+
 def rows_of_run(log):
     """The vendor rows of a stored benchmark run, in the order of the vendors."""
     results = (log.result_json or {}).get("results")

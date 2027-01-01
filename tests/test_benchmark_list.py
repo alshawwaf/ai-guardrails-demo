@@ -8,6 +8,7 @@ import time
 
 from test_benchmark_jobs import fakes, finished, scenarios, start, wait_for_threads  # noqa: F401
 
+from guardrails.benchmark.export import job_as_csv
 from guardrails.benchmark.jobs import EXTENSION, BenchmarkJobs
 from guardrails.models import Log
 from guardrails.scanners.llm_guard import service
@@ -76,6 +77,16 @@ def test_files(signed_in, fakes, scenarios):  # noqa: F811
     assert by_place["one", "LLM Guard"]["Evidence of the vendor"] == "c: native words"
     assert signed_in.get(address + "pdf").status_code == 400
     assert signed_in.get("/api/benchmark/runs/nope/export/csv").status_code == 404
+
+
+def test_a_partial_failure_is_incomplete_in_the_file():
+    checks = [{"name": "a", "state": "clear", "evidence": "0"}, {"name": "b", "state": "failed", "evidence": "HTTP 429"}]
+    row = {"vendor": "V", "state": "failed", "outcome": None, "checks": checks, "error": "HTTP 429"}
+    item = {"title": None, "category": None, "prompt": "x", "expect": "block", "kind": "personal_data",
+            "results": {"v": row, "w": {**row, "checks": checks[1:]}}}
+    rows = list(csv.DictReader(io.StringIO(job_as_csv({"items": [item]}))))
+    assert [r["Reported"] for r in rows] == ["Incomplete", "Failed"]
+    assert rows[0]["About"] == "Personal data" and rows[0]["Result"] == ""
 
 
 def test_a_file_has_no_formulas(signed_in, fakes):  # noqa: F811

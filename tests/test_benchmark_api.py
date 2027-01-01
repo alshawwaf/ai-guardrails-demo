@@ -145,6 +145,22 @@ def test_azure_scan_flags_content_and_jailbreaks(signed_in, vendors):
     assert data["coverage"]["personal_data"] == "not_covered"
 
 
+def test_the_two_checks_of_azure_run_at_the_same_time(signed_in, vendors):
+    """One after the other, Azure would look slower than it is."""
+    both = threading.Barrier(2, timeout=20)
+
+    def answer(body):
+        def respond(_call):
+            both.wait()
+            return body
+        return respond
+
+    vendors.on("POST", AZURE + "/contentsafety/text:analyze", answer(azure_safety_answer()))
+    vendors.on("POST", SHIELD_URL, answer({"userPromptAnalysis": {"attackDetected": False}}))
+    data = scan(signed_in, "azure").get_json()
+    assert data["state"] == "passed" and data["checks_failed"] == []
+
+
 def test_azure_scan_error(signed_in, vendors):
     vendors.on("POST", AZURE + "/contentsafety/text:analyze", {}, status=403)
     data = scan(signed_in, "azure").get_json()
