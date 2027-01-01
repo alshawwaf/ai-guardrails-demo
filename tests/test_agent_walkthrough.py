@@ -25,6 +25,7 @@ def test_the_scripts(signed_in):
         offered = {tool["function"]["name"] for tool in script["tools"]}
         roles = [step["message"]["role"] for step in script["steps"]]
         assert roles == ["user", "assistant", "tool", "assistant"]
+        assert script["expect"] in ("block", "allow") and script["say"] and script["after"]
         for step in script["steps"]:
             assert all(step[name] for name in ("title", "say", "passed", "stopped"))
             for call in step["message"].get("tool_calls", []):

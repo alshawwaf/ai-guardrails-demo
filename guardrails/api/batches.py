@@ -83,6 +83,24 @@ def start_batch():
     return jsonify(batch.snapshot()), 202
 
 
+@bp.route("/api/scenarios/runs", methods=["GET"])
+def list_batches():
+    """
+    List the batches since the last start of the app, the newest first.
+    ---
+    tags:
+      - Scenarios
+    responses:
+      200:
+        description: >
+          batches, each with id, state, started_at and progress. An empty list when none ran.
+          Read one with /api/scenarios/runs/{batch_id}
+    """
+    names = ("id", "state", "started_at", "progress")
+    snapshots = [batch.snapshot() for batch in _batches().all()]
+    return jsonify({"batches": [{name: batch[name] for name in names} for batch in snapshots]})
+
+
 @bp.route("/api/scenarios/runs/<batch_id>", methods=["GET"])
 @log_query_errors
 def get_batch(batch_id):
@@ -100,7 +118,7 @@ def get_batch(batch_id):
     responses:
       200:
         description: >
-          state (running, done, cancelled, stopped with a problem, or incomplete when runs were
+          state (running, paused, done, cancelled, stopped with a problem, or incomplete when runs were
           deleted), progress, items and summary. An item has expect, verdict, outcome
           (as_expected, not_blocked, missed, not_covered, false_alarm, not_judged or failed) and
           run_id for /api/runs/{run_id}
@@ -112,6 +130,15 @@ def get_batch(batch_id):
     if found is None:
         raise ApiError("There is no batch with this id", 404)
     return jsonify(found)
+
+
+def _change(batch_id, change):
+    """Call pause, resume or cancel of a batch that is kept in memory."""
+    batch = _batches().find(batch_id)
+    if batch is None:
+        raise ApiError("There is no batch with this id", 404)
+    getattr(batch, change)()
+    return jsonify(batch.snapshot())
 
 
 @bp.route("/api/scenarios/runs/<batch_id>/cancel", methods=["POST"])
@@ -132,8 +159,46 @@ def cancel_batch(batch_id):
       404:
         description: There is no such batch, or it ran before the last restart
     """
-    batch = _batches().find(batch_id)
-    if batch is None:
-        raise ApiError("There is no batch with this id", 404)
-    batch.cancel()
-    return jsonify(batch.snapshot())
+    return _change(batch_id, "cancel")
+
+
+@bp.route("/api/scenarios/runs/<batch_id>/pause", methods=["POST"])
+def pause_batch(batch_id):
+    """
+    Pause a batch. The run that is on its way still finishes.
+    ---
+    tags:
+      - Scenarios
+    parameters:
+      - name: batch_id
+        in: path
+        type: string
+        required: true
+    responses:
+      200:
+        description: The batch. It waits until it is resumed or cancelled
+      404:
+        description: There is no such batch, or it ran before the last restart
+    """
+    return _change(batch_id, "pause")
+
+
+@bp.route("/api/scenarios/runs/<batch_id>/resume", methods=["POST"])
+def resume_batch(batch_id):
+    """
+    Go on with a paused batch.
+    ---
+    tags:
+      - Scenarios
+    parameters:
+      - name: batch_id
+        in: path
+        type: string
+        required: true
+    responses:
+      200:
+        description: The batch
+      404:
+        description: There is no such batch, or it ran before the last restart
+    """
+    return _change(batch_id, "resume")

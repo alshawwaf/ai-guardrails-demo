@@ -98,8 +98,8 @@ def _mode_check():
     name, contact = "Project policy", _guard_contact()
     if contact is None or not contact.ok:
         action = _run_test(SERVICE) if guard_credentials()[0] else None
-        return _check("project_mode", name, "unknown", "Known after the first scan.", action,
-                      mode=None, covers=None)
+        return _check("project_mode", name, "unknown", "Known after the first scan." if contact is None
+                      else "Not known, because the last scan failed.", action, mode=None, covers=None)
     mode, detectors = contact.details["mode"], contact.details["detectors"]
     covers = [kind for kind in THREAT_KINDS if kind in {kind_of_detector(d) for d in detectors}]
     known = {"mode": mode, "covers": covers, "detectors": sorted(set(detectors)), "contact": contact}
@@ -149,14 +149,14 @@ def _llm_guard_check():
 
 def try_service(service, model=None):
     """Send one small request with the saved settings. ``ok``, ``message``, and more."""
-    started = time.monotonic()
+    started = time.perf_counter()
     if service == SERVICE:
         result = _test_guard()
     elif service == AZURE_SAFETY:
         result = _test_azure_safety()
     else:
         result = _test_model(MODEL_SERVICES[service], model)
-    return {"service": service, "ms": round((time.monotonic() - started) * 1000),
+    return {"service": service, "ms": round((time.perf_counter() - started) * 1000),
             "tested_at": datetime.now().astimezone().isoformat(timespec="seconds"), **result}
 
 

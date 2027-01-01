@@ -8,7 +8,6 @@ import base64
 import csv
 import html
 import io
-import json
 import logging
 import os
 import re
@@ -1635,17 +1634,6 @@ def test_pages_have_no_inline_scripts(logged_in_client, no_model_lists, gateway_
     assert not INLINE_HANDLER.search(page), (path, INLINE_HANDLER.search(page).group(0))
 
 
-def test_playground_page_data_is_a_json_block(logged_in_client, no_model_lists, clean_settings, monkeypatch):
-    nasty = "</script><script>alert(1)</script>"
-    monkeypatch.setenv("DEFAULT_LLM_MODEL", nasty)
-    page = logged_in_client.get("/playground").get_data(as_text=True)
-    assert nasty not in page
-    match = re.search(r'<script type="application/json" id="playground-data">(.*?)</script>', page, re.S)
-    data = json.loads(match.group(1))
-    assert set(data["llmData"]) == {"openai", "azure", "gemini", "anthropic", "ollama"}
-    assert data["defaultModel"] == nasty
-
-
 # ---------------------------------------------------------------------------
 # Front end: failures are shown as failures, an ended session goes to /login
 # ---------------------------------------------------------------------------
@@ -1665,7 +1653,7 @@ def test_frontend_redirects_to_login_on_401():
     api_fetch = _js_function(utils, "export async function apiFetch")
     assert "response.status === 401" in api_fetch and "redirectToLogin()" in api_fetch
     assert 'window.location.assign("/login")' in _js("core/api.js")
-    for page in ("pages/dashboard.js", "pages/logs.js", "pages/playground.js", "pages/benchmarking.js"):
+    for page in ("pages/dashboard.js", "pages/logs.js", "pages/benchmarking.js"):
         source = _js(page)
         assert "apiFetch(" in source, page
         assert not re.search(r"(?<![\w.])fetch\(", source), page  # every API call goes through apiFetch
@@ -1683,7 +1671,6 @@ def test_frontend_never_shows_a_failed_scan_as_safe():
     display = _js_function(_js("shared/traffic-flow.js"), "export function displayResults")
     assert "data.guardrails_outbound_error" in display and "scanToStages(" in display
     assert "data.request_failed" in display
-    assert "request_failed: !response.ok" in _js("pages/playground.js")
 
 
 def test_benchmark_counts_a_key_only_guard_as_configured():

@@ -39,6 +39,11 @@ class JobList:
         with self._lock:
             return self._jobs.get(job_id)
 
+    def all(self):
+        """The jobs that are kept, the newest first."""
+        with self._lock:
+            return list(reversed(self._jobs.values()))
+
     def newest(self):
         """The job that was started last, or None."""
         with self._lock:

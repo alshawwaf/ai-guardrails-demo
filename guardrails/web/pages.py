@@ -1,40 +1,27 @@
-"""The pages that only show something: playground, dashboard, logs, benchmark, API docs."""
+"""The pages that only show something: playground, dashboard, logs, one run, benchmark, API docs."""
 
 from flask import Blueprint, render_template
 from flask_login import login_required
 
-from guardrails.providers import azure_openai
-from guardrails.providers.registry import default_model, default_provider
+from guardrails.runs.pairs import other_side
+from guardrails.runs.store import find_run
 from guardrails.scanners import azure_content_safety
 
 bp = Blueprint("pages", __name__)
-
-
-def _render_playground():
-    # No model lists here: the page reads them from /api/providers/models, so a provider
-    # that does not answer cannot hold up the page. The default provider and model apply
-    # until the browser has its own saved choice.
-    provider = default_provider()
-    return render_template(
-        "playground.html",
-        azure_deployment=azure_openai.default_model(),
-        default_provider=provider,
-        default_model=default_model(provider),
-    )
 
 
 @bp.route("/")
 @login_required
 def index():
     """The start page is the playground."""
-    return _render_playground()
+    return render_template("playground.html")
 
 
 @bp.route("/playground")
 @login_required
 def playground():
-    """The playground under its own address."""
-    return _render_playground()
+    """The playground under its own address. Its script loads scenarios, models and runs."""
+    return render_template("playground.html")
 
 
 @bp.route("/dashboard")
@@ -49,6 +36,16 @@ def dashboard():
 def logs():
     """The logs. Its script loads the runs."""
     return render_template("logs.html")
+
+
+@bp.route("/runs/<run_id>")
+@login_required
+def run(run_id):
+    """One saved run on a page of its own, also for paper. Its script loads the run."""
+    saved = find_run(run_id)
+    if saved is None:
+        return render_template("run_missing.html"), 404
+    return render_template("run.html", run_id=saved.uuid, other_side=other_side(saved))
 
 
 @bp.route("/benchmarking")

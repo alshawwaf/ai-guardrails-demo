@@ -85,7 +85,7 @@ def test_every_call_has_both_timeouts(fake_http):
 
 def test_a_slow_answer_ends_at_the_timeout(monkeypatch):
     clock = iter(range(0, 1000, 20))
-    monkeypatch.setattr(outbound.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(outbound.time, "perf_counter", lambda: next(clock))
     monkeypatch.setattr(requests, "get", lambda url, **kwargs: make_response(200, {"a": "b"}))
     with pytest.raises(OutboundError) as failed:
         send("GET", URL, timeout=15)
@@ -136,3 +136,12 @@ def test_curl_can_be_pasted_into_a_shell(fake_http):
     assert words[:4] == ["curl", "-X", "POST", URL]
     assert "Authorization: Bearer $SOME_API_KEY" in words
     assert json.loads(words[words.index("--data-raw") + 1]) == body
+
+
+def test_the_time_of_a_fast_answer_is_not_rounded_away(fake_http, monkeypatch):
+    """time.monotonic() stands still for 15 ms on Windows. The time of a scan must not."""
+    fake_http.on("GET", URL, {})
+    monkeypatch.setattr(outbound.time, "monotonic", lambda: 100.0)
+    ticks = iter(100 + step * 0.0038 for step in range(100))
+    monkeypatch.setattr(outbound.time, "perf_counter", lambda: next(ticks))
+    assert send("GET", URL).ms >= 4

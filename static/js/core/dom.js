@@ -41,6 +41,9 @@ export const uniqueId = (prefix = "id") => `${prefix}-${++counter}`;
 
 export const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+/** Scroll the page until the node is in view, at once when the reader wants no motion. */
+export const bringIntoView = (node, block = "nearest") => node.scrollIntoView({ block, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+
 /**
  * Show that a button is working, and keep it from starting the same work twice. It is not disabled, so
  * the keyboard focus stays where it is. Returns false when nothing changed: a click handler starts

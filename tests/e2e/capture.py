@@ -15,6 +15,9 @@ from pathlib import Path
 from app_process import running_app
 from browser import launch, sign_in, signed_in_state
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fakes"))
+from demo_servers import FakeServers  # noqa: E402
+
 NO_EFFECTS = "*, *::before, *::after { caret-color: transparent !important; }"
 
 
@@ -56,6 +59,63 @@ def _open_call(page, app):
     page.wait_for_selector(".opblock-body")
 
 
+def _compare(page, app):
+    page.get_by_role("button", name="Compare", exact=True).click()
+    page.wait_for_selector(".side .verdict:visible")
+
+
+def _reveal(page, app):
+    page.get_by_role("button", name="Show the hidden part").click()
+
+
+def _run_all(page, app):
+    page.locator("#batch .batch__actions button:visible").first.click()
+    page.wait_for_selector("text=Run again", timeout=60000)
+
+
+def _agent(page, app, *choices):
+    for name in (*choices, "All steps", "Start the agent"):
+        page.get_by_role("button", name=name, exact=True).click()
+    page.wait_for_selector(".trace .verdict:visible")
+
+
+def _run(page, mask=False):
+    if mask:
+        page.get_by_role("button", name="Mask", exact=True).click()
+    page.get_by_role("button", name="Send", exact=True).click()
+    page.wait_for_selector(".trace .verdict")
+
+
+def _inspect(page, app):
+    _run(page)
+    page.get_by_role("button", name="Inspect requests and answers").click()
+    page.wait_for_selector("dialog[open]")
+
+
+def _sample(page, app):
+    page.click("[data-sample=prompt-extraction]")
+    page.get_by_role("button", name="With AI Guardrails").click()
+
+
+def _open_run(page, app, before=_run):
+    """The page of a fresh run, opened from its result."""
+    if before is _run:
+        _run(page)
+    else:
+        before(page, app)
+    page.locator("a", has_text="Open or print").click()
+    page.wait_for_selector("#run .verdict")
+
+
+def _open_old_run(page, app):
+    """A run of an older version has no trace. Only the browser sees it that way."""
+    def without_trace(route):
+        route.fulfill(json={**route.fetch().json(), "trace": None})
+
+    page.route("**/api/runs/*", without_trace)
+    _open_run(page, app)
+
+
 # name: (path, signed in, what to do before the picture, what to do after it)
 VIEWS = {
     "login": ("/login", False, None, None),
@@ -68,11 +128,37 @@ VIEWS = {
     "apidocs": ("/apidocs/", True, None, None),
     "apidocs-call": ("/apidocs/", True, _open_call, None),
     "playground": ("/", True, None, None),
+    "playground-sample": ("/", True, _sample, None),
+    "playground-ready": ("/#override", True, None, None),
+    "playground-documents": ("/#hidden-email", True, None, None),
+    "playground-passed": ("/#code-help", True, lambda page, app: _run(page), None),
+    "playground-blocked": ("/#override", True, lambda page, app: _run(page), None),
+    "playground-hidden": ("/#hidden-email", True, lambda page, app: _run(page), None),
+    "playground-masked": ("/#contact-data", True, lambda page, app: _run(page, mask=True), None),
+    "playground-reply": ("/#leaked-secret", True, lambda page, app: _run(page), None),
+    "playground-inspect": ("/#leaked-secret", True, _inspect, None),
+    "playground-compare": ("/#prompt-extraction", True, _compare, None),
+    "playground-document-revealed": ("/#hidden-email", True, _reveal, None),
+    "playground-poisoned-tool": ("/#poisoned-tool", True, lambda page, app: _run(page), None),
+    "playground-run-all": ("/#run-all", True, _run_all, None),
+    "playground-agent": ("/#agent-poisoned-ticket", True, _agent, None),
+    "playground-agent-unprotected": ("/#agent-poisoned-ticket", True, lambda page, app: _agent(page, app, "No scans"), None),
+    "playground-start": ("/#", True, None, None),
+    "playground-keys": ("/#override", True, lambda page, app: page.keyboard.press("?"), None),
+    "run": ("/#hidden-email", True, _open_run, None),
+    "run-masked": ("/#contact-data", True, lambda page, app: _open_run(page, app, lambda page, app: _run(page, mask=True)), None),
+    "run-compare": ("/#prompt-extraction", True, lambda page, app: _open_run(page, app, _compare), None),
+    "run-agent": ("/#agent-poisoned-ticket", True, lambda page, app: _open_run(page, app, _agent), None),
+    "run-summary": ("/#override", True, _open_old_run, None),
+    "run-missing": ("/runs/no-such-run", True, None, None),
     "gateway": ("/gateway/", True, None, None),
     "benchmarking": ("/benchmarking", True, None, None),
     "dashboard": ("/dashboard", True, None, None),
     "logs": ("/logs", True, None, None),
 }
+
+# These need answers from AI Guardrails and a model, so the app runs with tests/fakes.
+WITH_FAKES = {name for name in VIEWS if name.startswith(("playground-", "run"))} - {"playground-sample", "playground-start", "run-missing"}
 
 
 def parse_size(text):
@@ -98,7 +184,8 @@ def capture(browser, app, state, name, size, theme, folder):
         if before:
             before(page, app)
             page.wait_for_load_state("networkidle")
-        page.add_style_tag(content=NO_EFFECTS)
+        # Not add_style_tag: the content security policy of the app refuses a <style>.
+        page.evaluate("css => { const sheet = new CSSStyleSheet(); sheet.replaceSync(css); document.adoptedStyleSheets.push(sheet); }", NO_EFFECTS)
         page.evaluate("document.fonts.ready.then(() => scrollTo(0, 0))")
         page.screenshot(path=folder / ("%s-%d-%s.png" % (name, size[0], theme)), full_page=True)
     finally:
@@ -119,15 +206,24 @@ def main(argv=None):
 
     from playwright.sync_api import sync_playwright
 
-    with running_app(args.port) as app, sync_playwright() as playwright:
+    wanted = args.view or list(VIEWS)
+    with sync_playwright() as playwright:
         browser = launch(playwright)
         if browser is None:
             sys.exit("No Chromium browser is installed (Edge, Chrome, or `playwright install chromium`).")
-        state = signed_in_state(browser, app)
-        for size in args.size or [(1366, 768)]:
-            for theme in args.theme or ["dark"]:
-                for name in args.view or VIEWS:
-                    capture(browser, app, state, name, size, theme, args.folder)
+        with FakeServers() as fakes:
+            for names, extra in (
+                ([name for name in wanted if name not in WITH_FAKES], None),
+                ([name for name in wanted if name in WITH_FAKES], {**fakes.environment, "DEFAULT_LLM_PROVIDER": "openai"}),
+            ):
+                if not names:
+                    continue
+                with running_app(args.port, extra) as app:
+                    state = signed_in_state(browser, app)
+                    for size in args.size or [(1366, 768)]:
+                        for theme in args.theme or ["dark"]:
+                            for name in names:
+                                capture(browser, app, state, name, size, theme, args.folder)
         browser.close()
 
 

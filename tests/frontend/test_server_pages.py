@@ -124,3 +124,23 @@ def test_every_service_has_a_place_for_its_test_button(settings_page):
     panes = re.findall(r'id="pane-([\w-]+)"', html)
     assert len(panes) == 7
     assert re.findall(r'class="settings-check" data-check="([\w-]+)"', html) == panes
+
+
+# ---- playground -------------------------------------------------------------------
+
+
+def test_playground_has_its_places_and_one_heading(logged_in_client):
+    html = logged_in_client.get("/playground").get_data(as_text=True)
+    assert html.count("<h1") == 1 and "<noscript" in html
+    for place in ("readiness", "library", "composer", "result"):
+        assert 'id="%s"' % place in html
+    assert "css/pages/playground.css" in html and "css/legacy" not in html
+
+
+def test_playground_page_holds_no_settings(logged_in_client, clean_settings, monkeypatch):
+    """The page reads them from the API, so a value from the settings cannot become HTML."""
+    nasty = "</script><script>alert(1)</script>"
+    monkeypatch.setenv("DEFAULT_LLM_MODEL", nasty)
+    assert "alert(1)" not in logged_in_client.get("/playground").get_data(as_text=True)
+    answer = logged_in_client.get("/api/providers")
+    assert answer.mimetype == "application/json"

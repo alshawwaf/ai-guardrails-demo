@@ -164,7 +164,8 @@ def send(method, url, *, body=None, key=None, headers=None, timeout=30,
         raise OutboundError("refused_address", "The request was not sent: %s." % problem, exchange)
 
     call = {"GET": requests.get, "POST": requests.post}[method]
-    started = time.monotonic()
+    # Not time.monotonic(): on Windows it moves in steps of 15 ms, so a fast scan took "0 ms".
+    started = time.perf_counter()
     try:
         response = call(
             url,
@@ -189,7 +190,7 @@ def send(method, url, *, body=None, key=None, headers=None, timeout=30,
         text = "%s: %s" % (type(exc).__name__, _without_key(str(exc), key))
         raise OutboundError("unreachable", clean_log_text(text), exchange) from exc
     finally:
-        exchange.ms = int((time.monotonic() - started) * 1000)
+        exchange.ms = round((time.perf_counter() - started) * 1000)
     return exchange
 
 
@@ -213,7 +214,7 @@ def _read_answer(exchange, response, key, deadline, max_bytes):
         if size > max_bytes:
             raise OutboundError("too_large", "the answer is larger than %d MB"
                                 % (max_bytes // (1024 * 1024)), exchange)
-        if time.monotonic() > deadline:
+        if time.perf_counter() > deadline:
             # The read timeout only limits the pause between two parts.
             raise requests.exceptions.ReadTimeout("the answer arrived too slowly")
         chunks.append(chunk)

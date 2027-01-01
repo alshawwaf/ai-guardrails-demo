@@ -120,11 +120,11 @@ def run_guarded(request, guard):
     """Run the request. Fails closed: when a requested scan fails or blocks, the prompt
     is not sent to the model, or the reply is not delivered."""
     run = _planned(request)
-    started = time.monotonic()
+    started = time.perf_counter()
     try:
         _run_stages(run, guard)
     finally:
-        run.total_ms = int((time.monotonic() - started) * 1000)
+        run.total_ms = round((time.perf_counter() - started) * 1000)
     return run
 
 

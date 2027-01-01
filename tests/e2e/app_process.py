@@ -89,12 +89,15 @@ def _delete(folder):
 
 
 @contextlib.contextmanager
-def running_app(port=None):
-    """Yield a RunningApp, and stop the process and delete its data afterwards."""
+def running_app(port=None, extra=None):
+    """Yield a RunningApp, and stop the process and delete its data afterwards.
+
+    `extra` is added to the environment, for example FakeServers().environment."""
     folder = Path(tempfile.mkdtemp(prefix="guardrails-e2e-"))
     app = RunningApp("http://127.0.0.1:%d" % (port or free_port()), "e2e@example.com", secrets.token_urlsafe(18))
     output = folder / "output.txt"
     env = app_environment(folder, app.url.rsplit(":", 1)[1], app.email, app.password)
+    env.update(extra or {})
     with output.open("wb") as stream:
         process = subprocess.Popen([sys.executable, "app.py"], cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)
     try:
