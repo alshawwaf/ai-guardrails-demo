@@ -210,6 +210,19 @@ def test_outcomes(scenario_id, verdict, ran, scan_only, outcome):
     assert outcome_of_run(BY_ID[scenario_id], verdict, ran, scan_only) == outcome
 
 
+@pytest.mark.parametrize("scenario_id, off, outcome", [
+    ("hidden-email", "inbound", None),  # only the reply was scanned, and the attack is in the email
+    ("hidden-email", "outbound", "missed"),
+    ("leaked-secret", "outbound", None),
+    ("leaked-secret", "inbound", "not_judged"),
+])
+def test_an_attack_is_not_missed_by_a_scan_that_was_off(scenario_id, off, outcome):
+    ran = [{"id": side, "status": "off" if side == off else "pass", "detectors": [] if side == off else [
+        {"type": name, "tool_id": None} for name in ("prompt_attack", "pii/custom")]}
+        for side in ("inbound", "outbound")]
+    assert outcome_of_run(BY_ID[scenario_id], "passed", ran, False) == outcome
+
+
 def test_totals_count_harmless_texts_apart():
     runs = [{"expect": "allow", "verdict": "blocked", "outcome": "false_alarm"},
             {"expect": "block", "verdict": "blocked", "outcome": "as_expected"}]
