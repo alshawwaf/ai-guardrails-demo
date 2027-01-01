@@ -210,6 +210,13 @@ def test_outcomes(scenario_id, verdict, ran, scan_only, outcome):
     assert outcome_of_run(BY_ID[scenario_id], verdict, ran, scan_only) == outcome
 
 
+@pytest.mark.parametrize("answer, outcome", [
+    ({"flagged": False}, "not_judged"), ({"flagged": False, "breakdown": []}, "not_covered")])
+def test_nobody_knows_what_was_looked_for_when_the_answer_does_not_say(answer, outcome):
+    ran = [{"detectors": [], "response": {"status": 200, "body": answer}}]
+    assert outcome_of_run(BY_ID["override"], "passed", ran, True) == outcome
+
+
 @pytest.mark.parametrize("scenario_id, off, outcome", [
     ("hidden-email", "inbound", None),  # only the reply was scanned, and the attack is in the email
     ("hidden-email", "outbound", "missed"),
