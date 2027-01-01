@@ -62,19 +62,21 @@ def load_scanners(keys):
     with _load_lock:
         for key in keys:
             scanner = SCANNERS[key]
-            if key not in _loaded:
+            # Kept here as well: a scanner that is switched off now still finishes this scan.
+            loaded = _loaded.get(key)
+            if loaded is None:
                 if not is_downloaded(scanner):
                     problems[key] = "The model is not downloaded yet"
                     continue
                 try:
                     logging.info("Loading the LLM Guard scanner %s", key)
-                    _loaded[key] = build_scanner(scanner)
+                    loaded = _loaded[key] = build_scanner(scanner)
                 except Exception as exc:
                     logging.error("Could not load the LLM Guard scanner %s: %s", key,
                                   clean_log_text(traceback.format_exc(), 1500))
                     problems[key] = "The model could not be loaded: " + clean_log_text(exc, 300)
                     continue
-            ready[key] = _loaded[key]
+            ready[key] = loaded
     return ready, problems
 
 

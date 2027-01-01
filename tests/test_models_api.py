@@ -250,6 +250,17 @@ def test_two_scans_at_once_load_a_model_once(models):
     assert len(models) == 1
 
 
+def test_a_scanner_that_is_switched_off_meanwhile_still_finishes_the_scan(models, monkeypatch):
+    class SwitchedOffAtOnce(dict):
+        def __setitem__(self, key, value):
+            """Loaded, and removed again by switch_scanner in another request."""
+
+    put_files(SCANNERS["PromptInjection"])
+    monkeypatch.setattr(service, "_loaded", SwitchedOffAtOnce())
+    ready, problems = service.load_scanners(["PromptInjection"])
+    assert list(ready) == ["PromptInjection"] and problems == {}
+
+
 def test_a_missing_model_is_a_failed_check_next_to_one_that_ran(signed_in, models):
     put_files(SCANNERS["PromptInjection"])
     switch(signed_in, "unbiased-toxic-roberta", True)
