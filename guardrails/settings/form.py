@@ -9,6 +9,7 @@ from guardrails.settings.registry import (
     HTTPS_ONLY_FIELDS,
     OLLAMA_TIMEOUT_RANGE,
     PLAIN_SETTING_FIELDS,
+    SECRET_SETTING_FIELDS,
     SETTING_LABELS,
     URL_SETTING_FIELDS,
 )
@@ -127,3 +128,51 @@ def settings_warnings():
         else:
             warnings.append("%s %s" % (error, "It is kept as is until you change it."))
     return warnings
+
+
+def read_secret_fields(form):
+    """(keys to remove, {key: new value}, errors) from a submitted Settings form.
+
+    A blank secret field keeps the saved value; "clear_<field>" removes it.
+    """
+    cleared, updates, errors = [], {}, []
+    for field, key in SECRET_SETTING_FIELDS:
+        if form.get("clear_" + field):
+            cleared.append(key)
+            continue
+        submitted = (form.get(field) or "").strip()
+        if len(submitted) > 4096 or CONTROL_CHARS.search(submitted):
+            errors.append(
+                "%s is too long or contains control characters." % SETTING_LABELS.get(field, field)
+            )
+        elif submitted:
+            updates[key] = submitted
+    return cleared, updates, errors
+
+
+def read_plain_fields(form):
+    """({key: new value}, values to show again, errors) from a submitted Settings form.
+
+    Values are saved as submitted (blank = use the env default). A field submitted
+    unchanged is never a reason to refuse the save: if its current value does not
+    pass validation (saved by an older version, or set in the environment) it is
+    left as it is and the rest is saved.
+    """
+    updates, errors = {}, []
+    form_values = plain_setting_values()  # what the form showed (timeout clamped)
+    raw_values = raw_plain_setting_values()
+    shown_again = dict(form_values)
+    for field, key in PLAIN_SETTING_FIELDS:
+        if field not in form:
+            continue
+        submitted = (form.get(field) or "").strip()
+        shown_again[field] = submitted
+        clean, error = validate_plain_setting(field, submitted)
+        if error is None:
+            updates[key] = clean
+        elif submitted not in (
+            (form_values.get(field) or "").strip(),
+            (raw_values.get(field) or "").strip(),
+        ):
+            errors.append(error)
+    return updates, shown_again, errors

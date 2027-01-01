@@ -14,7 +14,7 @@ API_PATH_PREFIXES = ("/api/", "/gateway/api/")
 API_EXACT_PATHS = frozenset({"/api", "/gateway/api", "/apispec_1.json"})
 # Endpoints reachable without signing in. Everything else, including 404s and
 # blueprint routes registered later (gateway mode), requires a signed-in user.
-PUBLIC_ENDPOINTS = frozenset({"login", "static", "health_check"})
+PUBLIC_ENDPOINTS = frozenset({"auth.login", "static", "health_check"})
 STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
@@ -27,7 +27,7 @@ def is_api_path(path):
 def unauthorized():
     if is_api_path(request.path):
         return jsonify({"error": "Sign in required"}), 401
-    return redirect(url_for("login"))
+    return redirect(url_for("auth.login"))
 
 
 def _cross_origin_refused():

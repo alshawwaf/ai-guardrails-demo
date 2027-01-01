@@ -12,9 +12,11 @@ from guardrails.security.gate import is_api_path
 # (Settings, sign-in, Gateway Mode), and the CSP below allows exactly that file.
 CHARTJS_CDN_URL = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"
 CHARTJS_VENDOR_PATH = "vendor/chart.umd.js"
-CHART_ENDPOINTS = frozenset({"index", "playground", "dashboard", "benchmarking"})
+CHART_ENDPOINTS = frozenset(
+    {"pages.index", "pages.playground", "pages.dashboard", "pages.benchmarking"}
+)
 # Swagger UI (/apidocs/) needs its third-party bundle and an inline init script.
-CSP_SCRIPT_EXEMPT_ENDPOINTS = frozenset({"apidocs"})
+CSP_SCRIPT_EXEMPT_ENDPOINTS = frozenset({"pages.apidocs"})
 
 
 def chartjs_vendored():

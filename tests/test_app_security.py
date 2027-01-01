@@ -43,7 +43,7 @@ from guardrails.security.origin import configure_cors, origin_is_same, parse_cor
 from guardrails.security.proxy import apply_proxy_fix
 from guardrails.textsafe import clean_log_text, prompt_fingerprint
 
-PUBLIC_ENDPOINTS = {"login", "static", "health", "health_check"}
+PUBLIC_ENDPOINTS = {"auth.login", "static", "health_check"}
 SECRET_FIELDS = {
     "api_key": "DEMO_API_KEY",
     "openai_api_key": "OPENAI_API_KEY",

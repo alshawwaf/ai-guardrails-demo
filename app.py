@@ -1,6 +1,5 @@
 """The AI Guardrails Playground web app. Its code is moving into the package guardrails/."""
 
-import hmac
 import json
 import logging
 import os
@@ -9,21 +8,12 @@ from functools import wraps
 
 from flask import (
     Flask,
-    flash,
     jsonify,
     make_response,
-    redirect,
-    render_template,
     request,
-    session,
-    url_for,
 )
-from flask_limiter.util import get_remote_address
 from flask_login import (
-    current_user,
     login_required,
-    login_user,
-    logout_user,
 )
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -49,7 +39,6 @@ from guardrails.benchmark import (
 )
 from guardrails.config import (
     MIN_SECRET_KEY_LENGTH,
-    PLACEHOLDER_PASSWORDS,
     PROMPT_MAX_CHARS,
     TRUSTED_PROXY_HOPS,
     basedir,
@@ -72,8 +61,7 @@ from guardrails.guard_client import guard_credentials
 from guardrails.logging_setup import configure_logging, startup_warning
 from guardrails.models import Log, Settings  # noqa: F401 - Settings is for the tests
 from guardrails.pipeline import GuardedRun, run_guarded_prompt
-from guardrails.providers import anthropic, azure_openai, gemini, ollama, openai
-from guardrails.providers.base import forget_models
+from guardrails.providers import azure_openai
 from guardrails.providers.registry import MODEL_PROVIDERS
 from guardrails.runs.analytics import benchmark_numbers, dashboard_numbers
 from guardrails.runs.export import csv_safe_cell, logs_as_csv, logs_as_json  # noqa: F401
@@ -94,33 +82,21 @@ from guardrails.runs.store import (  # noqa: F401 - some names are only for the 
 from guardrails.scanners import azure_content_safety
 from guardrails.scanners.azure_content_safety import scan_with_azure
 from guardrails.scanners.lakera import scan_guardrails_wrapper
-from guardrails.security.auth import (
-    GATEWAY_SESSION_KEY,
-    LOGIN_NOT_CONFIGURED_MSG,
-    User,
-    admin_login_config,
-    end_gateway_session,
-    password_matches,
-)
 from guardrails.security.gate import enforce_same_origin_and_login
 from guardrails.security.headers import add_security_headers, chartjs_src
 from guardrails.security.origin import configure_cors, parse_cors_origins
 from guardrails.security.proxy import apply_proxy_fix
 from guardrails.settings.form import (
-    plain_setting_values,
-    raw_plain_setting_values,
     secret_setting_status,
-    settings_warnings,
-    validate_plain_setting,
 )
 from guardrails.settings.registry import (
-    PLAIN_SETTING_FIELDS,
     SECRET_SETTING_FIELDS,
-    SETTING_LABELS,
 )
-from guardrails.settings.store import delete_setting, get_setting, set_setting, setting_or_env
+from guardrails.settings.store import delete_setting, get_setting, set_setting  # noqa: F401
 from guardrails.settings.upgrade import migrate_plaintext_secrets
-from guardrails.textsafe import CONTROL_CHARS, clean_log_text, prompt_fingerprint
+from guardrails.textsafe import clean_log_text, prompt_fingerprint
+from guardrails.web import auth, pages
+from guardrails.web import settings as settings_page
 
 # Owner-only when created here: it holds the session key, the settings key and
 # the SQLite database (an existing directory's mode is left alone).
@@ -235,10 +211,8 @@ app.config["TEMPLATES_AUTO_RELOAD"] = debug_enabled()
 limiter.init_app(app)
 swagger.init_app(app)
 
-
-@app.route("/apidocs/")
-def apidocs():
-    return render_template("swagger.html")
+for blueprint in (pages.bp, auth.bp, settings_page.bp):
+    app.register_blueprint(blueprint)
 
 
 @app.route("/health")
@@ -291,212 +265,6 @@ with app.app_context():
     migrate_plaintext_secrets()
     migrate_logs_from_file()
     load_recent_logs_from_db()
-
-
-@app.route("/login", methods=["GET", "POST"])
-@limiter.limit(
-    "10 per minute",
-    methods=["POST"],
-    error_message="Too many sign-in attempts. Wait a minute and try again.",
-)
-def login():
-    if current_user.is_authenticated:
-        return redirect(url_for("playground"))
-
-    admin_email, pw_hash, admin_pass, problem = admin_login_config()
-
-    if request.method == "POST":
-        email = request.form.get("email")
-        password = request.form.get("password")
-        if problem:
-            # Never compare against unset/empty/placeholder credentials.
-            flash(problem, "error")
-            return render_template("login.html"), 503
-        if (
-            not isinstance(email, str)
-            or not isinstance(password, str)
-            or not email.strip()
-            or not password
-            or len(email) > 320
-            or len(password) > 1024
-        ):
-            flash("Enter your email and password.", "error")
-            return render_template("login.html"), 400
-        if password in PLACEHOLDER_PASSWORDS:
-            flash(LOGIN_NOT_CONFIGURED_MSG, "error")
-            return render_template("login.html"), 503
-
-        email_ok = hmac.compare_digest(
-            email.strip().lower().encode("utf-8"), admin_email.lower().encode("utf-8")
-        )
-        password_ok = password_matches(password, pw_hash, admin_pass)
-        if email_ok and password_ok:
-            # A fresh session: nothing from before this sign-in (an old
-            # gw_sid in particular) carries over.
-            old_gw_sid = session.get(GATEWAY_SESSION_KEY)
-            session.clear()
-            end_gateway_session("admin", old_gw_sid)
-            login_user(User(id="admin"))
-            logging.info("Admin signed in from %s", clean_log_text(get_remote_address(), 64))
-            return redirect(url_for("playground"))
-        logging.warning(
-            "Failed sign-in from %s", clean_log_text(get_remote_address(), 64)
-        )
-        flash("Invalid email or password.", "error")
-        return render_template("login.html"), 401
-
-    return render_template("login.html", login_problem=problem)
-
-
-@app.route("/logout")
-@login_required
-def logout():
-    end_gateway_session(current_user.get_id(), session.get(GATEWAY_SESSION_KEY))
-    # Drop everything (gw_sid included); logout_user() afterwards still marks a
-    # remember-me cookie for deletion.
-    session.clear()
-    logout_user()
-    return redirect(url_for("login"))
-
-
-def _render_playground():
-    # The default provider and model apply until the browser has its own saved choice,
-    # so a deployment can name a model that works out of the box.
-    return render_template(
-        "playground.html",
-        available_models=openai.list_models(),
-        azure_deployment=setting_or_env("AZURE_OPENAI_DEPLOYMENT", "gpt-4o-mini-2024-07-18"),
-        gemini_models=gemini.list_models(),
-        ollama_models=ollama.list_models(),
-        anthropic_models=anthropic.list_models(),
-        is_azure_openai_configured=azure_openai.has_key_and_endpoint(),
-        is_azure_content_safety_configured=azure_content_safety.is_configured(),
-        default_provider=setting_or_env("DEFAULT_LLM_PROVIDER", "ollama"),
-        default_model=setting_or_env("DEFAULT_LLM_MODEL", ollama.DEFAULT_MODEL),
-    )
-
-
-@app.route("/")
-@login_required
-def index():
-    return _render_playground()
-
-
-@app.route("/playground")
-@login_required
-def playground():
-    return _render_playground()
-
-
-@app.route("/dashboard")
-@login_required
-def dashboard():
-    return render_template("dashboard.html")
-
-
-@app.route("/logs")
-@login_required
-def logs():
-    return render_template("logs.html")
-
-
-@app.route("/benchmarking")
-@login_required
-def benchmarking():
-    """
-    Render the competitor benchmarking dashboard.
-    """
-    return render_template(
-        "benchmarking.html",
-        is_azure_content_safety_configured=azure_content_safety.is_configured(),
-    )
-
-
-def _render_settings(success=False, errors=None, values=None, status=200):
-    secrets_status = {
-        field: secret_setting_status(key) for field, key in SECRET_SETTING_FIELDS
-    }
-    return (
-        render_template(
-            "settings.html",
-            success=success,
-            errors=errors or [],
-            warnings=settings_warnings(),
-            secrets=secrets_status,
-            values=values if values is not None else plain_setting_values(),
-            gemini_models=gemini.list_models(),
-            ollama_models=ollama.list_models(),
-        ),
-        status,
-    )
-
-
-@app.route("/settings", methods=["GET", "POST"])
-@login_required
-def settings():
-    """Settings page. Secret values are write-only: they are never rendered back.
-
-    POST: a blank secret field keeps the saved value; "clear_<field>" removes
-    it; non-secret fields are saved as submitted (blank = use the env default).
-    A non-secret field submitted unchanged is never a reason to refuse the save:
-    if its current value does not pass validation (saved by an older version,
-    or set in the environment) it is left as it is and the rest is saved.
-    """
-    if request.method == "POST":
-        errors = []
-        secret_updates = {}
-        secret_clears = []
-        for field, key in SECRET_SETTING_FIELDS:
-            if request.form.get("clear_" + field):
-                secret_clears.append(key)
-                continue
-            submitted = (request.form.get(field) or "").strip()
-            if not submitted:
-                continue  # keep the existing value
-            if len(submitted) > 4096 or CONTROL_CHARS.search(submitted):
-                errors.append(
-                    "%s is too long or contains control characters."
-                    % SETTING_LABELS.get(field, field)
-                )
-                continue
-            secret_updates[key] = submitted
-
-        plain_updates = {}
-        submitted_values = plain_setting_values()
-        form_values = dict(submitted_values)  # what the form showed (timeout clamped)
-        raw_values = raw_plain_setting_values()
-        for field, key in PLAIN_SETTING_FIELDS:
-            if field not in request.form:
-                continue
-            raw = request.form.get(field)
-            submitted = (raw or "").strip()
-            submitted_values[field] = submitted
-            clean, error = validate_plain_setting(field, raw)
-            if error:
-                unchanged = submitted in (
-                    (form_values.get(field) or "").strip(),
-                    (raw_values.get(field) or "").strip(),
-                )
-                if unchanged:
-                    continue  # keep the current value; never block other changes
-                errors.append(error)
-            else:
-                plain_updates[key] = clean
-
-        if errors:
-            return _render_settings(errors=errors, values=submitted_values, status=400)
-
-        for key in secret_clears:
-            delete_setting(key)
-        for key, value in secret_updates.items():
-            set_setting(key, value)
-        for key, value in plain_updates.items():
-            set_setting(key, value)
-        # Model lists may change with new keys/URLs.
-        forget_models("gemini", "ollama")
-        return redirect(url_for("settings", saved=1))
-
-    return _render_settings(success=request.args.get("saved") == "1")
 
 
 @app.route("/api/settings", methods=["GET"])

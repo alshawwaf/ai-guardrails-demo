@@ -49,7 +49,7 @@
     <p>Pick a provider on the left to edit its keys. API keys are encrypted at rest on this host (AES-256-GCM) and are never shown again after you save them.</p>
   </div>
 
-  <form method="POST" action="{{ url_for('settings') }}" class="settings-form" autocomplete="off">
+  <form method="POST" action="{{ url_for('settings.form') }}" class="settings-form" autocomplete="off">
     <div class="sp-2pane">
       <!-- Providers sidebar -->
       <aside class="sp-sidebar">
