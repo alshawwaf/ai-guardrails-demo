@@ -62,9 +62,7 @@ export function initPlayground() {
 
     const promptInput = document.getElementById("prompt");
     const analyzeBtn = document.getElementById("analyze-btn");
-    const resultsSection = document.getElementById("results-section");
     const charCount = document.querySelector(".char-count");
-    const examplesContainer = document.getElementById("examples-container");
     const providerSelect = document.getElementById("provider-select");
     const modelSelect = document.getElementById("model-select"); // original hidden select
     const modelWrapper = document.getElementById("model-select-wrapper");
@@ -692,6 +690,3 @@ export function initPlayground() {
         if (batchModal) batchModal.classList.add("hidden");
     }
 }
-
-// Export for potential standalone use
-export { setLoading, displayResults };

@@ -1621,20 +1621,10 @@ def test_login_page_loads_no_third_party_script(client):
     _assert_first_party_scripts_only(client.get("/login"), "/login")
 
 
-def test_chart_pages_allow_only_the_pinned_chartjs(app_module, logged_in_client, no_model_lists):
-    url = app_module.CHARTJS_CDN_URL
-    assert re.fullmatch(r"https://cdn\.jsdelivr\.net/npm/chart\.js@\d+\.\d+\.\d+/dist/[\w.]+\.js", url)
-    vendored = app_module.chartjs_vendored()
+def test_chartjs_is_served_by_the_app_itself(logged_in_client, no_model_lists):
     for path in ("/", "/playground", "/dashboard", "/benchmarking"):
-        response = logged_in_client.get(path)
-        assert response.status_code == 200, path
-        page = response.get_data(as_text=True)
-        csp = _csp(response)
-        if vendored:
-            assert "/static/vendor/chart.umd.js" in page and csp["script-src"] == "'self'"
-        else:
-            assert 'src="%s"' % url in page, path
-            assert csp["script-src"] == "'self' " + url, path
+        _assert_first_party_scripts_only(logged_in_client.get(path), path)
+    assert "/static/vendor/chart.umd.js" in logged_in_client.get("/dashboard").get_data(as_text=True)
 
 
 @pytest.mark.parametrize("path", ["/", "/playground", "/dashboard", "/logs", "/benchmarking", "/settings",
