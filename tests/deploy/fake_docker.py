@@ -12,6 +12,14 @@ from pathlib import Path
 
 FAKE = Path(os.environ["FAKE"])
 VOLUMES = FAKE / "volumes"
+# Only root may give files away, and Windows has no owners: write down who would get what.
+RECORD_OWNERS = """
+import json, os
+def chown(path, uid, gid, **options):
+    with open(os.path.join(os.environ["FAKE"], "owners.txt"), "a", encoding="utf-8") as record:
+        record.write(json.dumps([os.path.relpath(path, os.path.join(os.environ["FAKE"], "to")), uid, gid]) + "\\n")
+os.chown = chown
+"""
 
 
 def option(args, name):
@@ -36,8 +44,9 @@ def run(args):
     for volume, folder, *_ in mounts:
         (target / folder.rsplit("/", 1)[1]).mkdir(parents=True)
     rest = args[args.index("-I"):]
-    user = str(os.getuid()) if hasattr(os, "getuid") else "10001"  # only root may give files away
-    code = python([str(target) if a == "/to" else user if a == "10001" else a for a in rest])
+    program = rest.index("-c") + 1
+    rest[program] = RECORD_OWNERS + rest[program]
+    code = python([str(target) if a == "/to" else a for a in rest])
     for volume, folder, *_ in mounts:
         shutil.rmtree(VOLUMES / volume)
         shutil.move(str(target / folder.rsplit("/", 1)[1]), str(VOLUMES / volume))
