@@ -16,7 +16,7 @@ const VIEWS = {
   agent: (sample) => el("div", { class: "stack" }, el("p", {}, sample.description), createAgentView(sample.result.trace).element),
 };
 
-/** @param {{secrets: string[], onChosen: (scenarioId: string) => void, onBusy: () => void, onList: (list: HTMLElement) => void, onOpen: (content: HTMLElement, about: object) => void}} options */
+/** @param {{secrets: string[], onChosen: (scenarioId: string) => void, onBusy: () => void, onList: (list: HTMLElement, scenario: object|null) => void, onOpen: (content: HTMLElement, about: object) => void}} options */
 export function createSamples({ secrets, onChosen, onBusy, onList, onOpen }) {
   let all = null;
   let wanted = 0; // only the newest request may draw
@@ -28,12 +28,12 @@ export function createSamples({ secrets, onChosen, onBusy, onList, onOpen }) {
     current = scenario;
     try {
       if (!all) {
-        onList(loadingState("Loading the samples"));
+        onList(loadingState("Loading the samples"), scenario);
         all = (await loadSamples()).filter((sample) => Object.hasOwn(VIEWS, sample.kind));
       }
-      if (mine === wanted) onList(draw(scenario));
+      if (mine === wanted) onList(draw(scenario), scenario);
     } catch (error) {
-      if (mine === wanted && !isSignedOut(error)) onList(errorState("The samples could not be loaded", error.message, back));
+      if (mine === wanted && !isSignedOut(error)) onList(errorState("The samples could not be loaded", error.message, back), scenario);
     }
   };
 
@@ -59,10 +59,11 @@ export function createSamples({ secrets, onChosen, onBusy, onList, onOpen }) {
     const own = all.filter((sample) => scenario && sample.scenario_id === scenario.id);
     const others = all.filter((sample) => !own.includes(sample));
     return el("div", { class: "stack" },
-      callout("info", "There is no key for AI Guardrails yet, so nothing can be scanned",
+      // Without a scenario the steps of start.js say it, and with more room.
+      scenario && callout("info", "There is no key for AI Guardrails yet, so nothing can be scanned",
         el("p", {}, "Look at a sample to see what a run shows. ", el("a", { href: "/settings#guardrails" }, "Add a key"), " to scan for real.")),
       own.length > 0 && [el("h3", {}, "For this scenario"), el("div", { class: "samples" }, own.map(card))],
-      el("h3", {}, own.length ? "Other samples" : "Samples"),
+      el("h3", {}, own.length ? "Other samples" : "Or look at a sample first, without a key"),
       el("div", { class: "samples" }, others.map(card)));
   };
 

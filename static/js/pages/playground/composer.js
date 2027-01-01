@@ -92,9 +92,9 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
   };
 
   // ---- send
-  const send = el("button", { class: "btn btn--primary composer__send", type: "button", title: "Send (Ctrl + Enter)", onclick: () => submit() }, icon("play"), "Send");
+  const send = el("button", { class: "btn btn--primary composer__send", type: "button", title: "Send (Ctrl + Enter)", "aria-keyshortcuts": "S", onclick: () => submit() }, icon("play"), "Send");
   let busy = false;
-  const compareButton = el("button", { class: "btn", type: "button", title: "Send it twice: without AI Guardrails, and with both scans", onclick: () => submit(true) }, icon("compare"), "Compare");
+  const compareButton = el("button", { class: "btn", type: "button", title: "Send it twice: without AI Guardrails, and with both scans", "aria-keyshortcuts": "C", onclick: () => submit(true) }, icon("compare"), "Compare");
   const submit = (isComparison = false) => {
     if (busy) return;
     const wrong = problemOf(input) ?? (isComparison && !hasKey ? { part: "key", message: "A comparison needs a key for AI Guardrails. Add it in the settings." } : null);
@@ -111,8 +111,10 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
     const setup = readSetup();
     onSend({ body: (isComparison ? comparisonBody : requestBody)(input, scenario, setup), setup, isComparison });
   };
-  root.addEventListener("keydown", (event) => {
+  // From anywhere on the page, for example from the list of scenarios
+  document.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.isComposing) return;
+    if (root.hidden || document.querySelector("dialog[open]")) return;
     event.preventDefault();
     submit();
   });

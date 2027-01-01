@@ -94,6 +94,13 @@ export function createLibrary(root, library, { onSelect }) {
     onSelect(choice);
   };
 
+  /** Bring a row into view. Not scrollIntoView: it would move the page as well. */
+  const showRow = (key) => {
+    const button = list.querySelector(`[data-scenario="${CSS.escape(key)}"]`);
+    if (button) list.scrollTop += button.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 2;
+    return button;
+  };
+
   list.addEventListener("keydown", (event) => {
     const buttons = qsa(".scenario", list);
     const next = nextIndex(event.key, buttons.indexOf(document.activeElement), buttons.length);
@@ -104,7 +111,15 @@ export function createLibrary(root, library, { onSelect }) {
 
   // ---- search and filter
   const search = el("input", { class: "input", type: "search", placeholder: "Search scenarios", "aria-label": "Search scenarios", "aria-controls": listId, autocomplete: "off",
-    oninput: () => { query = search.value; drawList(); } });
+    oninput: () => { query = search.value; drawList(); },
+    onkeydown: (event) => {
+      // Down goes into the list, Enter takes the first scenario that was found.
+      const first = list.querySelector(".scenario");
+      if (!first || !(event.key === "ArrowDown" || (event.key === "Enter" && query.trim()))) return;
+      event.preventDefault();
+      if (event.key === "Enter") first.click();
+      list.querySelector(event.key === "Enter" ? "[aria-pressed=true]" : ".scenario")?.focus();
+    } });
   const filters = FILTERS.map(([value, label]) => el("button", { class: "btn", type: "button", "aria-pressed": String(value === expect), onclick: () => setExpect(value) }, label));
   const setExpect = (value) => {
     expect = value;
@@ -174,10 +189,22 @@ export function createLibrary(root, library, { onSelect }) {
       const choice = choices.find((candidate) => candidate.key && candidate.key === key);
       if (!choice) return false;
       pick(choice);
-      const button = list.querySelector(`[data-scenario="${CSS.escape(key)}"]`);
-      // Not scrollIntoView: it would move the page as well.
-      if (button) list.scrollTop += button.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 2;
+      showRow(key);
       return true;
+    },
+    /** The next (1) or the previous (-1) scenario of the list as it is filtered now. */
+    step(by) {
+      const keys = qsa(".scenario", list).map((button) => button.dataset.scenario).filter(Boolean);
+      if (!keys.length) return;
+      const at = keys.indexOf(chosen.key);
+      const key = at < 0 ? keys.at(by > 0 ? 0 : -1) : keys[(at + by + keys.length) % keys.length];
+      pick(choices.find((choice) => choice.key === key));
+      showRow(key)?.focus({ preventScroll: true });
+    },
+    search() {
+      setOpen(true);
+      search.focus();
+      search.select();
     },
     /** What the policy looks for, from the last scan; null when nobody knows. */
     setCovers(next) { covers = next; drawNotes(); },

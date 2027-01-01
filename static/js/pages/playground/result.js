@@ -1,7 +1,7 @@
 // The result area: what a run will do, a run that is going on, the finished trace, or why there is none.
 
 import { ApiError, isAbort, isSignedOut } from "../../core/api.js";
-import { announce, el } from "../../core/dom.js";
+import { announce, bringIntoView, el } from "../../core/dom.js";
 import { formatMs } from "../../core/format.js";
 import { icon } from "../../components/icons.js";
 import { createPipeline } from "../../components/pipeline.js";
@@ -11,7 +11,9 @@ import { plannedStages } from "../../components/trace/stages.js";
 import { comparisonPlan, createComparison } from "../../components/trace/compare.js";
 import { createTraceView } from "../../components/trace/view.js";
 import { analyze, compare } from "./calls.js";
+import { runLink } from "./run-link.js";
 import { createSamples } from "./samples.js";
+import { startSteps } from "./start.js";
 
 // Before a run nothing waits yet, so the path names its parts instead of a status.
 const IDLE_BADGE = { input: "Prompt", inbound: "On", model: "Chosen", outbound: "On", delivered: "Reply" };
@@ -29,11 +31,13 @@ export function createResult(root, { secrets, onFinished, onSample }) {
   let stopView = null;
   let isIdle = true;
   let hasKey = null; // unknown until the readiness answer
+  let readiness = null;
 
   const head = (title, ...tools) => el("div", { class: "result__head" }, el("h2", { id: "result-title" }, title), tools);
   const show = (...content) => {
     stopView?.();
     stopView = null;
+    root.classList.remove("is-running");
     root.replaceChildren(...content.filter(Boolean));
   };
 
@@ -41,7 +45,7 @@ export function createResult(root, { secrets, onFinished, onSample }) {
     secrets,
     onChosen: onSample,
     onBusy: () => show(head("Sample runs"), loadingState("Loading the sample")),
-    onList: (list) => { isIdle = true; show(head("Result"), list); },
+    onList: (list, scenario) => { isIdle = true; show(...(scenario ? [head("Result"), list] : [head("Start here"), startSteps(readiness), list])); },
     onOpen: (content, { title, back }) => {
       isIdle = false;
       show(head(title, el("button", { class: "btn btn--sm", type: "button", onclick: back }, icon("left"), "All samples")), content);
@@ -72,20 +76,22 @@ export function createResult(root, { secrets, onFinished, onSample }) {
       el("div", { class: "running", role: "status" },
         el("span", { class: "spinner", "aria-hidden": "true" }), el("span", {}, isComparison ? "Running both" : "Running"), el("span", { "aria-hidden": "true" }, clock),
         el("button", { class: "btn btn--sm", type: "button", onclick: () => controller?.abort() }, "Stop waiting")));
+    root.classList.add("is-running"); // room below, so that it can scroll to the top of the window
     stopView = () => clearInterval(timer);
+    bringIntoView(root, "start");
   };
 
   const finished = (data, isComparison) => {
-    // A comparison needs the whole window to be seen side by side.
+    // The path is at the top of the window, with the verdict right under it.
     // Without animation the view is complete before it is on the page, so the scrolling waits for that.
-    const options = { animate: true, onShown: (first) => requestAnimationFrame(() => (isComparison ? root : first).scrollIntoView({ block: isComparison ? "start" : "nearest", behavior: "smooth" })) };
+    const options = { animate: true, onShown: () => requestAnimationFrame(() => bringIntoView(root, "start")) };
     const view = isComparison ? createComparison(data, { ...options, secrets }) : createTraceView(data.trace, options);
     const sides = isComparison ? [data.unprotected, data.protected] : [data];
     const { scenario } = sides.at(-1).trace;
     const title = isComparison ? "Comparison" : "Result";
     show(head(scenario ? `${title}: ${scenario.title}` : title,
       sides.some((side) => side.saved === false) ? el("span", { class: "small muted" }, "This run could not be saved in Logs.")
-        : el("a", { class: "small", href: "/logs" }, isComparison ? "Both are saved in Logs" : "Saved in Logs")),
+        : runLink(sides.at(-1).trace.id, { both: isComparison })),
     view.element);
     stopView = view.stop;
   };
@@ -105,7 +111,6 @@ export function createResult(root, { secrets, onFinished, onSample }) {
     controller = mine;
     isIdle = false;
     running(setup, scenario, isComparison);
-    root.scrollIntoView({ block: "nearest", behavior: "smooth" });
     try {
       const data = await (isComparison ? compare : analyze)(body, mine.signal);
       if (mine.signal.aborted) return;
@@ -131,9 +136,11 @@ export function createResult(root, { secrets, onFinished, onSample }) {
     reset(setup, scenario) { controller?.abort(); controller = null; idle(setup, scenario); },
     /** The path before a run follows the switches and the model. */
     plan(setup, scenario) { if (isIdle && hasKey !== false) idle(setup, scenario); },
-    setKey(next, setup, scenario) {
-      if (next === hasKey) return;
-      hasKey = next;
+    setReadiness(next, setup, scenario) {
+      readiness = next;
+      const canScan = next.checks.find((check) => check.id === "guard")?.state !== "missing";
+      if (canScan === hasKey) return;
+      hasKey = canScan;
       if (isIdle) idle(setup, scenario);
     },
   };

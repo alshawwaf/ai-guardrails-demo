@@ -1,13 +1,14 @@
 // The agent walk-through: choose how the scripted agent is protected, and watch it step by step.
 
 import { isAbort, isSignedOut } from "../../core/api.js";
-import { el, setBusy } from "../../core/dom.js";
+import { bringIntoView, el, setBusy } from "../../core/dom.js";
 import { readPref, writePref } from "../../core/store.js";
 import { icon } from "../../components/icons.js";
 import { callout } from "../../components/status.js";
 import { agentPlan, agentSetup, createAgentView } from "../../components/trace/agent.js";
 import { runAgent } from "./calls.js";
 import { createChoice } from "./choice.js";
+import { runLink } from "./run-link.js";
 
 const PACE = "agent_pace";
 
@@ -36,14 +37,16 @@ export function createAgent(root, { onStart, onFinished }) {
     ["all", "All steps", "The steps appear one after the other"],
   ], (value) => writePref(PACE, value));
   if (readPref(PACE) === "all") pace.set("all");
-  const start = el("button", { class: "btn btn--primary", type: "button", onclick: () => run() }, icon("play"), "Start the agent");
+  const start = el("button", { class: "btn btn--primary", type: "button", "aria-keyshortcuts": "S", onclick: () => run() }, icon("play"), "Start the agent");
   const notice = el("div");
+  const saved = el("p", { class: "agent__saved" });
   const place = el("div", { class: "agent__place" });
 
   const show = (...content) => {
     stopView?.();
     stopView = null;
     place.replaceChildren(...content);
+    saved.replaceChildren();
   };
   const label = (text, isPrimary) => {
     start.lastChild.textContent = text;
@@ -64,13 +67,14 @@ export function createAgent(root, { onStart, onFinished }) {
     controller = mine;
     onStart();
     try {
-      const { trace } = await runAgent(script.id, { protected: scans.value === "on", after_block: after.value }, mine.signal);
+      const { trace, saved: isSaved } = await runAgent(script.id, { protected: scans.value === "on", after_block: after.value }, mine.signal);
       if (mine.signal.aborted) return;
       const view = createAgentView(trace, {
         animate: true,
         stepwise: pace.value === "step",
         onShown: (top) => {
-          requestAnimationFrame(() => top.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+          requestAnimationFrame(() => bringIntoView(top));
+          saved.replaceChildren(isSaved === false ? "This run could not be saved in Logs." : runLink(trace.id));
           onFinished(trace);
         },
       });
@@ -90,7 +94,7 @@ export function createAgent(root, { onStart, onFinished }) {
   root.replaceChildren(
     el("div", { class: "agent__head" }, title, about),
     el("div", { class: "run-settings agent__settings" }, scans.group, after.group, pace.group, start),
-    notice, place);
+    notice, saved, place);
 
   return {
     open(next) {

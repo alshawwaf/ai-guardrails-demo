@@ -3,6 +3,7 @@
 {% block page %}playground{% endblock %}
 {% block head_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/trace.css') }}" />
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components/shortcuts.css') }}" />
 <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/playground.css') }}" />
 {% endblock %}
 
@@ -16,7 +17,8 @@
 <div class="playground">
   <div class="playground__title">
     <h1>Playground</h1>
-    <p class="muted small">What AI Guardrails does, and why.</p>
+    <p class="muted small">What AI Guardrails does, and why.
+      <button class="link-button playground__keys" id="keys" type="button">Keys: <kbd class="key">?</kbd></button></p>
   </div>
   <section class="ready" id="readiness" aria-label="Is everything ready">
     <p class="ready__loading" role="status">Checking the connections</p>

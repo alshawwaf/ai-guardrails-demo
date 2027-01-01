@@ -5,10 +5,13 @@
 //   playground/library.js    the scenarios and the notes for the presenter
 //   playground/composer.js   prompt, context, scans and model
 //   playground/result.js     the run or the comparison; components/trace/ draws the trace
+//   playground/samples.js    example runs, and start.js the way to a first scan, both without a key
 //   playground/batch.js      Run all
 //   playground/agent.js      the agent, step by step
 
 import { ApiError, isSignedOut } from "../core/api.js";
+import { bringIntoView, qs } from "../core/dom.js";
+import { SHORTCUT, createShortcuts } from "../components/shortcuts.js";
 import { errorState } from "../components/state.js";
 import { createAgent } from "./playground/agent.js";
 import { createBatch } from "./playground/batch.js";
@@ -40,12 +43,21 @@ export async function init() {
 function build(library, offer) {
   let scenario = null;
   let scenarios = null;
+  let startsWithResult = false;
+
+  // Without a key there is nothing to send yet, so the first steps and the samples come before the composer.
+  const arrange = () => {
+    const [first, second] = startsWithResult && !scenario ? ["result", "composer"] : ["composer", "result"];
+    if (place(first).nextElementSibling !== place(second)) place(second).before(place(first));
+  };
 
   const readiness = createReadiness(place("readiness"), {
     onChange: (state) => {
       const hasKey = state.checks.find((check) => check.id === "guard")?.state !== "missing";
       composer.setKey(hasKey);
-      result.setKey(hasKey, composer.setup, scenario);
+      result.setReadiness(state, composer.setup, scenario);
+      startsWithResult = !hasKey;
+      arrange();
       batch.setKey(hasKey);
       agent.setKey(hasKey);
       scenarios.setCovers(state.checks.find((check) => check.id === "project_mode")?.covers ?? null);
@@ -92,10 +104,13 @@ function build(library, offer) {
       for (const id of new Set(Object.values(VIEWS).flat())) place(id).hidden = !VIEWS[kind].includes(id);
       // The choice is in the address, so a guide can link to it.
       history.replaceState(null, "", key ? `#${key}` : window.location.pathname);
+      const main = qs(".playground__main");
+      if (main.getBoundingClientRect().top < 0) bringIntoView(main, "start"); // the page still shows the last result
       if (kind === "all") batch.show();
       if (kind === "agent") agent.open(item);
       if (!VIEWS[kind].includes("composer")) return;
       scenario = item;
+      arrange();
       composer.open(item);
       result.reset(composer.setup, scenario);
       if (!item) composer.focus();
@@ -107,4 +122,18 @@ function build(library, offer) {
   if (!openFromAddress()) result.reset(composer.setup, null);
   readiness.load();
   picker.start();
+
+  const { openHelp } = createShortcuts([
+    { key: "n", label: "Next scenario", run: () => scenarios.step(1) },
+    { key: "p", label: "Previous scenario", run: () => scenarios.step(-1) },
+    { key: "/", label: "Search the scenarios", run: () => scenarios.search() },
+    { key: "s", press: "S", shown: "S or Ctrl + Enter", label: "Send, or start the agent or Run all" },
+    { key: "c", press: "C", label: "Compare without and with AI Guardrails" },
+    { key: "arrowright", press: "ArrowRight", shown: "→", label: "Next step of the agent" },
+    SHORTCUT.inspect,
+    SHORTCUT.reveal,
+    { key: "r", press: "R", label: "Open the page of this run, to print it" },
+    { key: "?", label: "Show these keys" },
+  ]);
+  place("keys").addEventListener("click", openHelp);
 }

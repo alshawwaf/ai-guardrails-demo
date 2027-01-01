@@ -14,6 +14,7 @@ import { createRunView } from "../../components/trace/run.js";
 import { batchCsv, hasLibraryReply, headline, isActive, outcomeFilters, outcomeLook } from "./batch-data.js";
 import { changeBatch, loadBatch, loadBatches, loadRun, startBatch } from "./calls.js";
 import { expectation } from "./library.js";
+import { runLink } from "./run-link.js";
 
 const POLL_MS = 700;
 const WAITING = { pending: "Waiting", not_run: "Not run" };
@@ -44,6 +45,7 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
   const pause = button("Pause", "pause", () => change(pause, "pause"));
   const resume = button("Go on", "play", () => change(resume, "resume"), "btn--primary");
   const cancel = button("Cancel", "close", () => change(cancel, "cancel"));
+  for (const node of [start, resume]) node.setAttribute("aria-keyshortcuts", "S");
   const exports = el("div", { class: "cluster" },
     button("JSON", "download", () => download(`${fileName()}.json`, "application/json", `${JSON.stringify(batch, null, 2)}\n`)),
     button("CSV", "download", () => download(`${fileName()}.csv`, "text/csv;charset=utf-8", `\uFEFF${batchCsv(batch)}`)));
@@ -162,7 +164,7 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
     const title = el("h2", { tabindex: "-1" }, item.title);
     const place = el("div", {}, loadingState("Loading the run"));
     let view = null;
-    root.replaceChildren(el("div", { class: "result" }, el("div", { class: "result__head" }, title, back), place));
+    root.replaceChildren(el("div", { class: "result" }, el("div", { class: "result__head" }, title, el("div", { class: "cluster" }, runLink(item.run_id), back)), place));
     title.focus();
     try {
       const run = await loadRun(item.run_id);
