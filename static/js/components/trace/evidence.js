@@ -19,6 +19,16 @@ function table(detectors, caption) {
       el("td", {}, placeName(detector.target)))))));
 }
 
+/** The checks that found nothing in one sentence per place: "13 checks found nothing. Prompt: Hate, Violence." */
+function cleanWords(clean) {
+  const places = new Map();
+  for (const { target, type } of clean) {
+    if (!places.has(target)) places.set(target, new Set());
+    places.get(target).add(detectorInfo(type).label);
+  }
+  return [`${plural(clean.length, "check")} found nothing.`, ...[...places].map(([target, names]) => `${placeName(target)}: ${[...names].join(", ")}.`)].join(" ");
+}
+
 function modePill(mode) {
   if (mode === "enforce") return pill("Enforce mode", { icon: "guard" });
   if (mode === "detect") return pill("Detect mode: reports only", { tone: "warn", icon: "alert" });
@@ -56,6 +66,8 @@ function scan(stage, { action }) {
     clean.length > 0 && el("details", { class: "more" },
       el("summary", {}, hits.length ? `${plural(clean.length, "check")} found nothing` : `Show the ${plural(clean.length, "check")}`),
       table(clean, `${scanTitle(stage)}: checks that found nothing`)),
+    // Paper cannot be opened, so it gets the names.
+    clean.length > 0 && el("p", { class: "only-print" }, cleanWords(clean)),
     facts(stage));
 }
 

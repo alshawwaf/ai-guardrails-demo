@@ -1,5 +1,10 @@
 /* A run: path, time, verdict, texts, evidence. Built by js/components/trace/. */
 @layer components {
+  /* A button that reads as a link, in the trace and on the pages that show one */
+  .link-button { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0; border: 0; background: none; color: var(--accent-text); text-decoration: underline; text-underline-offset: 0.2em; }
+  .link-button:disabled { color: var(--text-muted); text-decoration: none; cursor: default; }
+  .link-button .icon { width: 0.875rem; height: 0.875rem; }
+
   .trace { container: trace / inline-size; display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; }
   .trace__rest { display: flex; flex-direction: column; gap: var(--sp-5); animation: dialog-in var(--slow); }
   .trace__path { display: flex; flex-direction: column; gap: var(--sp-3); }
@@ -7,6 +12,26 @@
   .trace .verdict__text { max-width: none; }
   .trace__line { display: block; text-wrap: pretty; }
   .outcome { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); color: var(--text-muted); font-size: var(--fs-sm); }
+
+  /* What did not run steps back, but its words must still be readable */
+  :is(.trace, .trace__path) .gp-stage[data-state="off"] .gp-node { opacity: 0.75; }
+  .only-print { display: none; }
+  @media print {
+    .only-print { display: block; }
+  }
+
+  /* From the back of a room: the path and the verdict grow more than everything else */
+  @media (min-width: 1200px) {
+    :root[data-present] .trace__path .gp { --chip: 4.25rem; }
+    :root[data-present] .trace__path .gp-chip .icon { width: 2.25rem; height: 2.25rem; }
+    :root[data-present] .trace__path .gp-name { font-size: var(--fs-md); }
+    :root[data-present] .trace__path :is(.gp-badge, .gp-time) { font-size: var(--fs-md); }
+    :root[data-present] .trace__path .gp-badge .icon { width: 1.125rem; height: 1.125rem; }
+    :root[data-present] .trace__verdict .verdict__word { font-size: 3.25rem; }
+    :root[data-present] .trace__verdict .verdict__text { font-size: var(--fs-lg); }
+    :root[data-present] .trace__verdict .verdict__icon { width: 4.5rem; height: 4.5rem; }
+    :root[data-present] .trace__verdict .verdict__icon .icon { width: 2.75rem; height: 2.75rem; }
+  }
 
   /* ------------------------------------------------------------- time */
   .times { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); color: var(--text-muted); font-size: var(--fs-sm); }
@@ -46,7 +71,7 @@
   .find--replaced { font-family: var(--font-mono); font-size: 0.92em; font-weight: 600; }
 
   /* A made-up secret in a text nobody scanned: no family, because no detector found it */
-  .planted { padding: 0.0625rem 0.25rem; border-radius: 3px; background: none; box-shadow: inset 0 0 0 2px currentColor; color: inherit; font-weight: 700; }
+  .planted { padding: 0.0625rem 0.25rem; border-radius: 3px; background: none; box-shadow: inset 0 0 0 2px currentColor; color: inherit; font-weight: 700; white-space: nowrap; }
 
   .hidden-part { display: block; margin: var(--sp-1) 0; padding: var(--sp-2) var(--sp-3); border: 1px dashed var(--warn); border-radius: var(--radius-1); background: var(--warn-bg); }
   .hidden-part__label { display: block; color: var(--warn); font-size: var(--fs-xs); font-weight: 600; }
@@ -152,7 +177,7 @@
     .scans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   .scan { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
-  .scan__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+  .scan__head { display: flex; min-height: 1.75rem; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
   .scan__clean { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); }
   .scan__clean .icon { color: var(--ok); }
   .table--evidence th, .table--evidence td { padding: var(--sp-2) var(--sp-3); }

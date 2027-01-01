@@ -41,7 +41,7 @@ export function createDocument({ kind, name, pieces }, { revealed = false, actio
     ].filter(Boolean));
   };
   const reveal = pieces.some((piece) => piece.hidden) && el("button", {
-    class: "btn btn--sm", type: "button", "aria-pressed": String(revealed), onclick: () => {
+    class: "btn btn--sm", type: "button", "aria-pressed": String(revealed), "aria-keyshortcuts": "H", onclick: () => {
       revealed = !revealed;
       reveal.setAttribute("aria-pressed", String(revealed));
       label();

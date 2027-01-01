@@ -1,7 +1,7 @@
 // A whole run in the page: the path with its times, the verdict, the texts and the evidence.
 // Used by the playground and by the page of one run. Styles: css/components/trace.css.
 
-import { announce, el, uniqueId } from "../../core/dom.js";
+import { announce, bringIntoView, el, uniqueId } from "../../core/dom.js";
 import { formatMs } from "../../core/format.js";
 import { verdictInfo } from "../../domain/verdicts.js";
 import { icon } from "../icons.js";
@@ -51,18 +51,19 @@ export function failureView(trace) {
 
 /**
  * @param {object} trace
- * @param {{animate?: boolean, onShown?: () => void}} [options] `animate` plays the path before the verdict appears
+ * @param {{animate?: boolean, revealed?: boolean, onShown?: () => void}} [options] `animate` plays the path before the
+ *   verdict appears, `revealed` shows the hidden part of a document at once
  * @returns {{element: HTMLElement, stop: () => void}}
  */
-export function createTraceView(trace, { animate = false, onShown } = {}) {
+export function createTraceView(trace, { animate = false, revealed = false, onShown } = {}) {
   const inspect = (part) => openInspect(trace, part);
   const openable = new Set(trace.stages.filter((stage) => stage.request).map((stage) => stage.id));
-  const flow = textFlow(trace, { onWithheld: () => inspect("withheld") });
+  const flow = textFlow(trace, { onWithheld: () => inspect("withheld"), revealed });
   const openStage = (id) => {
     if (openable.has(id)) { inspect(id); return; }
     const step = flow.querySelector(`[data-step="${id === "delivered" ? "delivered" : "input"}"]`);
     step.focus({ preventScroll: true });
-    step.scrollIntoView({ block: "center", behavior: "smooth" });
+    bringIntoView(step, "center");
   };
 
   const stages = pipelineStages(trace);
@@ -78,7 +79,7 @@ export function createTraceView(trace, { animate = false, onShown } = {}) {
     el("section", { class: "stack", "aria-labelledby": evidenceId },
       el("div", { class: "cluster cluster--between" },
         el("h3", { id: evidenceId }, "Evidence"),
-        canInspect(trace) && el("button", { class: "btn btn--sm", type: "button", onclick: () => inspect() }, icon("search"), "Inspect requests and answers")),
+        canInspect(trace) && el("button", { class: "btn btn--sm", type: "button", "aria-keyshortcuts": "I", onclick: () => inspect() }, icon("search"), "Inspect requests and answers")),
       evidence(trace)));
   const element = el("div", { class: "trace", dataset: { verdict: info.id } },
     sampleNote(trace),

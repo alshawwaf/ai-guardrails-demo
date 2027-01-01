@@ -69,7 +69,7 @@ export function createComparison(result, { animate = false, secrets = [], onShow
       verdictPanel(trace.verdict, { text: text.map((line) => el("span", { class: "trace__line" }, line)) }),
       part("What the user receives", "delivered", whatTheUserReceives(trace, () => openInspect(trace, "withheld"), leakedSecret(trace, secrets))),
       part("What the model saw", "model", whatTheModelSaw(trace, "The whole input", maskedTexts(guarded), trace === guarded), failureView(trace)),
-      el("div", { class: "side__foot" }, canInspect(trace) && el("button", { class: "btn btn--sm", type: "button", "aria-label": `Inspect requests and answers: ${about[1]}`, onclick: () => openInspect(trace) }, icon("search"), "Inspect requests and answers")),
+      el("div", { class: "side__foot" }, canInspect(trace) && el("button", { class: "btn btn--sm", type: "button", "aria-label": `Inspect requests and answers: ${about[1]}`, "aria-keyshortcuts": trace === guarded ? "I" : null, onclick: () => openInspect(trace) }, icon("search"), "Inspect requests and answers")),
     ];
     late.push(...rows);
     const view = side(about, stages, { time: trace.total_ms, onOpen: openable.size ? (id) => openInspect(trace, openable.has(id) ? id : null) : null }, rows);

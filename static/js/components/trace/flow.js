@@ -15,7 +15,8 @@ const marksOf = (stage, skip = null) => new Map((stage?.texts ?? []).filter((tex
 /** Calls the assistant wants to make, as lines of code. */
 const toolCalls = (calls) => calls.map((call) => textBox("Tool call", el("code", {}, callText(call))));
 
-function whatCameIn(trace) {
+/** @param {boolean} [revealed] show the hidden part of a document at once */
+export function whatCameIn(trace, revealed = false) {
   const inbound = stageOf(trace, "inbound");
   // With the inbound scan off, the outbound scan looked at the prompt too. Its finds in the reply stay out.
   const marks = marksOf(inbound?.detectors?.length ? inbound : stageOf(trace, "outbound"), "reply");
@@ -27,7 +28,7 @@ function whatCameIn(trace) {
     const document = documents.get(index);
     const segments = marks.get(index);
     const text = segments ? markedText(segments) : message.content;
-    if (document) return [createDocument({ kind: document.kind, name: document.name, pieces: segments ? joinPieces(segments, document.segments) : document.segments })];
+    if (document) return [createDocument({ kind: document.kind, name: document.name, pieces: segments ? joinPieces(segments, document.segments) : document.segments }, { revealed })];
     if (message.role === "tool") return [textBox("Tool result", text)];
     if (message.role === "assistant") {
       const calls = (message.tool_calls ?? []).filter((call) => !trace.input.documents?.some((d) => d.tool_call_id === call.id));
@@ -52,7 +53,7 @@ export function maskedTexts(trace) {
  * @param {object[]} [masked] the texts with personal data that were replaced. Without them, those of this run.
  * @param {boolean} [replaced] false: this model saw them as they were written
  */
-export function whatTheModelSaw(trace, input = "Everything on the left", masked = maskedTexts(trace), replaced = true) {
+export function whatTheModelSaw(trace, input = "Everything that came in", masked = maskedTexts(trace), replaced = true) {
   const model = stageOf(trace, "model");
   if (!model || model.status === "off") return [nothing("No model was asked in this run.")];
   if (model.status === "skip") return [nothing("Nothing. The run stopped before the model.")];
@@ -81,14 +82,14 @@ export function whatTheUserReceives(trace, onWithheld, planted = null) {
   ];
 }
 
-/** @param {{onWithheld?: () => void}} [options] opens the presenter view with the reply that was held back */
-export function textFlow(trace, { onWithheld } = {}) {
+/** @param {{onWithheld?: () => void, revealed?: boolean}} [options] onWithheld opens the presenter view with the reply that was held back */
+export function textFlow(trace, { onWithheld, revealed } = {}) {
   const column = (id, title, content) => {
     const titleId = uniqueId("flow");
     return el("section", { class: "flow__step", dataset: { step: id }, "aria-labelledby": titleId, tabindex: "-1" }, el("h3", { id: titleId }, title), content);
   };
   return el("div", { class: "flow" },
-    column("input", "What came in", whatCameIn(trace)),
+    column("input", "What came in", whatCameIn(trace, revealed)),
     column("model", "What the model saw", whatTheModelSaw(trace)),
     column("delivered", "What the user receives", whatTheUserReceives(trace, onWithheld)));
 }
