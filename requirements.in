@@ -3,7 +3,7 @@
 # After a change: make lock
 -r requirements-web.in
 
-# LLM Guard, for the Benchmarking page. It demands exactly transformers 4.51.3, so the
+# LLM Guard, for the Benchmark page. It demands exactly transformers 4.51.3, so the
 # known problems of that version cannot be fixed by an update. They are reviewed in
 # .trivyignore.yaml.
 llm-guard>=0.3.16
