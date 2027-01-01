@@ -66,7 +66,7 @@
   <path class="a" d="M776 58 L767 53 L767 63Z"/>
   <rect class="box" x="776" y="102" width="176" height="60" rx="8"/>
   <text class="t" x="864.0" y="127.0" text-anchor="middle">Model providers</text>
-  <text class="s" x="864.0" y="148.0" text-anchor="middle">OpenAI, Azure, and more</text>
+  <text class="s" x="864.0" y="148.0" text-anchor="middle">OpenAI and others</text>
   <path class="l" d="M704 132 L767 132"/>
   <path class="a" d="M776 132 L767 127 L767 137Z"/>
   <rect class="box" x="776" y="176" width="176" height="60" rx="8"/>
