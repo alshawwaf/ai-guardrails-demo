@@ -18,7 +18,6 @@ from typing import Optional
 from urllib.parse import quote, urlsplit
 
 import requests
-from flasgger import Swagger
 from flask import (
     Flask,
     flash,
@@ -31,17 +30,14 @@ from flask import (
     session,
     url_for,
 )
-from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_login import (
-    LoginManager,
     UserMixin,
     current_user,
     login_required,
     login_user,
     logout_user,
 )
-from flask_sqlalchemy import SQLAlchemy
 from google import genai
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.security import check_password_hash
@@ -72,12 +68,16 @@ from guardrails.config import (
     env_int,
     instance_dir,
     logs_dir,
-    rate_limit_daily,
-    rate_limit_hourly,
-    rate_limit_storage,
     resolve_secret_key,
     secret_key_problem,
 )
+from guardrails.database import (
+    enable_sqlite_secure_delete,
+    ensure_sqlite_parent_dir,
+    restrict_sqlite_file_mode,
+    scrub_sqlite_free_space,
+)
+from guardrails.extensions import bind_app, db, limiter, login_manager, swagger
 from guardrails.guard_client import (
     GUARD_VENDOR_NAME,
     attack_vector_names,
@@ -86,6 +86,7 @@ from guardrails.guard_client import (
     guard_api_url,
 )
 from guardrails.logging_setup import configure_logging, startup_warning
+from guardrails.models import Log, Settings
 from guardrails.providers.base import https_endpoint
 from guardrails.scanners.azure_content_safety import scan_with_azure
 from guardrails.scanners.lakera import scan_guardrails_wrapper
@@ -100,6 +101,7 @@ secure_settings.configure(instance_dir)
 configure_logging(logs_dir)
 
 app = Flask(__name__, instance_path=instance_dir)
+bind_app(app)
 apply_proxy_fix(app, TRUSTED_PROXY_HOPS)
 
 _env_secret = (os.getenv("FLASK_SECRET_KEY") or "").strip()
@@ -150,7 +152,6 @@ if secure_settings.key_source() == "generated":
     )
 
 # --- Flask-Login Configuration ---
-login_manager = LoginManager()
 login_manager.init_app(app)
 
 # Paths that answer JSON (401 instead of a redirect to the login page).
@@ -476,41 +477,8 @@ def _json_body_required():
 
 app.config["TEMPLATES_AUTO_RELOAD"] = debug_enabled()
 
-
-limiter = Limiter(
-    app=app,
-    key_func=get_remote_address,
-    default_limits=[f"{rate_limit_daily} per day", f"{rate_limit_hourly} per hour"],
-    storage_uri=rate_limit_storage,
-)
-
-swagger_template = {
-    "swagger": "2.0",
-    "info": {
-        "title": "AI Guardrails Demo API",
-        "description": "API documentation for the AI Guardrails Demo application.",
-        "version": "1.0.0",
-    },
-    "basePath": "/",
-    "schemes": ["http", "https"],
-}
-
-swagger_config = {
-    "headers": [],
-    "specs": [
-        {
-            "endpoint": "apispec_1",
-            "route": "/apispec_1.json",
-            "rule_filter": lambda rule: True,
-            "model_filter": lambda tag: True,
-        }
-    ],
-    "static_url_path": "/flasgger_static",
-    "swagger_ui": False,  # Disable default (Flasgger) UI
-    "specs_route": "/apispec_1.json",  # Serve spec but not UI
-}
-
-swagger = Swagger(app, template=swagger_template, config=swagger_config)
+limiter.init_app(app)
+swagger.init_app(app)
 
 
 @app.route("/apidocs/")
@@ -557,56 +525,8 @@ CACHE_DURATION = timedelta(hours=1)
 
 app.config["SQLALCHEMY_DATABASE_URI"] = database_uri
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-
-
-def _ensure_sqlite_parent_dir(uri):
-    """Flask-SQLAlchemy only creates the folder for relative SQLite paths."""
-    try:
-        from sqlalchemy.engine import make_url
-
-        url = make_url(uri)
-        if url.get_backend_name() == "sqlite" and url.database not in (None, "", ":memory:"):
-            if os.path.isabs(url.database):
-                os.makedirs(os.path.dirname(url.database), exist_ok=True)
-    except Exception:
-        pass
-
-
-_ensure_sqlite_parent_dir(app.config["SQLALCHEMY_DATABASE_URI"])
-
-db = SQLAlchemy(app)
-
-
-# Define Log model
-class Log(db.Model):
-    __tablename__ = "logs"
-    id = db.Column(db.Integer, primary_key=True)
-    uuid = db.Column(db.String(36), unique=True, nullable=False)
-    timestamp = db.Column(db.DateTime, nullable=False)
-    prompt = db.Column(db.Text, nullable=False)
-    attack_vectors = db.Column(db.JSON, nullable=True)
-    result_json = db.Column(db.JSON, nullable=True)
-    request_json = db.Column(db.JSON, nullable=True)
-    error = db.Column(db.Text, nullable=True)
-
-    def to_dict(self):
-        return {
-            "id": self.uuid,
-            "timestamp": self.timestamp.strftime("%Y-%m-%d %H:%M:%S"),
-            "prompt": self.prompt,
-            "attack_vectors": self.attack_vectors or [],
-            "result": self.result_json,
-            "request": self.request_json,
-            "error": self.error,
-        }
-
-
-# Define Settings model
-class Settings(db.Model):
-    __tablename__ = "settings"
-    key = db.Column(db.String(50), primary_key=True)
-    value = db.Column(db.Text, nullable=True)
-
+ensure_sqlite_parent_dir(app.config["SQLALCHEMY_DATABASE_URI"])
+db.init_app(app)
 
 _DECRYPT_WARNED = set()
 
@@ -705,77 +625,6 @@ def delete_setting(key):
         db.session.delete(setting)
         db.session.commit()
     _DECRYPT_WARNED.discard(key)
-
-
-def _sqlite_engine():
-    engine = db.engine
-    return engine if engine.dialect.name == "sqlite" else None
-
-
-def _sqlite_secure_delete_on_connect(dbapi_connection, _record):
-    cursor = dbapi_connection.cursor()
-    try:
-        cursor.execute("PRAGMA secure_delete=ON")  # constant statement, no input
-    finally:
-        cursor.close()
-
-
-def enable_sqlite_secure_delete():
-    """PRAGMA secure_delete=ON on every SQLite connection of the app.
-
-    SQLite then overwrites deleted and replaced content with zeros instead of
-    leaving it in the file's free pages, so an updated or cleared API key does
-    not linger in instance/demo_logs.db or the backups copied from it.
-    """
-    from sqlalchemy import event
-
-    engine = _sqlite_engine()
-    if engine is None or event.contains(engine, "connect", _sqlite_secure_delete_on_connect):
-        return False
-    event.listen(engine, "connect", _sqlite_secure_delete_on_connect)
-    engine.dispose()  # connections opened before the listener get it on reconnect
-    return True
-
-
-def scrub_sqlite_free_space():
-    """VACUUM the SQLite file (and truncate a WAL) so overwritten values are gone.
-
-    Returns True when it ran. Never raises: the data is already re-encrypted,
-    this only removes the old bytes.
-    """
-    try:
-        engine = _sqlite_engine()
-        if engine is None:
-            return False
-        db.session.remove()
-        with engine.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
-            conn.exec_driver_sql("PRAGMA secure_delete=ON")
-            conn.exec_driver_sql("VACUUM")
-            mode = conn.exec_driver_sql("PRAGMA journal_mode").scalar()
-            if str(mode or "").lower() == "wal":
-                conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
-        return True
-    except Exception as e:
-        logging.warning(
-            "Could not compact the database after re-encrypting saved settings "
-            "(old values may remain in its free space): %s",
-            clean_log_text(e, 200),
-        )
-        return False
-
-
-def restrict_sqlite_file_mode():
-    """Best effort: make the SQLite database file owner-only (POSIX)."""
-    if os.name != "posix":
-        return
-    try:
-        engine = _sqlite_engine()
-        path = engine.url.database if engine is not None else None
-        if path and path != ":memory:" and os.path.isfile(path):
-            if os.stat(path).st_mode & 0o077:
-                os.chmod(path, 0o600)
-    except Exception:
-        pass
 
 
 # Written once the saved settings have been upgraded (instance dir, next to
