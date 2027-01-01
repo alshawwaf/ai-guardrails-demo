@@ -178,6 +178,7 @@ function noticesFor(job) {
   const skipped = job.vendors.filter((vendor) => vendor.state === "not_set_up");
   if (skipped.length && job.items.length > 1) out.push(callout("info", `Not set up, so not in the table: ${skipped.map((vendor) => vendor.name).join(", ")}.`));
   if (job.state === "cancelled") out.push(callout("warn", "You stopped this comparison", el("p", {}, `${job.progress.done} of ${job.progress.total} scans were done. Inputs that not every vendor had finished are not saved.`)));
+  if (job.state === "stopped") out.push(callout("bad", "This comparison is not complete", el("p", {}, `${job.problem} ${job.progress.done} of ${job.progress.total} scans were done.`)));
   if (job.state === "incomplete") out.push(callout("warn", "Some inputs are missing", el("p", {}, `${job.items.length} of ${job.inputs} inputs are saved. The others were stopped or deleted.`)));
   if (job.items.some((item) => item.saved === false)) out.push(callout("bad", "Not everything was saved", el("p", {}, "The server could not write some results to its database. Export this table if you need it.")));
   const failed = Object.entries(job.summary).filter(([, numbers]) => numbers.failed);

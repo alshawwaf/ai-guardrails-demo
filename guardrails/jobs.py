@@ -9,6 +9,7 @@ from collections import OrderedDict
 from datetime import datetime
 
 JOBS_KEPT = 10
+STOPPED_BY_ERROR = "Stopped by an error. The application log has the details."
 
 
 class JobIsRunning(Exception):
@@ -48,6 +49,12 @@ class JobList:
         """The job that was started last, or None."""
         with self._lock:
             return next(reversed(self._jobs.values()), None)
+
+    def forget_finished(self):
+        """Forget the finished jobs, when their saved runs are deleted."""
+        with self._lock:
+            for job_id in [i for i, job in self._jobs.items() if not job.is_running()]:
+                del self._jobs[job_id]
 
 
 def iso_time(seconds):

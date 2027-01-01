@@ -10,6 +10,7 @@ from guardrails.api.scenarios import read_library
 from guardrails.batch import EXTENSION, saved_batch
 from guardrails.jobs import JobIsRunning
 from guardrails.limits import JOB_STARTS, limiter
+from guardrails.runs.store import without_deleted_runs
 
 PAUSE_MAX_SECONDS = 30
 _OPTIONS = ("model_provider", "model_name", "on_personal_data")
@@ -127,7 +128,7 @@ def get_batch(batch_id):
         description: There is no such batch
     """
     batch = _batches().newest() if batch_id == "latest" else _batches().find(batch_id)
-    found = batch.snapshot() if batch else saved_batch(batch_id)
+    found = without_deleted_runs(batch.snapshot()) if batch else saved_batch(batch_id)
     if found is None:
         raise ApiError("There is no batch with this id", 404)
     return jsonify(found)

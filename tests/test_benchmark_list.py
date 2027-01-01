@@ -5,6 +5,7 @@ import io
 import json
 import threading
 import time
+from datetime import datetime
 
 from test_benchmark_jobs import fakes, finished, scenarios, start, wait_for_threads  # noqa: F401
 
@@ -67,7 +68,9 @@ def test_files(signed_in, fakes, scenarios):  # noqa: F811
     address = "/api/benchmark/runs/%s/export/" % job["id"]
     assert json.loads(signed_in.get(address + "json").get_data(as_text=True))["items"] == job["items"]
     answer = signed_in.get(address + "csv")
-    assert "attachment" in answer.headers["Content-Disposition"]
+    started = datetime.fromisoformat(job["started_at"]).strftime("%Y%m%d_%H%M%S")
+    assert answer.headers["Content-Disposition"] == (
+        'attachment; filename="guardrails_benchmark_%s.csv"' % started)
     rows = list(csv.DictReader(io.StringIO(answer.get_data().decode("utf-8-sig"))))
     assert len(rows) == 12
     by_place = {(r["Scenario"], r["Vendor"]): r for r in rows}

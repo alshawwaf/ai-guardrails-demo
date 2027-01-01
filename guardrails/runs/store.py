@@ -182,6 +182,15 @@ def find_run(run_id):
     return Log.query.filter_by(uuid=run_id).first()
 
 
+def without_deleted_runs(job):
+    """A job from memory, whose items do not name a run that was deleted meanwhile."""
+    ids = [item["run_id"] for item in job["items"] if item["run_id"]]
+    there = set(db.session.scalars(db.select(Log.uuid).where(Log.uuid.in_(ids))))
+    return {**job, "items": [
+        {**item, "run_id": item["run_id"] if item["run_id"] in there else None}
+        for item in job["items"]]}
+
+
 def delete_run(log_id):
     """Returns False when there is no such run."""
     deleted = Log.query.filter_by(uuid=log_id).delete()

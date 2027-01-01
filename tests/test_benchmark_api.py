@@ -93,7 +93,7 @@ def test_guard_scan(signed_in, vendors):
     assert data["details"] == ["⚠️ prompt attack"]
     assert data["checks"][0] == {
         "name": "prompt_attack", "kind": "prompt_attack", "state": "detected",
-        "evidence": "Level l1_confident", "native": {"level": "l1_confident"}}
+        "evidence": "Confident (l1)", "native": {"level": "l1_confident"}}
     # The policy of the project has no other detector: that is not "nothing found".
     assert data["coverage"] == {"prompt_attack": "detected", "harmful_content": "off",
                                 "personal_data": "clear", "unknown_links": "off",

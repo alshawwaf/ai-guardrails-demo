@@ -90,8 +90,9 @@ def failed(empty, started, error, **extra):
 
 
 def add_time(result, started):
-    """How long it took since ``started`` (time.monotonic())."""
-    seconds = time.monotonic() - started
+    """How long it took since ``started`` (time.perf_counter(): the other clock moves in
+    steps of 15 ms on Windows)."""
+    seconds = time.perf_counter() - started
     return {**result, "execution_time": round(seconds, 3), "ms": round(seconds * 1000)}
 
 

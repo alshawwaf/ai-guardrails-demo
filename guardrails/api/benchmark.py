@@ -28,7 +28,12 @@ from guardrails.jobs import JobIsRunning
 from guardrails.library import conversation
 from guardrails.limits import COMPARISONS, EXPORTS, JOB_STARTS, limiter
 from guardrails.models import Log
-from guardrails.runs.store import benchmark_runs, delete_benchmark_runs, store_run
+from guardrails.runs.store import (
+    benchmark_runs,
+    delete_benchmark_runs,
+    store_run,
+    without_deleted_runs,
+)
 from guardrails.scanners.registry import VENDORS, describe_vendors
 from guardrails.scanners.result import THREAT_KINDS
 from guardrails.security.audit import audit
@@ -259,8 +264,8 @@ def get_benchmark(job_id):
     responses:
       200:
         description: >
-          state (running, done, cancelled, or incomplete after a restart), progress, vendors,
-          items and summary. results of an item has a row per vendor id with state (pending,
+          state (running, done, cancelled, stopped with a problem, or incomplete after a restart),
+          progress, vendors, items and summary. problem says why it stopped. results of an item has a row per vendor id with state (pending,
           running, detected, passed, not_covered, failed or not_run), outcome, ms and checks.
           Each check has its evidence in the scale of its vendor. something_else is true when a
           vendor detected nothing of the kind the input is about, but something else. A running row
@@ -273,7 +278,7 @@ def get_benchmark(job_id):
 
 def _find_job(job_id):
     job = _jobs().newest() if job_id == "latest" else _jobs().find(job_id)
-    found = job.snapshot() if job else saved_job(job_id)
+    found = without_deleted_runs(job.snapshot()) if job else saved_job(job_id)
     if found is None:
         raise ApiError("There is no benchmark with this id", 404)
     return found
@@ -314,8 +319,10 @@ def export_benchmark(job_id, file_format):
         content, mimetype = "\ufeff" + job_as_csv(job), "text/csv"
     else:
         content, mimetype = json.dumps(job, indent=2, ensure_ascii=False), "application/json"
+    started = datetime.fromisoformat(job["started_at"])
+    filename = "guardrails_benchmark_%s.%s" % (started.strftime("%Y%m%d_%H%M%S"), file_format)
     return Response(content, mimetype=mimetype, headers={
-        "Content-Disposition": "attachment; filename=benchmark.%s" % file_format})
+        "Content-Disposition": 'attachment; filename="%s"' % filename})
 
 
 @bp.route("/api/benchmark/runs/<job_id>/cancel", methods=["POST"])

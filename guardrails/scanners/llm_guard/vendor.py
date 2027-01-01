@@ -67,7 +67,7 @@ def scan(messages, config, tools=()):
     problem = setup_problem(config)
     if problem:
         return not_set_up(empty_result(ID, NAME), problem)
-    waiting = time.monotonic()
+    waiting = time.perf_counter()
     try:
         with LLM_GUARD.take():
             return _scan(whole_text(messages), config["active"])
@@ -76,9 +76,9 @@ def scan(messages, config, tools=()):
 
 
 def _scan(text, active):
-    loading = time.monotonic()
+    loading = time.perf_counter()
     ready, problems = service.load_scanners(active)
-    started = time.monotonic()  # the first load is not the time of a scan
+    started = time.perf_counter()  # the first load is not the time of a scan
     breakdown = [_run(key, scanner, text) for key, scanner in ready.items()]
     breakdown += [_failed_entry(key, reason) for key, reason in problems.items()]
     found = [entry["detector_type"] for entry in breakdown if entry["detected"]]

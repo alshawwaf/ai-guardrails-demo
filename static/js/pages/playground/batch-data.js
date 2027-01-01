@@ -29,7 +29,7 @@ export function headline(batch) {
   const { attacks, harmless } = batch.summary;
   const runs = attacks.runs + harmless.runs;
   const { done, total } = batch.progress;
-  const early = { cancelled: `Cancelled after ${done} of ${total}.`, stopped: `Stopped after ${done} of ${total}.`, incomplete: `Only ${done} of ${total} runs are still in Logs.` }[batch.state];
+  const early = { cancelled: `Cancelled after ${done} of ${total}.`, stopped: `Stopped after ${done} of ${total}.`, incomplete: `Only ${done} of ${total} runs are saved. The others were stopped or deleted.` }[batch.state];
   if (!runs) return early ?? "Nothing was run.";
   const good = attacks.as_expected + harmless.as_expected;
   const verb = (count, one, many) => (count === 1 ? one : many);
