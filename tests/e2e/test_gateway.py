@@ -243,7 +243,13 @@ def test_a_partial_rollback_says_what_is_left_and_can_be_finished(gateway_page, 
     page.keyboard.press("Escape")
     see(page, "Partly rolled back", "[data-gw=rb-list]")
     see(page, "Partly rolled back", "[data-step-link=install]")
-    assert page.locator("[data-gw=rb-list] button").is_enabled()
+
+    gateway_lab.stop_using_profile_elsewhere(lab)
+    page.click("[data-gw=rb-list] button")
+    page.locator("dialog .gw-consent input").check()
+    page.click("dialog .btn--danger-solid")
+    see(page, re.compile("^Rolled back"), "dialog .verdict__word")
+    assert lab.mgmt.find("threat-profile", "AIGuard-Demo") is None
 
 
 def test_a_rollback_without_installation_names_what_it_does(gateway_page, lab):

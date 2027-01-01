@@ -198,7 +198,7 @@
   .gw-composer.is-only > summary { display: none; }
   .gw-composer.is-only { margin: 0; }
 
-  .gw-picks { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+  .gw-picks { margin-top: var(--sp-2); display: flex; flex-wrap: wrap; gap: var(--sp-2); }
   .gw-pick { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--control-h); padding: 0 var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-1); background: none; color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; }
   .gw-pick:hover { border-color: var(--border-control); color: var(--text); }
   .gw-pick[aria-pressed="true"] { border-color: var(--accent-text); background: var(--surface-2); color: var(--text); }

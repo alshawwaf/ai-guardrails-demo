@@ -139,17 +139,28 @@ def install(page, lab):
     page.wait_for_selector("[data-gw=inst-result] .verdict", timeout=60000)
 
 
-def use_profile_elsewhere(lab):
-    """Another administrator puts the demo profile in a rule of their own: a rollback cannot delete it."""
+RULE_OF_A_COLLEAGUE = {"layer": "Standard Threat Prevention", "name": "Rule of a colleague"}
+
+
+def as_a_colleague(lab, command, **fields):
+    """Another administrator changes and publishes something, with a login of their own."""
     from aiguard.mgmt import MgmtClient
 
     client = MgmtClient("127.0.0.1", lab.mgmt.port, ca_file=lab.pki.ca_pem_path, timeout=5)
     client.task_poll = 0.01
     client.login(api_key="not-a-real-key-" + secrets.token_hex(8))
-    client.call("add-threat-rule", {"layer": "Standard Threat Prevention", "position": "bottom", "name": "Rule of a colleague",
-                                    "action": "AIGuard-Demo"})
+    client.call(command, dict(RULE_OF_A_COLLEAGUE, **fields))
     client.publish()
     client.logout()
+
+
+def use_profile_elsewhere(lab):
+    """The demo profile is now in a rule of a colleague: a rollback cannot delete it."""
+    as_a_colleague(lab, "add-threat-rule", position="bottom", action="AIGuard-Demo")
+
+
+def stop_using_profile_elsewhere(lab):
+    as_a_colleague(lab, "delete-threat-rule")
 
 
 def main(argv=None):
