@@ -13,6 +13,7 @@ const PAGES = {
   benchmarking: () => import("./pages/benchmarking.js"),
   gateway: () => import("./pages/gateway.js"),
   settings: () => import("./pages/settings.js"),
+  run: () => import("./pages/run.js"),
   apidocs: () => import("./pages/apidocs.js"),
 };
 

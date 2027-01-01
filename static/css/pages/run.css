@@ -1,0 +1,100 @@
+@layer pages {
+  .run { display: flex; flex-direction: column; gap: var(--sp-4); max-width: 75rem; margin-inline: auto; }
+  .run__back { display: inline-flex; align-items: center; align-self: flex-start; gap: var(--sp-1); font-size: var(--fs-sm); }
+  .run__back .icon { width: 1rem; height: 1rem; }
+  .run__head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--sp-4) var(--sp-5); }
+  .run__name { flex: 1 1 24rem; min-width: 0; overflow-wrap: anywhere; }
+  .run__kind { margin-bottom: var(--sp-1); color: var(--text-muted); font-size: var(--fs-sm); }
+  .run__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+  .run__facts { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-5); padding-block: var(--sp-3); border-block: 1px solid var(--border); font-size: var(--fs-sm); }
+  .run__facts > div { min-width: 0; }
+  .run__facts dt { color: var(--text-muted); font-size: var(--fs-xs); }
+  .run__facts dd { font-weight: 600; overflow-wrap: anywhere; }
+  .run__sides { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); }
+  .run__part { font-size: var(--fs-lg); }
+  .run__input { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+  .run__products th[scope="row"] { color: var(--text); font-weight: 600; text-align: left; }
+
+  @media (max-width: 640px) {
+    .run__body { padding: var(--sp-4); }
+    .run__facts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
+    .run__actions { width: 100%; }
+    .run__actions > * { flex: 1 1 auto; }
+    .run__actions > .btn--primary { flex-basis: 100%; }
+  }
+
+  /* ------------------------------------------------------------- paper */
+  /* A browser leaves out backgrounds unless somebody asks for them, so nothing here needs one:
+     what was stopped has a thick frame, and a find has a line and bold letters. */
+  @media print {
+    @page {
+      margin: 14mm 14mm 16mm;
+      @bottom-left { content: "AI Guardrails Playground"; font: 8pt sans-serif; }
+      @bottom-right { content: counter(page) " of " counter(pages); font: 8pt sans-serif; }
+    }
+
+    /* Presentation mode is for a projector, not for paper */
+    :root, :root[data-present] { font-size: 14px; }
+    body { min-height: 0; background: none; }
+
+    .run { gap: var(--sp-3); max-width: none; }
+    .run :is(.run__back, .run__actions, .run__sides a, button:not(.gp-node), .more, .doc__foot, .side__foot) { display: none; }
+    .run__facts { gap: var(--sp-2) var(--sp-5); padding-block: var(--sp-2); }
+    .run__facts dd { font-weight: 500; }
+    .run__body { padding: 0; border: 0; box-shadow: none; }
+    .trace, .trace__rest { gap: var(--sp-4); animation: none; }
+
+    .verdict { padding: var(--sp-3) var(--sp-4); border: 2px solid var(--tone); background: none; }
+    .verdict__icon, .tone-neutral .verdict__icon { width: 2.5rem; height: 2.5rem; background: none; box-shadow: none; color: var(--tone); }
+    .verdict__word { font-size: var(--fs-2xl); }
+
+    .gp-chip, .pill, .flow__nothing, .text-box__text, .doc__bar, .tool-def { background: none; }
+    .gp-stage[data-state="off"] .gp-node { opacity: 1; color: var(--text-muted); }
+    .gp-stage.is-stop .gp-chip { border: 4px double var(--tone); box-shadow: none; background: none; color: var(--tone); }
+    .gp-link { height: 0; border-top: 1px dashed var(--border-control); border-radius: 0; background: none; }
+    .gp-link.is-passed { border-top: 2px solid var(--text); }
+    .gp-link::after { content: none; }
+    .pill { border-color: currentColor; }
+    .time-bar, .times__parts li::before, .tag::before { print-color-adjust: exact; }
+    .scan .only-print { font-size: var(--fs-sm); }
+    .run__maker { margin-bottom: var(--sp-3); font-weight: 700; }
+
+    /* The three texts one below the other, each with its name at the side */
+    .flow { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+    .flow__step { position: relative; display: block; min-height: 3.25rem; padding: var(--sp-2) 0 0 10rem; border-top: 1px solid var(--border-control); }
+    .flow__step > h3 { position: absolute; top: var(--sp-2); left: 0; width: 9rem; font-size: var(--fs-md); }
+    .flow__step > * + :not(h3, h3 + *) { margin-top: var(--sp-2); }
+
+    .text-box__text { max-height: none; padding: var(--sp-2) 0 var(--sp-2) var(--sp-3); overflow: visible; border-left: 2px solid var(--border-control); border-radius: 0; }
+    .doc__text, .code { max-height: none; overflow: visible; }
+    .doc { overflow: visible; }
+    .hidden-part { background: none; }
+    .find { background: none; box-shadow: none; border-bottom: 2px solid var(--family); font-weight: 700; }
+    .planted { box-shadow: none; outline: 2px solid currentColor; }
+    .tool-def { border: 1px solid var(--border-control); }
+    .tool-def[data-found="true"] { border: 2px solid var(--warn); background: none; box-shadow: none; }
+
+    .scans { grid-template-columns: minmax(0, 1fr); }
+    .table-wrap { overflow: visible; }
+    .fold { border: 0; }
+    .fold > summary { padding: 0; list-style: none; font-size: var(--fs-lg); font-weight: 700; }
+    .fold > summary::marker { content: none; }
+    .fold__body { padding: var(--sp-2) 0 0; }
+    .difference { padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border-control); background: none; }
+    .difference__text { font-size: var(--fs-lg); }
+    /* No subgrid: Chromium draws it over the next part when a page ends in it */
+    .side { display: flex; grid-row: auto; padding: var(--sp-3) var(--sp-4); }
+    .gp--compact .pill { padding-inline: 0; border-color: transparent; }
+    .side .verdict { padding: var(--sp-3); }
+    .side .verdict__word { font-size: var(--fs-xl); }
+    .callout { border: 1px solid var(--tone); border-left-width: 3px; background: none; }
+
+    h1, h2, h3, h4, .scan__head, .text-box__label, .step__title { break-after: avoid; }
+    .verdict, .gp, .outcome, .difference, .run__facts, .callout, .step__scan, tr, li.tool-def { break-inside: avoid; }
+    .step, .scan { break-inside: avoid; animation: none; }
+    .step .step__chip { background: none; box-shadow: none; color: var(--tone); }
+    .step[data-state="stopped"] .step__chip { border: 4px double var(--tone); }
+    .step .step__body { opacity: 1; }
+    p, .text-box__text, .doc__body { orphans: 3; widows: 3; }
+  }
+}

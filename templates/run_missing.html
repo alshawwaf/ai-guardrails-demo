@@ -1,0 +1,14 @@
+{#- The 404 of /runs/<id>. Most often the run was there and somebody deleted it. -#}
+{% extends "base.html" %}
+{% from "macros/ui.html" import icon %}
+{% block title %}There is no run at this address{% endblock %}
+
+{% block content %}
+<section class="state error-page">
+  {{ icon("alert", "icon--lg") }}
+  <h1>There is no run at this address</h1>
+  <p>It was deleted from Logs, or the address is not complete.</p>
+  <a class="btn btn--primary" href="{{ url_for('pages.logs') }}">See all runs in Logs</a>
+  <p class="small">Error 404</p>
+</section>
+{% endblock %}

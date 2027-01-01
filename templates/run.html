@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Run{% endblock %}
+{% block page %}run{% endblock %}
+{% block head_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components/trace.css') }}" />
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components/shortcuts.css') }}" />
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/run.css') }}" />
+{% endblock %}
+
+{#- js/pages/run.js fills this from /api/runs/<id>. The second id is the other side of a comparison. -#}
+{% block content %}
+<article class="run" id="run" data-run="{{ run_id }}"{% if other_side %} data-other-side="{{ other_side }}"{% endif %}>
+  <h1>Run</h1>
+  <div class="state" role="status"><span class="spinner spinner--lg" aria-hidden="true"></span><p>Loading the run</p></div>
+</article>
+{% endblock %}
