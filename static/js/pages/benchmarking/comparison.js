@@ -83,7 +83,7 @@ function createLine(vendor, { judged, vendors, columns }) {
     evidence.append(...evidenceOf(row, vendor));
     if (row.checks.length) {
       details.replaceChildren(checksOf(row, vendor, item, vendors));
-      open.replaceChildren(toggle);
+      if (!toggle.isConnected) open.append(toggle); // putting it in again would take the focus away
     }
   };
 

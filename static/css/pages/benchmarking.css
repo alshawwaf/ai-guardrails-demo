@@ -46,6 +46,7 @@
   .parts dt { color: var(--text-muted); font-weight: 600; }
   .parts dd { white-space: pre-wrap; overflow-wrap: anywhere; }
   .groups { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
+  .groups > .state { flex: 1; }
   .groups__item { gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border-control); border-radius: var(--radius-1); }
   .groups__item:hover { background: var(--surface-2); }
   .groups__item > span { display: flex; flex-direction: column; line-height: 1.35; }
@@ -147,7 +148,9 @@
   /* ------------------------------------------------------------- the whole library */
   .counts th:first-child,
   .matrix th:first-child { padding-left: var(--sp-5); }
+  .counts :is(th, td):last-child { padding-right: var(--sp-5); }
   .counts tbody th { min-width: 18rem; }
+  .counts__progress { flex: none; }
   .counts__name { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-md); }
   .counts__bar { display: flex; gap: 2px; height: 0.625rem; margin-top: var(--sp-2); overflow: hidden; border-radius: var(--radius-1); }
   .counts__part { flex: var(--share, 1) 1 0; min-width: 2px; background: var(--border-control); transition: flex-grow var(--slow); }
@@ -156,7 +159,8 @@
   .counts__part[data-part="false_alarm"] { background: var(--warn); }
   .counts__part[data-part="failed"] { background: repeating-linear-gradient(135deg, var(--warn) 0 2px, transparent 2px 5px); }
   .counts__part[data-part="waiting"] { background: var(--surface-2); }
-  .counts__number { min-width: 2.5rem; padding: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--radius-1); background: none; color: var(--tone); font-size: var(--fs-xl); font-weight: 700; text-align: right; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-decoration-thickness: 1px; text-underline-offset: 0.25em; }
+  /* The space inside the button must not move the digits away from the edge of the column. */
+  .counts__number { min-width: 2.5rem; margin-right: calc(-1 * var(--sp-2)); padding: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--radius-1); background: none; color: var(--tone); font-size: var(--fs-xl); font-weight: 700; text-align: right; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-decoration-thickness: 1px; text-underline-offset: 0.25em; }
   .counts__number:hover:not(:disabled) { background: var(--surface-2); text-decoration-color: currentColor; }
   .counts__number:disabled { color: var(--text-muted); font-weight: 400; text-decoration: none; cursor: default; }
 
@@ -177,6 +181,7 @@
   /* ------------------------------------------------------------- earlier comparisons */
   .history th:first-child,
   .history td:first-child { padding-left: var(--sp-5); }
+  .history .pagination { padding-inline: var(--sp-5); }
   .history__input { display: flex; flex-direction: column; }
   .history__cell { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
   .history__result { color: var(--tone); font-size: var(--fs-xs); font-weight: 600; }
@@ -209,7 +214,12 @@
     .method__limits { padding: var(--sp-4); }
     .method__vendors tbody td::before { display: block; color: var(--text-muted); content: attr(data-label); font-size: var(--fs-xs); }
     .checks__how > div { grid-template-columns: minmax(0, 1fr); }
+    /* One left edge on a phone: headings, texts and the blocks of the tables. */
+    :is(#history .card__head, .result__head, .result__input, .result__notices) { padding-inline: var(--sp-4); }
+    .compare-wrap .compare__line { padding-inline: var(--sp-4); }
+    .compare .compare__more > td { padding-inline: var(--sp-4); }
     .compose__tabs { padding: 0; }
+    .compose__tabs .tab { flex: 1 1 auto; padding-inline: var(--sp-2); }
     .compose__panel { padding: var(--sp-4) var(--sp-4) 0; }
     .compose__run { padding: var(--sp-4); }
     .compose__run .btn { width: 100%; }

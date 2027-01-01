@@ -14,12 +14,16 @@ import { formatWhen, headline } from "./results.js";
 
 const ASK_EVERY = 700;
 
-/** @param {{vendors: object, scenario: (id: string) => object, onState: (running: boolean) => void}} options */
+/**
+ * onState tells whether a comparison is running, and whether the page shows another one meanwhile.
+ * @param {{vendors: object, scenario: (id: string) => object, onState: (running: boolean, elsewhere?: boolean) => void}} options
+ */
 export function createResult({ vendors, scenario, onState }) {
   const section = qs("#result");
   const body = qs("#result-body");
   let view = null; // {id, update}
   let stopAsking = null;
+  let followed = null; // id of the running job, which may not be the one in view
 
   const show = (job) => {
     if (view?.id !== job.id) {
@@ -99,21 +103,20 @@ export function createResult({ vendors, scenario, onState }) {
   // ---- following a job
   const follow = (id) => {
     stopAsking?.();
+    followed = id;
     let lost = false;
     const ask = async () => {
       try {
         const job = await api.get(`/api/benchmark/runs/${encodeURIComponent(id)}`);
         if (stopAsking !== stop) return;
         lost = false;
-        show(job);
+        if (view?.id === id) show(job);
         if (job.state !== "running") finish(job);
       } catch (error) {
         if (isSignedOut(error) || stopAsking !== stop) return;
         if (error instanceof ApiError && error.status === 404) {
-          stop();
-          stopAsking = null;
-          body.replaceChildren(el("div", { class: "result__notices" }, callout("bad", "This comparison is gone", el("p", {}, "The app was restarted or the benchmarks were cleared. Run it again."))));
-          view = null;
+          leave();
+          if (view?.id === id) body.replaceChildren(el("div", { class: "result__notices" }, callout("bad", "This comparison is gone", el("p", {}, "The app was restarted or the benchmarks were cleared. Run it again."))));
           onState(false);
         } else if (!lost) {
           lost = true;
@@ -124,10 +127,15 @@ export function createResult({ vendors, scenario, onState }) {
     const stop = poll(ask, ASK_EVERY);
     stopAsking = stop;
   };
-  const finish = (job) => {
+  const leave = () => {
     stopAsking?.();
     stopAsking = null;
-    announce(job.items.length === 1 ? headline(job) : "The comparison is finished.");
+    followed = null;
+  };
+  const finish = (job) => {
+    leave();
+    if (view?.id === job.id) announce(job.items.length === 1 ? headline(job) : "The comparison is finished.");
+    else toast("The comparison that was running is finished. It is in the list of earlier ones.", "success");
     onState(false);
   };
   const goTo = () => {
@@ -137,27 +145,20 @@ export function createResult({ vendors, scenario, onState }) {
 
   return {
     /** Show a job that the server has just sent, and follow it until it ends. */
-    start(job) {
+    start(job, { move = true } = {}) {
       remember(job.id);
-      view = null;
       show(job);
-      goTo();
-      if (job.state !== "running") return;
-      onState(true);
-      follow(job.id);
+      if (move) goTo();
+      if (job.state === "running") follow(job.id);
+      if (followed) onState(true, followed !== job.id);
     },
-    /** Open an earlier job by its id. */
-    async open(id, { move = true } = {}) {
-      const job = await api.get(`/api/benchmark/runs/${encodeURIComponent(id)}`);
-      if (move) this.start(job);
-      else {
-        view = null;
-        show(job);
-        if (job.state === "running") {
-          onState(true);
-          follow(id);
-        }
-      }
+    /** Open a job by its id. */
+    async open(id, options) {
+      this.start(await api.get(`/api/benchmark/runs/${encodeURIComponent(id)}`), options);
+    },
+    /** Back to the job that is running, after looking at another one. */
+    async openRunning() {
+      if (followed) await this.open(followed);
     },
     close() {
       view = null;

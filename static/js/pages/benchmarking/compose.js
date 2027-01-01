@@ -1,5 +1,6 @@
 // What to compare: a text, one scenario, or groups of the scenario library.
 
+import { errorState, loadingState } from "../../components/state.js";
 import { pill } from "../../components/status.js";
 import { initTabs } from "../../components/tabs.js";
 import { api } from "../../core/api.js";
@@ -32,14 +33,15 @@ export function partsOf(scenario) {
 export const conversation = (scenario) => el("dl", { class: "parts" }, partsOf(scenario).map((part) => el("div", { class: "parts__item" },
   el("dt", {}, part.role), el("dd", { class: part.code ? "mono" : null }, part.text))));
 
-/** @param {{vendors: object, onRun: (body: object) => Promise<void>}} options */
-export function createCompose({ vendors, onRun }) {
+/** @param {{vendors: object, onRun: (body: object) => Promise<void>, onShowRunning: () => void}} options */
+export function createCompose({ vendors, onRun, onShowRunning }) {
   const text = qs("#own-text");
   const select = qs("#scenario");
   const run = qs("#run");
   const note = qs("#run-note");
+  const showRunning = qs("#show-running");
   let library = null;
-  let problem = null; // why there is no library
+  let failed = false; // the library could not be loaded
   let running = false;
 
   const kind = qs("#kind");
@@ -73,8 +75,9 @@ export function createCompose({ vendors, onRun }) {
   const plan = () => {
     const mode = tabs.selected().id;
     if (running) return [false, "A comparison is running. Wait for it, or stop it."];
-    if (!vendors.anyReady()) return [false, vendors.all().length ? "No vendor is set up yet. Start with a key for Check Point AI Guardrails in Settings." : ""];
-    if (mode !== "tab-text" && !library) return [false, problem || "Loading the scenarios."];
+    if (!vendors.all().length) return [false, "The vendors are not loaded."];
+    if (!vendors.anyReady()) return [false, "No vendor is set up yet. Start with a key for Check Point AI Guardrails in Settings."];
+    if (mode !== "tab-text" && !library) return [false, failed ? "The scenarios are not loaded." : "Loading the scenarios."];
     const inputs = mode === "tab-library" ? chosenScenarios().length : 1;
     const count = vendors.chosen().length;
     if (mode === "tab-text" && count && !text.value.trim()) return [false, "Enter a text first."];
@@ -106,7 +109,13 @@ export function createCompose({ vendors, onRun }) {
     tabs.select("tab-text");
     text.focus();
   };
+  /** Loading or failed, in both panels that need the library. */
+  const showNoLibrary = (state) => {
+    select.disabled = true;
+    for (const place of ["#scenario-preview", "#groups"]) qs(place).replaceChildren(state());
+  };
   const showLibrary = () => {
+    select.disabled = false;
     const of = (group) => library.scenarios.filter((s) => s.group === group.id);
     select.replaceChildren(...library.groups.map((group) => {
       const options = el("optgroup", { label: group.title }, of(group).map((s) => el("option", { value: s.id }, s.title)));
@@ -122,6 +131,7 @@ export function createCompose({ vendors, onRun }) {
   select.addEventListener("change", showScenario);
   text.addEventListener("input", update);
   kind.addEventListener("change", update);
+  showRunning.addEventListener("click", onShowRunning);
   run.addEventListener("click", async () => {
     if (!setBusy(run, true)) return;
     try {
@@ -135,17 +145,21 @@ export function createCompose({ vendors, onRun }) {
   return {
     update,
     async load() {
+      failed = false;
+      showNoLibrary(() => loadingState("Loading the scenarios"));
       try {
         library = await api.get("/api/scenarios");
         showLibrary();
       } catch (error) {
-        problem = `The scenarios could not be loaded. ${error.message}`;
+        failed = true;
+        showNoLibrary(() => errorState("Could not load the scenarios", error.message, () => this.load()));
       }
       update();
     },
     scenario: (id) => library?.scenarios.find((s) => s.id === id),
-    setRunning(on) {
+    setRunning(on, elsewhere) {
       running = on;
+      showRunning.hidden = !(on && elsewhere);
       update();
     },
   };

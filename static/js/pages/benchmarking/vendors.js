@@ -39,7 +39,7 @@ export function createVendors(root, { onChange, openModels }) {
       el("dd", {}, names.map((name, i) => (i ? name.toLowerCase() : name)).join(", "))];
   };
   const problem = (vendor) => {
-    if (!vendor.ready) return el("p", { class: "vendor__note" }, `${vendor.reason}. Until then, comparisons leave it out.`);
+    if (!vendor.ready) return el("p", { class: "vendor__note" }, `${vendor.reason}. Comparisons leave it out.`);
     if (vendor.setup !== "models") return null;
     const { tone, text } = scannersText(models);
     return el("p", { class: `vendor__note${tone ? ` tone-${tone} is-toned` : ""}` }, tone && icon("alert"), text);

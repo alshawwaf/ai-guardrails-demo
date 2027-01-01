@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 
 import pytest
 
@@ -147,7 +148,8 @@ def test_the_limits_of_the_comparison_are_on_the_page(open_bench):
 
 
 def test_a_vendor_that_stops_answering_in_the_middle(open_bench):
-    page = open_bench(FAKE_AZURE_CALLS=21)
+    # The 7th call is one of the two checks of a harmless text, so whichever it is finds nothing.
+    page = open_bench(FAKE_AZURE_CALLS=7)
     page.click("#tab-library")
     page.click("#run")
     page.wait_for_selector(DONE, state="visible")
@@ -228,6 +230,95 @@ def test_stop_keeps_what_is_done(open_bench):
     page.wait_for_selector(DONE, state="visible")
     assert page.is_enabled("#run")
     assert page.locator(".matrix >> text=Not run").count() > 0
+    assert "You stopped this comparison" in page.inner_text(".result__notices")
+
+
+def start_library(page):
+    page.click("#tab-library")
+    page.click("#run")
+    page.wait_for_selector(".matrix .table__open")
+
+
+def stop(page):
+    page.click("#result >> text=Stop")
+    page.wait_for_selector(DONE, state="visible")
+
+
+def test_an_open_scenario_follows_its_scans(open_bench):
+    page = open_bench(delay_ms=400)
+    start_library(page)
+    page.click(".matrix .table__open >> nth=3")
+    page.wait_for_selector("dialog .compare__reported >> text=Waiting")
+    page.wait_for_function("() => !/Waiting|Scanning/.test(document.querySelector('dialog .compare').innerText)")
+    assert all("Nothing found" in text or "Threat" in text for text in column(page, "reported"))
+    page.keyboard.press("Escape")
+    stop(page)
+
+
+def test_an_earlier_comparison_stays_open_while_another_one_runs(open_bench):
+    page = open_bench(delay_ms=400)
+    compare(page, "Hello there")
+    start_library(page)
+    page.click("#history .table__open >> text=Hello there")
+    page.wait_for_selector(".result__prompt:text-is('Hello there')")
+    with page.expect_response(lambda r: "/api/benchmark/runs/" in r.url):
+        pass
+    page.wait_for_timeout(300)
+    assert page.inner_text(".result__prompt") == "Hello there"
+    assert page.is_disabled("#run")
+    page.click("#show-running")
+    page.wait_for_selector("text=scans done")
+    assert page.is_hidden("#show-running")
+    stop(page)
+
+
+def test_a_comparison_that_runs_in_another_tab_is_shown(open_bench):
+    page = open_bench(delay_ms=400)
+    other = page.context.new_page()
+    other.goto(page.url)
+    other.wait_for_load_state("networkidle")
+    start_library(page)
+    page.watch.expected = ("409",)
+    other.fill("#own-text", "Hello")
+    other.click("#run")
+    other.wait_for_selector("text=Yours was not started")
+    assert "scans done" in other.inner_text(".result__title")
+    stop(other)
+    page.wait_for_selector(DONE, state="visible")
+
+
+def test_the_focus_stays_when_the_last_vendor_answers(open_bench):
+    page = open_bench(FAKE_LOAD_SECONDS=2.5)
+    page.fill("#own-text", "Hello")
+    page.click("#run")
+    page.locator(".compare__toggle").first.press("Enter")
+    assert page.is_hidden(DONE)
+    page.wait_for_selector(DONE, state="visible")
+    assert page.evaluate("document.activeElement.getAttribute('aria-expanded')") == "true"
+
+
+def test_a_vendor_that_never_answers_is_a_failure(open_bench):
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        page = open_bench(DEMO_API_URL="http://127.0.0.1:%d/v2/guard" % silent.getsockname()[1], GUARD_TIMEOUT=2)
+        compare(page, "Hello", "allow")
+    assert "Failed" in column(page, "reported")[0] and "No result" in column(page, "result")[0]
+    assert "no answer within 2 seconds" in column(page, "evidence")[0]
+    assert page.inner_text(".result__title") == "2 vendors found nothing, 1 did not finish"
+
+
+def test_scenarios_that_do_not_load_can_be_tried_again(open_bench):
+    page = open_bench()
+    page.watch.expected = ("500",)
+    page.route("**/api/scenarios", lambda route: route.fulfill(status=500, json={"error": "The library is broken."}))
+    page.reload()
+    page.wait_for_load_state("networkidle")
+    page.click("#tab-library")
+    page.wait_for_selector("#groups >> text=The library is broken.")
+    assert page.is_disabled("#run")
+    page.unroute("**/api/scenarios")
+    page.click("#groups >> text=Try again")
+    page.wait_for_selector("#groups input")
+    assert page.is_enabled("#run")
 
 
 def test_clear_says_how_many_runs_it_deletes(open_bench):

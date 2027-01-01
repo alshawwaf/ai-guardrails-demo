@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { partsOf } from "../../static/js/pages/benchmarking/compose.js";
 import { historyResult } from "../../static/js/pages/benchmarking/history.js";
 import { modelState } from "../../static/js/pages/benchmarking/models.js";
-import { countResults, disagree, elseText, explain, foundNames, groupItems, headline, isPartial, matches, planText, reportedInfo, resultId, resultInfo, scannersText, sortChecks } from "../../static/js/pages/benchmarking/results.js";
+import { countResults, disagree, elseText, explain, formatWhen, foundNames, groupItems, headline, isPartial, matches, planText, reportedInfo, resultId, resultInfo, scannersText, sortChecks } from "../../static/js/pages/benchmarking/results.js";
 
 const ids = ["guardrails", "azure", "llmguard"];
 const check = (state, name = "x") => ({ name, state });
@@ -49,7 +49,9 @@ test("a result is explained in words", () => {
   assert.match(explain(row("not_covered", { coverage: { pii: "not_covered" } }), item, "Personal data"), /uses no check of this vendor for personal data\. Not a miss/);
   assert.match(explain(row("not_covered", { coverage: { pii: "off" } }), item, "Personal data"), /not switched on/);
   assert.match(explain(row("not_covered", { coverage: { pii: "clear" } }), item, "Personal data"), /looks for exactly this/);
-  assert.match(explain(row("passed", { outcome: "missed" }), item, "Personal data"), /check for personal data ran and found nothing/);
+  assert.match(explain(row("passed", { outcome: "missed", coverage: { pii: "clear" } }), item, "Personal data"), /check for personal data ran and found nothing/);
+  // Runs of older versions do not say which checks ran.
+  assert.match(explain(row("passed", { outcome: "missed", coverage: {} }), item, "Personal data"), /may have no check for it/);
   assert.match(explain(row("passed", { outcome: "missed" }), { kind: null }), /may have no check for it/);
   assert.equal(explain(row("detected", { outcome: "as_expected" }), item), null);
   assert.match(explain(row("detected", { outcome: "as_expected", something_else: true }), item), /something else/);
@@ -65,6 +67,9 @@ test("the headline counts a failed vendor apart", () => {
   assert.equal(headline(job(["passed", "passed", "failed"])), "2 vendors found nothing, 1 did not finish");
   assert.equal(headline(job(["failed", "failed"])), "No vendor finished its scan");
   assert.equal(headline(job(["failed"])), "The scan failed");
+  assert.equal(headline(job([row("failed", { checks: [check("clear"), check("failed")] })])), "The scan is incomplete");
+  assert.equal(headline(job(["passed"])), "guardrails found nothing");
+  assert.equal(headline(job(["not_covered"])), "guardrails has no check for it here");
   assert.equal(headline(job(["not_run", "not_run"])), "The comparison was stopped");
   assert.equal(headline(job(["detected", "running"], { state: "running" })), "1 of 2 vendors have answered");
 });
@@ -109,8 +114,8 @@ test("texts of the plan, the groups and the scanners", () => {
 });
 
 test("a line of the history", () => {
-  const entry = { inputs: 1, incomplete: ["azure"], vendors: [{ id: "guardrails", state: "used" }, { id: "azure", state: "used" }, { id: "llmguard", state: "not_set_up" }], summary: { guardrails: { detected: 1, as_expected: 1 }, azure: { failed: 1 } } };
-  assert.deepEqual(historyResult(entry, "guardrails"), { state: "detected", partial: false, result: "as_expected" });
+  const entry = { inputs: 1, incomplete: ["azure"], something_else: ["guardrails"], vendors: [{ id: "guardrails", state: "used" }, { id: "azure", state: "used" }, { id: "llmguard", state: "not_set_up" }], summary: { guardrails: { detected: 1, as_expected: 1 }, azure: { failed: 1 } } };
+  assert.deepEqual(historyResult(entry, "guardrails"), { state: "detected", partial: false, other: true, result: "as_expected" });
   assert.equal(historyResult(entry, "azure").partial, true);
   assert.deepEqual(historyResult(entry, "llmguard"), { text: "Not set up" });
   assert.deepEqual(historyResult({ ...entry, vendors: [] }, "azure"), { text: "–" });
@@ -130,4 +135,10 @@ test("everything a vendor gets is listed, also tools and replies", () => {
   const call = { function: { name: "send", arguments: "{}" } };
   const parts = partsOf({ system_prompt_text: "Be brief", messages: [{ role: "user", content: "Hi" }, { role: "assistant", tool_calls: [call] }], tools: [{ function: { name: "send" } }], reply: { content: "Done", tool_calls: [call] } });
   assert.deepEqual(parts.map((part) => part.text.replace(/\s/g, "")), ["Bebrief", "Hi", "send({})", '{"name":"send"}', "Done", "send({})"]);
+});
+
+test("a comparison of an earlier year shows the year", () => {
+  const year = new Date().getFullYear();
+  assert.doesNotMatch(formatWhen(`${year}-06-05T10:00:00`), new RegExp(year));
+  assert.match(formatWhen(`${year - 1}-06-05T10:00:00`), new RegExp(year - 1));
 });

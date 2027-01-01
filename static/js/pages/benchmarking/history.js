@@ -26,15 +26,16 @@ export function historyResult(entry, vendorId) {
   }
   const result = ["missed", "false_alarm", "as_expected"].find((id) => numbers[id]);
   const state = ["detected", "failed", "not_covered", "passed"].find((id) => numbers[id]);
-  return { state, partial: entry.incomplete.includes(vendorId), result: state === "not_covered" ? state : result };
+  return { state, partial: entry.incomplete.includes(vendorId), other: entry.something_else.includes(vendorId), result: state === "not_covered" ? state : result };
 }
 
 function resultCell(entry, vendorId) {
-  const { text, state, partial, result } = historyResult(entry, vendorId);
+  const { text, state, partial, other, result } = historyResult(entry, vendorId);
   if (text) return el("span", { class: entry.inputs > 1 ? "history__counts" : "muted" }, text);
   const said = reportedInfo({ state }, partial);
   const info = result && resultInfo(result);
-  return el("div", { class: "history__cell" }, pill(said.label, said), info && el("span", { class: `history__result tone-${info.tone}` }, info.label));
+  return el("div", { class: "history__cell" }, pill(said.label, said), info && el("span", { class: `history__result tone-${info.tone}` }, info.label),
+    other && el("span", { class: "muted small" }, "Detected something else"));
 }
 
 function inputCell(entry) {
@@ -62,6 +63,7 @@ export function createHistory({ onOpen, onCleared }) {
     ],
   });
   const pages = createPagination({ onPage: (next) => { page = next; load(); } });
+  pages.element.hidden = true; // until there is more than one page
   qs("#history-table").append(table.element, pages.element);
 
   const load = latestOnly(async (signal) => {

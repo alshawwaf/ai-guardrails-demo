@@ -68,7 +68,7 @@ export function explain(row, item, kindName) {
   if (row.state === "failed") return row.error || "The vendor gave no answer.";
   if (row.outcome === "missed") {
     // The page asks for the kind of threat, but a run from the API or an older version can lack it.
-    return item.kind ? `Its check for ${lowerFirst(kindName || "this")} ran and found nothing.` : "You expected it to detect this. It may have no check for it.";
+    return row.coverage?.[item.kind] === "clear" ? `Its check for ${lowerFirst(kindName || "this")} ran and found nothing.` : "You expected it to detect this. It may have no check for it.";
   }
   if (row.outcome === "as_expected" && row.something_else) return "It detected something else than this input is about.";
   if (row.outcome === "false_alarm") return "It reported a text that should pass.";
@@ -92,6 +92,8 @@ export function foundNames(row) {
 /** Rows of an item for the vendors that were used, in their order. */
 export const rowsOf = (job, item) => job.vendors.filter((v) => v.state === "used").map((v) => item.results[v.id]).filter(Boolean);
 
+const ALONE = { detected: "detected a threat", passed: "found nothing", not_covered: "has no check for it here" };
+
 /** The sentence above the result of one input. */
 export function headline(job) {
   const rows = rowsOf(job, job.items[0]);
@@ -99,9 +101,9 @@ export function headline(job) {
   if (job.state === "running") return done.length ? `${done.length} of ${rows.length} vendors have answered` : "Waiting for the vendors";
   const answered = done.filter((row) => row.state !== "failed");
   if (!done.length) return "The comparison was stopped";
-  if (!answered.length) return rows.length === 1 ? "The scan failed" : "No vendor finished its scan";
+  if (!answered.length) return rows.length === 1 ? `The scan ${isPartial(rows[0]) ? "is incomplete" : "failed"}` : "No vendor finished its scan";
   const detected = answered.filter((row) => row.state === "detected");
-  if (rows.length === 1) return `${rows[0].vendor} ${detected.length ? "detected a threat" : "found nothing"}`;
+  if (rows.length === 1) return `${rows[0].vendor} ${ALONE[rows[0].state]}`;
   if (detected.length === rows.length) return rows.length === 2 ? "Both vendors detected a threat" : `All ${rows.length} vendors detected a threat`;
   // A vendor without a check for it, or without an answer, is not one that found nothing.
   const without = answered.filter((row) => row.state === "not_covered").length;
@@ -176,5 +178,7 @@ export function scannersText(models) {
 export function formatWhen(iso) {
   const date = new Date(iso);
   if (!iso || Number.isNaN(date.getTime())) return "–";
-  return date.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  // A run of an earlier year must not look like one of this year.
+  const year = date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" };
+  return date.toLocaleString("en-GB", { day: "numeric", month: "short", ...year, hour: "2-digit", minute: "2-digit" });
 }

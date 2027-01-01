@@ -16,6 +16,7 @@ const COUNT_LABEL = { as_expected: "As expected", missed: "Missed", false_alarm:
 /** @param {{job: object, vendors: object, scenario: (id: string) => object}} options */
 export function createMatrix({ job: first, vendors, scenario }) {
   let job = first;
+  let opened = null; // {id, comparison} of the scenario in the dialog
   const filter = { vendor: "", result: "" };
   const used = job.vendors.filter((vendor) => vendor.state === "used");
 
@@ -28,6 +29,7 @@ export function createMatrix({ job: first, vendors, scenario }) {
   const reset = el("button", { class: "btn btn--ghost btn--sm", type: "button", hidden: true, onclick: () => { setFilter({ vendor: "", result: "" }); byResult.focus(); } }, "Show all");
   const setFilter = (change) => {
     Object.assign(filter, change);
+    if (!filter.result) filter.vendor = "";
     byVendor.value = filter.vendor;
     byResult.value = filter.result;
     applyFilter();
@@ -72,21 +74,25 @@ export function createMatrix({ job: first, vendors, scenario }) {
     }
     for (const group of groups) group.body.hidden = group.rows.every((row) => row.hidden);
     nothing.hidden = shown > 0;
-    reset.hidden = !filter.result && !filter.vendor;
-    byVendor.disabled = filter.result === "disagree";
+    reset.hidden = !filter.result;
+    // Every vendor has a result for every scenario, so a vendor alone filters nothing.
+    byVendor.disabled = !filter.result || filter.result === "disagree";
     const text = filter.result ? `${shown} of ${plural(job.items.length, "scenario")}` : plural(job.items.length, "scenario");
     if (showing.textContent !== text) showing.textContent = text;
   };
   const openItem = (id) => {
     const item = job.items.find((candidate) => candidate.id === id);
     const known = scenario(id);
+    const comparison = createComparison({ job, item, vendors });
+    opened = { id, comparison };
     openDialog({
       title: item.title || "One input",
       size: "lg",
       body: el("div", { class: "stack" },
         el("div", { class: "cluster" }, expectPill(item.expect), aboutKind(item, vendors)),
-        createComparison({ job, item, vendors }).element,
+        comparison.element,
         el("details", { class: "sent" }, el("summary", {}, "The whole input"), known ? conversation(known) : el("p", { class: "code" }, item.prompt))),
+      onClose: () => { opened = null; },
     });
   };
   const update = (next) => {
@@ -101,6 +107,7 @@ export function createMatrix({ job: first, vendors, scenario }) {
         cells[i].replaceChildren(...cellOf(row));
       });
     }
+    opened?.comparison.update(job, job.items.find((item) => item.id === opened.id));
     applyFilter();
   };
 

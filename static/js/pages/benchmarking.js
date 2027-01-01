@@ -15,32 +15,41 @@ export async function init() {
     onChange: () => compose.update(),
     openModels: () => openModels({ onClose: () => vendors.load() }),
   });
-  const compose = createCompose({ vendors, onRun: run });
+  const compose = createCompose({ vendors, onRun: (body) => attempt(() => run(body)), onShowRunning: () => attempt(() => result.openRunning()) });
   const result = createResult({ vendors, scenario: compose.scenario, onState: setRunning });
-  const history = createHistory({ onOpen: open, onCleared: result.close });
+  const history = createHistory({ onOpen: (id) => attempt(() => result.open(id)), onCleared: result.close });
 
-  function setRunning(on) {
-    compose.setRunning(on);
+  function setRunning(on, elsewhere = false) {
+    compose.setRunning(on, elsewhere);
     history.setRunning(on);
     if (!on) history.load();
   }
   async function run(body) {
     try {
-      result.start(await api.post("/api/benchmark/runs", body));
+      const job = await api.post("/api/benchmark/runs", body);
+      result.start(job);
+      if (job.state !== "running") history.load();
     } catch (error) {
-      if (!isSignedOut(error)) toast(error.message, "error");
-    }
-  }
-  async function open(id, options) {
-    try {
-      await result.open(id, options);
-    } catch (error) {
-      if (!isSignedOut(error)) toast(error.message, "error");
+      if (error.status !== 409) throw error;
+      // Started in another tab, or by somebody else. Shown here, it can also be stopped here.
+      const saved = await history.load();
+      if (!saved?.running) throw error;
+      await result.open(saved.running);
+      toast("Another comparison is running. This is it. Yours was not started.", "warning");
     }
   }
 
   // The result needs the names of the vendors and the scenarios.
   const [, , saved] = await Promise.all([vendors.load(), compose.load(), history.load()]);
   const wanted = saved?.running || new URLSearchParams(window.location.search).get("run");
-  if (wanted) await open(wanted, { move: false });
+  if (wanted) await attempt(() => result.open(wanted, { move: false }));
+}
+
+/** Do something for the user, and say so when it fails. */
+async function attempt(task) {
+  try {
+    await task();
+  } catch (error) {
+    if (!isSignedOut(error)) toast(error.message, "error");
+  }
 }
