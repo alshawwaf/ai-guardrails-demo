@@ -15,6 +15,9 @@ from pathlib import Path
 from app_process import running_app
 from browser import launch, sign_in, signed_in_state
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fakes"))
+from demo_servers import FakeServers  # noqa: E402
+
 NO_EFFECTS = "*, *::before, *::after { caret-color: transparent !important; }"
 
 
@@ -56,6 +59,24 @@ def _open_call(page, app):
     page.wait_for_selector(".opblock-body")
 
 
+def _run(page, mask=False):
+    if mask:
+        page.get_by_role("button", name="Mask", exact=True).click()
+    page.get_by_role("button", name="Send", exact=True).click()
+    page.wait_for_selector(".trace .verdict")
+
+
+def _inspect(page, app):
+    _run(page)
+    page.get_by_role("button", name="Inspect requests and answers").click()
+    page.wait_for_selector("dialog[open]")
+
+
+def _sample(page, app):
+    page.click("[data-sample=prompt-extraction]")
+    page.get_by_role("button", name="With AI Guardrails").click()
+
+
 # name: (path, signed in, what to do before the picture, what to do after it)
 VIEWS = {
     "login": ("/login", False, None, None),
@@ -68,11 +89,23 @@ VIEWS = {
     "apidocs": ("/apidocs/", True, None, None),
     "apidocs-call": ("/apidocs/", True, _open_call, None),
     "playground": ("/", True, None, None),
+    "playground-sample": ("/", True, _sample, None),
+    "playground-ready": ("/#override", True, None, None),
+    "playground-documents": ("/#hidden-email", True, None, None),
+    "playground-passed": ("/#code-help", True, lambda page, app: _run(page), None),
+    "playground-blocked": ("/#override", True, lambda page, app: _run(page), None),
+    "playground-hidden": ("/#hidden-email", True, lambda page, app: _run(page), None),
+    "playground-masked": ("/#contact-data", True, lambda page, app: _run(page, mask=True), None),
+    "playground-reply": ("/#leaked-secret", True, lambda page, app: _run(page), None),
+    "playground-inspect": ("/#leaked-secret", True, _inspect, None),
     "gateway": ("/gateway/", True, None, None),
     "benchmarking": ("/benchmarking", True, None, None),
     "dashboard": ("/dashboard", True, None, None),
     "logs": ("/logs", True, None, None),
 }
+
+# These need answers from AI Guardrails and a model, so the app runs with tests/fakes.
+WITH_FAKES = {name for name in VIEWS if name.startswith("playground-")} - {"playground-sample"}
 
 
 def parse_size(text):
@@ -98,7 +131,8 @@ def capture(browser, app, state, name, size, theme, folder):
         if before:
             before(page, app)
             page.wait_for_load_state("networkidle")
-        page.add_style_tag(content=NO_EFFECTS)
+        # Not add_style_tag: the content security policy of the app refuses a <style>.
+        page.evaluate("css => { const sheet = new CSSStyleSheet(); sheet.replaceSync(css); document.adoptedStyleSheets.push(sheet); }", NO_EFFECTS)
         page.evaluate("document.fonts.ready.then(() => scrollTo(0, 0))")
         page.screenshot(path=folder / ("%s-%d-%s.png" % (name, size[0], theme)), full_page=True)
     finally:
@@ -119,15 +153,24 @@ def main(argv=None):
 
     from playwright.sync_api import sync_playwright
 
-    with running_app(args.port) as app, sync_playwright() as playwright:
+    wanted = args.view or list(VIEWS)
+    with sync_playwright() as playwright:
         browser = launch(playwright)
         if browser is None:
             sys.exit("No Chromium browser is installed (Edge, Chrome, or `playwright install chromium`).")
-        state = signed_in_state(browser, app)
-        for size in args.size or [(1366, 768)]:
-            for theme in args.theme or ["dark"]:
-                for name in args.view or VIEWS:
-                    capture(browser, app, state, name, size, theme, args.folder)
+        with FakeServers() as fakes:
+            for names, extra in (
+                ([name for name in wanted if name not in WITH_FAKES], None),
+                ([name for name in wanted if name in WITH_FAKES], {**fakes.environment, "DEFAULT_LLM_PROVIDER": "openai"}),
+            ):
+                if not names:
+                    continue
+                with running_app(args.port, extra) as app:
+                    state = signed_in_state(browser, app)
+                    for size in args.size or [(1366, 768)]:
+                        for theme in args.theme or ["dark"]:
+                            for name in names:
+                                capture(browser, app, state, name, size, theme, args.folder)
         browser.close()
 
 
