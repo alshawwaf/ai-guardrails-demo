@@ -1667,7 +1667,7 @@ def test_frontend_redirects_to_login_on_401():
     utils = _js("shared/utils.js")
     api_fetch = _js_function(utils, "export async function apiFetch")
     assert "response.status === 401" in api_fetch and "redirectToLogin()" in api_fetch
-    assert 'window.location.assign("/login")' in utils
+    assert 'window.location.assign("/login")' in _js("core/api.js")
     for page in ("pages/dashboard.js", "pages/logs.js", "pages/playground.js", "pages/benchmarking.js"):
         source = _js(page)
         assert "apiFetch(" in source, page

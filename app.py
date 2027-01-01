@@ -561,7 +561,7 @@ def chartjs_src():
 
 @app.context_processor
 def _template_helpers():
-    return {"chartjs_src": chartjs_src}
+    return {"chartjs_src": chartjs_src, "gateway_mode_enabled": "gateway" in app.blueprints}
 
 
 def content_security_policy(endpoint):

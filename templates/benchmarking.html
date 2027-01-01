@@ -1,5 +1,10 @@
 {% extends "base.html" %}
-
+{% block title %}Benchmark{% endblock %}
+{% block page %}benchmarking{% endblock %}
+{% block head_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/legacy/legacy.css') }}" />
+<link rel="stylesheet" href="{{ url_for('static', filename='css/legacy/page-benchmarking.css') }}" />
+{% endblock %}
 {% block content %}
 <div class="benchmark-page">
     <div class="benchmark-hero">
@@ -263,5 +268,4 @@
     </div>
 </div>
 
-<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/benchmarking.css') }}?v=11">
 {% endblock %}
