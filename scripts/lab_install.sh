@@ -13,7 +13,8 @@
 #      host) unless you pass --restart-docker: the CA goes to /etc/docker/certs.d,
 #      which Docker reads on every pull, and a pull of the base image checks it
 #   4. writes .env (admin sign-in, app keys, management defaults) if missing
-#   5. checks the management server: certificate, name/IP match, API access
+#   5. checks the management server: certificate (you compare its fingerprint once,
+#      before any key is sent), name/IP match, API access
 #   6. builds the image (the CA goes into the image trust store) and starts it
 #   7. checks the container sees inspected TLS to the AI providers
 #   8. prints the URL, the admin sign-in, and what is left to do
@@ -27,6 +28,11 @@
 #   --mgmt HOST            management server (SMS/MDS) address, e.g. 10.1.1.100
 #   --mgmt-port N          management web API port (default 443)
 #   --mgmt-name NAME       name to verify the management certificate against
+#   --mgmt-fingerprint HEX SHA-1 or SHA-256 of the management certificate, as "api
+#                          fingerprint" prints it on the server. The installer then
+#                          stops when the server shows another certificate. Without
+#                          this option it shows the fingerprint and asks. It needs the
+#                          option when there is no terminal to ask on
 #   --mgmt-type SMS|MDS    server type (default SMS)
 #   --domain NAME          MDS domain
 #   --gateway NAME         gateway object to pre-select (e.g. GW; found through the
@@ -58,7 +64,7 @@ ORIG_ARGS=("$@")
 DIR="${HOME}/ai-guardrails-demo" DIR_OPT=""
 APP_PORT_OPT=""
 ADMIN_EMAIL="admin@aiguard.lab"
-MGMT="" MGMT_PORT="443" MGMT_NAME="" MGMT_TYPE="" DOMAIN="" GATEWAY="" CA_OPT=""
+MGMT="" MGMT_PORT="443" MGMT_NAME="" MGMT_FP_OPT="" MGMT_TYPE="" DOMAIN="" GATEWAY="" CA_OPT=""
 SKIP_BUILD=0 SKIP_DOCKER=0 UNINSTALL=0 RESTART_DOCKER=0 NO_SETUP=0 PROJECT_ID=""
 PROBE_HOSTS="${AIGUARD_PROBE_HOSTS:-api.openai.com api.anthropic.com pypi.org download.pytorch.org registry-1.docker.io}"
 PUBLIC_CA_RE='(google trust services|digicert|let.s encrypt|isrg|sectigo|comodo|usertrust|globalsign|amazon|microsoft|entrust|godaddy|starfield|baltimore|identrust|cloudflare|certainly|buypass|actalis|ssl\.com|harica|certum|quovadis|swisssign|telia|wisekey|trustwave|secom|t-systems|d-trust|geotrust|thawte|rapidssl|zerossl|apple|cisco)'
@@ -77,6 +83,7 @@ while [ $# -gt 0 ]; do
     --mgmt) need_val "$@"; MGMT="$2"; shift 2 ;;
     --mgmt-port) need_val "$@"; MGMT_PORT="$2"; shift 2 ;;
     --mgmt-name) need_val "$@"; MGMT_NAME="$2"; shift 2 ;;
+    --mgmt-fingerprint) need_val "$@"; MGMT_FP_OPT="$2"; shift 2 ;;
     --mgmt-type) need_val "$@"; MGMT_TYPE="$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')"; shift 2 ;;
     --domain) need_val "$@"; DOMAIN="$2"; shift 2 ;;
     --gateway) need_val "$@"; GATEWAY="$2"; shift 2 ;;
@@ -97,11 +104,20 @@ done
 
 is_port() { case "$1" in ''|*[!0-9]*|??????*) return 1 ;; esac; [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
 is_host() { case "$1" in ''|*[!A-Za-z0-9._:-]*) return 1 ;; esac; }
+hex_of() { printf '%s' "$1" | tr -d ': ' | tr '[:lower:]' '[:upper:]'; }   # a fingerprint without separators
 abspath() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$ORIG_PWD" "$1" ;; esac; }
 is_port "$MGMT_PORT" || bad_usage "--mgmt-port must be a port number (1-65535)"
 [ -z "$APP_PORT_OPT" ] || is_port "$APP_PORT_OPT" || bad_usage "--port must be a port number (1-65535)"
 [ -z "$MGMT" ] || is_host "$MGMT" || bad_usage "--mgmt must be an IP address or host name"
 [ -z "$MGMT_NAME" ] || is_host "$MGMT_NAME" || bad_usage "--mgmt-name must be a host name"
+if [ -n "$MGMT_FP_OPT" ]; then
+  MGMT_FP_OPT="$(hex_of "$MGMT_FP_OPT")"
+  case "${#MGMT_FP_OPT}:$MGMT_FP_OPT" in
+    *:*[!0-9A-F]*) bad_usage "--mgmt-fingerprint must be a SHA-1 or SHA-256 fingerprint in hex" ;;
+    40:*|64:*) ;;
+    *) bad_usage "--mgmt-fingerprint must be a SHA-1 (40 hex digits) or SHA-256 (64 hex digits) fingerprint" ;;
+  esac
+fi
 case "$MGMT_TYPE" in ""|SMS|MDS) ;; *) bad_usage "--mgmt-type must be SMS or MDS" ;; esac
 case "$DOMAIN" in *[\"\\]*|*[[:cntrl:]]*) bad_usage "--domain must not contain quotes, backslashes or control characters" ;; esac
 case "$PROJECT_ID" in *[!A-Za-z0-9._-]*) bad_usage "--project-id takes letters, digits, '.', '_' and '-' only" ;; esac
@@ -260,7 +276,7 @@ if [ -n "$CA_OPT" ]; then
     openssl x509 -inform DER -in "$CA_OPT" -out "$WORK/ca-opt/c1.pem" 2>/dev/null || true
   fi
   for c in "$WORK"/ca-opt/c*.pem; do if [ -f "$c" ] && is_ca_cert "$c"; then add_anchor "$c"; fi; done
-  [ "${#ANCHORS[@]}" -gt 0 ] || die "--ca $CA_OPT holds no CA certificate (PEM or DER)." "Export the gateway's outbound CA itself (Trusted Root store on win_client), not a server certificate."
+  [ "${#ANCHORS[@]}" -gt 0 ] || die "--ca $CA_OPT holds no CA certificate (PEM or DER)." "Export the gateway's outbound CA itself (on a Windows computer that trusts it: the Trusted Root store), not a server certificate."
 fi
 
 # ---------------------------------------------------------------- 1. unpack
@@ -319,8 +335,79 @@ fi
 cd "$DIR"
 mkdir -p certs instance/aiguard logs models_cache
 
+get_env() {  # get_env KEY: last value, without CR and one pair of surrounding quotes
+  local line v=""
+  [ -f .env ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in "$1="*) v="${line#*=}" ;; esac
+  done <.env
+  v="${v%$'\r'}"
+  case "$v" in \'*\'|\"*\") if [ "${#v}" -ge 2 ]; then v="${v:1:${#v}-2}"; fi ;; esac
+  printf '%s' "$v"
+}
+has_tty() { { : </dev/tty; } 2>/dev/null; }
+ask_tty() {  # ask_tty QUESTION: one line typed on the terminal, in REPLY
+  sleep 0.3   # let tee print the lines above first
+  { printf '    %s' "$1"; } 2>/dev/null >/dev/tty || true
+  IFS= read -r REPLY </dev/tty || REPLY=""
+  REPLY="${REPLY%$'\r'}"
+}
+
 # ---------------------------------------------------------------- management server (steps 2 and 5)
-MGMT_PROBED=0 MGMT_TLS=0 MGMT_CERT_PROBLEM=1 MGMT_NAME_OK="" MGMT_VNAME="" MGMT_SHA1="" MGMT_API=""
+MGMT_CA="instance/aiguard/mgmt-ca.pem" MGMT_TRUSTED=0
+# mgmt_trust CA LEAF PRESENTED: decides whether the certificate LEAF may be trusted, and then saves
+# CA, which validates it, as $MGMT_CA. A server that the saved CA validates is known. Any other
+# one is trusted only when somebody compared the fingerprint: a stranger in the path can show any
+# certificate, and the Management API key goes to whoever is trusted here.
+mgmt_trust() {
+  local sha256 before how
+  sha256="$(fp "$2" sha256)"
+  how="compare it with the output of \"api fingerprint\" on the management server"
+  if [ -n "$MGMT_FP_OPT" ]; then
+    if [ "$MGMT_FP_OPT" != "$(hex_of "$MGMT_SHA1")" ] && [ "$MGMT_FP_OPT" != "$(hex_of "$sha256")" ]; then
+      die "$MGMT:$MGMT_PORT does not show the certificate that --mgmt-fingerprint names." \
+          "expected: $MGMT_FP_OPT" "shown:    SHA-1 $MGMT_SHA1" "          SHA-256 $sha256" \
+          "The certificate was renewed, or another computer answers in place of the server: $how." "No key was sent."
+    fi
+    ok "the certificate is the one that --mgmt-fingerprint names"
+  fi
+  if [ -s "$MGMT_CA" ]; then
+    if verifies "$MGMT_CA" "$2" "$3"; then
+      ok "the saved CA verifies this certificate: $MGMT_CA ($(subj "$MGMT_CA"))"
+      MGMT_TRUSTED=1; return 0
+    fi
+    if [ "$(fp "$MGMT_CA" sha256)" = "$sha256" ]; then
+      ok "this is the certificate that was trusted before"
+      cp "$1" "$MGMT_CA"; MGMT_TRUSTED=1; return 0
+    fi
+    warn "this is not the management server that was trusted before: $DIR/$MGMT_CA does not verify its certificate."
+    echo "    saved CA:    $(subj "$MGMT_CA")"
+    echo "    SHA-1:       $(fp "$MGMT_CA" sha1)"
+    before="$(get_env AIGUARD_MGMT_FINGERPRINT_SHA1)"
+    if [ -n "$before" ]; then echo "    the server's own certificate was: SHA-1 $before   ($(get_env AIGUARD_MGMT_SERVER))"; fi
+    echo "    now shown:   SHA-1 $MGMT_SHA1"
+  fi
+  if [ -z "$MGMT_FP_OPT" ]; then
+    if has_tty; then
+      echo "    Look at the SHA-1 above and $how."
+      ask_tty "Is it the same? Type yes to trust this certificate: "
+      if [ "$REPLY" != yes ]; then
+        die "The certificate of $MGMT:$MGMT_PORT was not confirmed." "Nothing was saved, and no key was sent." \
+            "Run \"api fingerprint\" on the management server, then run this installer again."
+      fi
+    elif [ -s "$MGMT_CA" ]; then
+      die "$MGMT:$MGMT_PORT shows a certificate that the saved CA does not verify, and there is no terminal to ask on." \
+          "If the change is right ($how), run:" "  $(rerun_cmd "--mgmt-fingerprint $(hex_of "$MGMT_SHA1")")"
+    else
+      warn "the certificate is not trusted yet: nobody confirmed the fingerprint, and there is no terminal to ask on."
+      warn "If it is right ($how), run: $(rerun_cmd "--mgmt-fingerprint $(hex_of "$MGMT_SHA1")")"
+      return 1
+    fi
+  fi
+  if [ -s "$MGMT_CA" ]; then cp -p "$MGMT_CA" "$MGMT_CA.old"; ok "kept the previous CA as $MGMT_CA.old"; fi
+  cp "$1" "$MGMT_CA"; MGMT_TRUSTED=1
+}
+MGMT_PROBED=0 MGMT_CERT_PROBLEM=1 MGMT_NAME_OK="" MGMT_VNAME="" MGMT_SHA1="" MGMT_API=""
 # mgmt_probe: certificate, the name that verifies, API access. Writes instance/aiguard/mgmt-ca.pem,
 # not .env (step 5 does that with mgmt_record), so it can run before .env exists.
 mgmt_probe() {
@@ -335,33 +422,29 @@ mgmt_probe() {
     MGMT_API=000
     return 0
   fi
-  MGMT_TLS=1
   leaf="$m/c1.pem"; cat "$m"/c*.pem >"$m/presented.pem"
   msubj="$(subj "$leaf")"; mcn="$(cn_of "$msubj")"
   msan="$(openssl x509 -in "$leaf" -noout -ext subjectAltName 2>/dev/null | tail -n +2 | tr -d ' ' || true)"
   MGMT_SHA1="$(fp "$leaf" sha1)"
   echo "    certificate: $msubj"
   echo "    SAN:         ${msan:-none}"
-  echo "    SHA-1:       $MGMT_SHA1   (compare on the SMS: api fingerprint)"
+  echo "    SHA-1:       $MGMT_SHA1"
   # trust anchor for the management connection, checked the way the web console (Python) does,
-  # without partial chains: a root that validates the leaf (sent by the server, or saved here
-  # earlier), else the leaf itself (enough when it is self-signed)
+  # without partial chains: a root that the server sent and that validates the leaf, else the
+  # leaf itself (enough when it is self-signed). mgmt_trust prefers the one saved earlier.
   top=""
   for c in "$m"/c*.pem; do
     if [ "$c" != "$leaf" ] && is_ca_selfsigned "$c" && verifies "$c" "$leaf" "$m/presented.pem"; then top="$c"; fi
   done
-  if [ -z "$top" ] && [ -s instance/aiguard/mgmt-ca.pem ] && verifies instance/aiguard/mgmt-ca.pem "$leaf" "$m/presented.pem"; then
-    top="instance/aiguard/mgmt-ca.pem"; ok "keeping instance/aiguard/mgmt-ca.pem ($(subj "$top"))"
-  fi
   if [ -z "$top" ]; then
     top="$leaf"
-    if ! is_ca_selfsigned "$leaf"; then
+    if ! is_ca_selfsigned "$leaf" && ! { [ -s "$MGMT_CA" ] && verifies "$MGMT_CA" "$leaf" "$m/presented.pem"; }; then
       warn "the server sent only its own certificate, signed by \"$(iss "$leaf")\", which it did not send."
-      warn "curl accepts that, the web console does not: save that CA certificate (PEM) as $DIR/instance/aiguard/mgmt-ca.pem, then rerun this installer."
+      warn "curl accepts that, the web console does not: save that CA certificate (PEM) as $DIR/$MGMT_CA, then rerun this installer."
     fi
   fi
-  if [ "$top" != "instance/aiguard/mgmt-ca.pem" ]; then cp "$top" instance/aiguard/mgmt-ca.pem; fi
-  chmod 644 instance/aiguard/mgmt-ca.pem
+  mgmt_trust "$top" "$leaf" "$m/presented.pem" || return 0
+  chmod 644 "$MGMT_CA"
   # which name will verify?
   is_ip=0; if grep -Eq '^[0-9]+(\.[0-9]+){3}$' <<<"$MGMT"; then is_ip=1; fi
   if [ -n "$MGMT_NAME" ]; then MGMT_NAME_OK="$MGMT_NAME"
@@ -383,7 +466,7 @@ mgmt_probe() {
   esac
   [ "$MGMT_CERT_PROBLEM" = 0 ] || return 0
   MGMT_VNAME="$MGMT"; case "$MGMT_NAME_OK" in "("*) ;; *) MGMT_VNAME="$MGMT_NAME_OK" ;; esac
-  body="$(curl -sS --max-time 15 --cacert instance/aiguard/mgmt-ca.pem --connect-to "$MGMT_VNAME:$MGMT_PORT:$MGMT:$MGMT_PORT" \
+  body="$(curl -sS --max-time 15 --cacert "$MGMT_CA" --connect-to "$MGMT_VNAME:$MGMT_PORT:$MGMT:$MGMT_PORT" \
           -H 'Content-Type: application/json' -d '{}' -w '\n%{http_code}' "https://$MGMT_VNAME:$MGMT_PORT/web_api/login" 2>"$WORK/m.err" || true)"
   code="${body##*$'\n'}"
   MGMT_API="${code:-000}"
@@ -400,7 +483,7 @@ mgmt_probe() {
 }
 mgmt_record() {  # step 5: the management settings in .env
   set_env AIGUARD_MGMT_SERVER "$MGMT"; set_env AIGUARD_MGMT_PORT "$MGMT_PORT"
-  [ "$MGMT_TLS" = 1 ] || return 0
+  [ "$MGMT_TRUSTED" = 1 ] || return 0
   set_env AIGUARD_MGMT_CA_FILE /app/instance/aiguard/mgmt-ca.pem
   set_env AIGUARD_MGMT_FINGERPRINT_SHA1 "$MGMT_SHA1"
   case "$MGMT_NAME_OK" in ""|"("*) unset_env AIGUARD_MGMT_SERVER_NAME ;; *) set_env AIGUARD_MGMT_SERVER_NAME "$MGMT_NAME_OK" ;; esac
@@ -511,7 +594,7 @@ END {
 api_call() {  # api_call COMMAND MODE [ARG [GW]] <BODY: prints "HTTP <code>" and what MODE extracts (see JSON_AWK)
   local sid=()
   if [ -s "$API/sid.hdr" ]; then sid=(-H "@$API/sid.hdr"); fi
-  { curl -sS --max-time 20 --cacert instance/aiguard/mgmt-ca.pem --connect-to "$MGMT_VNAME:$MGMT_PORT:$MGMT:$MGMT_PORT" \
+  { curl -sS --max-time 20 --cacert "$MGMT_CA" --connect-to "$MGMT_VNAME:$MGMT_PORT:$MGMT:$MGMT_PORT" \
          -H 'Content-Type: application/json' ${sid[@]+"${sid[@]}"} --data-binary @- \
          -w '\n%{http_code}' "https://$MGMT_VNAME:$MGMT_PORT/web_api/$1" 2>"$API/curl.err" || true; } \
     | { umask 077; awk -v mode="$2" -v arg="${3:-}" -v gw="${4:-}" "$JSON_AWK"; } || true
@@ -535,7 +618,7 @@ read_api_key() {  # sets API_KEY: from the variable named by AIGUARD_MGMT_API_KE
     API_KEY="${!var:-}"
     case "$var" in PATH|HOME|USER|LOGNAME|SHELL|PWD|TERM|LANG) ;; *) unset "$var" 2>/dev/null || true ;; esac   # not passed on to the commands below
     if [ -z "$API_KEY" ]; then KEY_WHY="AIGUARD_MGMT_API_KEY_ENV names $var, which is empty or not set"; return 1; fi
-  elif { : </dev/tty; } 2>/dev/null; then
+  elif has_tty; then
     sleep 0.3   # let tee print the lines above first
     { printf '    Management API key (typing is hidden; not stored; Enter to skip): '; } 2>/dev/null >/dev/tty || true
     IFS= read -rs API_KEY </dev/tty || API_KEY=""
@@ -577,7 +660,7 @@ ca_from_mgmt() {
   local -a uids=()
   say "Reading the outbound CA from the management server $MGMT:$MGMT_PORT"
   if [ "$MGMT_PROBED" = 0 ]; then mgmt_probe; fi
-  if [ "$MGMT_CERT_PROBLEM" = 1 ]; then warn "the Management API is not used: its certificate cannot be verified (see above)"; return 1; fi
+  if [ "$MGMT_CERT_PROBLEM" = 1 ]; then warn "the Management API is not used: its certificate is not verified (see above)"; return 1; fi
   case "$MGMT_API" in 400|401|403) ;; *) warn "the Management API is not used: it does not accept calls from this host (see above)"; return 1 ;; esac
   if [ -z "$API_KEY" ] && ! read_api_key; then warn "no Management API key: $KEY_WHY"; return 1; fi
   mkdir -p "$API"; chmod 700 "$API"
@@ -643,7 +726,7 @@ ca_from_mgmt() {
   if [ "$best_score" -le 2 ]; then
     warn "it is not a root CA (issued by \"$(iss "$best")\"): it validates only as a partial chain."
     warn "curl and Docker accept that, Python does not: the web console in the image needs the root CA too."
-    warn "It goes into certs/ anyway. For Python, rerun with --ca and the root (or the full chain) from win_client."
+    warn "It goes into certs/ anyway. For Python, rerun with --ca and the root, or the full chain."
   fi
   if [ -z "$GATEWAY" ]; then detect_gateway; fi
   api_logout
@@ -714,15 +797,20 @@ if [ "${#ANCHORS[@]}" -eq 0 ]; then
     # not on the wire and not on this host: ask the management server (Management API)
     if [ -n "$MGMT" ]; then ca_from_mgmt || true; fi
     if [ "${#ANCHORS[@]}" -eq 0 ]; then
-      # last resort: copy it from win_client. The Windows certificate store name to look
-      # for: the CA the gateway signs with, as seen here. Short lines (MobaXterm wraps).
-      ps_cn="$(cn_of "$MISSING_CA_NAME" | tr -cd 'A-Za-z0-9 ._-')"; ps_cn="${ps_cn:-server-22}"
-      hint=("Copy it from win_client with the clipboard instead:")
-      if [ -z "$MGMT" ]; then hint=("Easiest: rerun with --mgmt <management server address> and type the" "Management API key when asked: the installer then reads the CA from it." "Or copy the CA from win_client with the clipboard:"); fi
+      # last resort: copy it from a Windows computer. The name to look for in its certificate
+      # store: the CA the gateway signs with, as seen here. Short lines, for narrow terminals.
+      ps_cn="$(cn_of "$MISSING_CA_NAME" | tr -cd 'A-Za-z0-9 ._-')"; name_hint=()
+      if [ -z "$ps_cn" ]; then
+        ps_cn="CA_NAME"
+        name_hint=("   Put the name of the outbound CA in place of CA_NAME. SmartConsole shows it" "   in the HTTPS Inspection settings of the gateway.")
+      fi
+      hint=("Copy it from a Windows computer that already trusts it instead:")
+      if [ -z "$MGMT" ]; then hint=("Easiest: rerun with --mgmt <management server address> and type the" "Management API key when asked: the installer then reads the CA from it." "Or copy the CA from a Windows computer that already trusts it:"); fi
       # shellcheck disable=SC2016  # PowerShell code: $ and backticks are for PowerShell
       die "Could not find the gateway's outbound CA automatically." \
           ${hint[@]+"${hint[@]}"} \
-          "1. On win_client, in PowerShell, run these lines one at a time:" \
+          "1. On that computer, in PowerShell, run these lines one at a time:" \
+          ${name_hint[@]+"${name_hint[@]}"} \
           "     \$s = 'CN=${ps_cn}*'" \
           '     $all = Get-ChildItem Cert:\LocalMachine\Root' \
           '     $c = $all | ? Subject -like $s | select -First 1' \
@@ -733,7 +821,7 @@ if [ "${#ANCHORS[@]}" -eq 0 ]; then
           '   ($c.Subject must show the CA; if it shows nothing, check the name after CN=)' \
           "2. On this host, run:" \
           "     cat > ~/outbound-ca.crt" \
-          "   paste (right-click in MobaXterm), press Enter, then Ctrl+D." \
+          "   paste, press Enter, then Ctrl+D." \
           "3. Run the installer again with --ca:" \
           "     $(rerun_cmd '--ca ~/outbound-ca.crt')" \
           "Without the clipboard (if scp to this host is allowed), after step 1:" \
@@ -778,7 +866,7 @@ for a in ${ANCHORS[@]+"${ANCHORS[@]}"}; do
   fi
   echo "    trusting: $(subj "$dest") ($state)"
   echo "      SHA-256 $(fp "$dest" sha256)"
-  echo "      SHA-1   $(fp "$dest" sha1)   (compare: win_client certificate viewer, Details > Thumbprint)"
+  echo "      SHA-1   $(fp "$dest" sha1)   (compare: Windows certificate viewer, Details > Thumbprint)"
 done
 if [ "$CA_CHANGED" = 1 ] || [ "$CA_NEW" = 1 ]; then
   UCA="$(command -v update-ca-certificates || echo /usr/sbin/update-ca-certificates)"
@@ -917,7 +1005,7 @@ fi
 
 # ---------------------------------------------------------------- 4. .env
 say "Settings (.env)"
-# set_env / unset_env / get_env use bash builtins only, so a password or key never
+# set_env / unset_env, like get_env above, use bash builtins only, so a password or key never
 # appears on a command line (ps); the new file is written in $WORK (mode 0700)
 # and copied over .env, which keeps its mode.
 set_env() {  # set_env KEY VALUE: replace (or append) KEY=VALUE, keep the rest of the file
@@ -936,16 +1024,6 @@ unset_env() {  # unset_env KEY: drop KEY= lines
     case "$line" in "$1="*) ;; *) printf '%s\n' "$line" ;; esac
   done <.env >"$WORK/env.new"
   cat "$WORK/env.new" >.env; rm -f "$WORK/env.new"
-}
-get_env() {  # get_env KEY: last value, without CR and one pair of surrounding quotes
-  local line v=""
-  [ -f .env ] || return 0
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in "$1="*) v="${line#*=}" ;; esac
-  done <.env
-  v="${v%$'\r'}"
-  case "$v" in \'*\'|\"*\") if [ "${#v}" -ge 2 ]; then v="${v:1:${#v}-2}"; fi ;; esac
-  printf '%s' "$v"
 }
 new_password() {  # sets NEW_PW: 22 random letters and digits
   NEW_PW="$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9')"; NEW_PW="${NEW_PW:0:22}"
@@ -1030,7 +1108,7 @@ echo "    Update:       copy a new aiguard-lab-install.sh and run it again (sett
 echo "    Remove:       bash aiguard-lab-install.sh --uninstall"
 echo "    Install log:  $LOG"
 echo
-echo "    If win_client cannot open $URL: allow TCP $PORT from win_client to ${HOST_IP:-this host} in the gateway's Access Control policy."
+echo "    If your browser cannot open $URL: allow TCP $PORT from your computer to ${HOST_IP:-this host} in the gateway's Access Control policy."
 if [ "$SETUP" = 0 ]; then
   if [ "$NO_SETUP" = 0 ] && [ "$SKIP_BUILD" = 0 ]; then echo "    Next:         not a terminal, so no guided setup here: run the CLI line above, or use the web console."; fi
   exit 0
@@ -1075,6 +1153,20 @@ fi
 if [ -n "$DOMAIN" ]; then CONN+=(--domain "$DOMAIN"); fi
 if [ -n "$GATEWAY" ]; then CONN+=(--gateway "$GATEWAY"); fi
 SETUP_ARGS=(--moderation); if [ -n "$PROJECT_ID" ]; then SETUP_ARGS+=(--project-id "$PROJECT_ID"); fi
+setup_ended() {  # setup_ended CODE: what the end of "aiguard setup" means, for every code but 0
+  local cli="${SUDO:+$SUDO }docker exec -it aiguard-web python -m aiguard"
+  if [ "$1" = 1 ]; then   # a finished setup without proof, but also an error that Python did not expect
+    say "Setup did not prove that the gateway blocks the test prompt (exit code 1)"
+    echo "    Read the lines above. If they say that setup finished, the policy is published and installed:"
+    echo "      test again:   $cli demo --scene injection"
+    echo "      undo it:      $cli rollback ID   (the ID is in the lines above)"
+    echo "    If they end with an error, run setup again:  $cli setup"
+  else
+    say "Setup stopped (exit code $1)"
+    echo "    The web console at $URL continues from where it stopped (Gateway Mode)."
+  fi
+  echo "    CLI log:      $DIR/logs/aiguard   (in the container: /app/logs/aiguard)"
+}
 end_setup() {  # the key is not needed any more
   unset AIGUARD_MGMT_KEY
   rm -f "$API/setup.env"
@@ -1085,9 +1177,7 @@ rc=0
   ${CONN[@]+"${CONN[@]}"} "${SETUP_ARGS[@]}" >&3 2>&4 || rc=$?
 if [ "$rc" != 0 ]; then
   end_setup
-  say "Setup stopped (exit code $rc)"
-  echo "    CLI log:      $DIR/logs/aiguard   (in the container: /app/logs/aiguard)"
-  echo "    The web console at $URL continues from where it stopped (Gateway Mode)."
+  setup_ended "$rc"
   exit "$rc"
 fi
 "${DX[@]}" ${KEY_ENV[@]+"${KEY_ENV[@]}"} aiguard-web python -m aiguard demo --guided ${KEY_ARG[@]+"${KEY_ARG[@]}"} \
