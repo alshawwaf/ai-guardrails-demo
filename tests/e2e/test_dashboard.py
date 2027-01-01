@@ -1,0 +1,213 @@
+"""The Dashboard in a browser, with real runs against the fake servers of tests/fakes."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime, timedelta
+
+import pytest
+
+expect = pytest.importorskip("playwright.sync_api").expect
+
+NUMBERS = ".dash:not([hidden]):not([aria-busy])"
+BOTH = {"use_guardrails": True, "use_guardrails_outbound": True, "model_provider": "openai"}
+
+
+@pytest.fixture(scope="module")
+def app(browser):
+    """An app of its own, because these tests fill the logs."""
+    from app_process import running_app
+    from saved_runs import environment
+
+    servers, settings = environment()
+    with servers, running_app(environment=settings) as running:
+        yield running
+
+
+@pytest.fixture(scope="module")
+def session_state(browser, app):
+    from browser import signed_in_state
+
+    return signed_in_state(browser, app)
+
+
+@pytest.fixture(scope="module")
+def saved(browser, app, session_state):
+    from saved_runs import seed
+
+    context = browser.new_context(storage_state=session_state)
+    yield seed(app, context.request)
+    context.close()
+
+
+def analytics(page, app, query="range=24h"):
+    return page.context.request.get(app.url + "/api/analytics?" + query).json()
+
+
+def refresh(page):
+    """What happens when the presenter comes back to the tab."""
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+
+
+# Before "saved" fills the logs: pytest keeps the order of this file.
+def test_a_fresh_install_shows_no_numbers(open_page):
+    page = open_page("/dashboard")
+    assert page.inner_text(".dash-notice .state__title") == "No runs yet"
+    assert page.get_by_role("link", name="Open the Playground").get_attribute("href") == "/playground"
+    for hidden in ("canvas", ".dash-headline", "#dashboard-times", "text=Export report"):
+        assert page.locator(hidden).first.is_visible() is False, hidden
+
+
+def test_a_demo_from_its_start_to_the_report(open_page, app, saved):
+    page = open_page("/dashboard")
+    page.click("text=Start a demo")
+    expect(page.locator(".dash-notice .state__title")).to_have_text("Ready for your demo")
+    page.wait_for_timeout(1100)  # the database keeps whole seconds
+    for body in ({"scenario": "override", **BOTH}, {"scenario": "code-help", **BOTH}):
+        assert page.context.request.post(app.url + "/api/analyze", data=body).ok
+    refresh(page)
+    expect(page.locator(".dash-headline__title")).to_have_text("1 run blocked")
+    assert page.inner_text("#dashboard-sources") == "2 Playground runs."
+    assert "1 stopped at the prompt, before the model saw it" in page.inner_text(".dash-headline")
+    assert page.locator(".dash-run").count() == 2
+
+    page.reload()  # the demo is still the chosen time
+    page.wait_for_selector(NUMBERS)
+    assert page.inner_text(".dash-times [aria-pressed=true]").startswith("Since ")
+    page.click("text=24 hours")
+    expect(page.locator(".dash-outcome h2")).to_have_text(re.compile(r"^How \d\d+ runs ended$"))
+    page.go_back()
+    expect(page.locator(".dash-outcome h2")).to_have_text("How 2 runs ended")
+
+
+def test_every_number_leads_to_as_many_runs(open_page, app, saved):
+    page = open_page("/dashboard?range=24h")
+    page.wait_for_selector(NUMBERS)
+    data = analytics(page, app)
+    shown = page.eval_on_selector_all(".dash-result", "links => links.map((a) => [a.dataset.verdict, a.getAttribute('href')])")
+    assert {verdict for verdict, _ in shown} == {name for name, runs in data["verdicts"].items() if runs}
+    for verdict, href in [*shown, *((None, a) for a in page.eval_on_selector_all(
+            ".dash-bar", "links => links.map((a) => a.getAttribute('href'))"))]:
+        listed = page.context.request.get(app.url + href.replace("/logs?", "/api/logs?")).json()["pagination"]["total_logs"]
+        if verdict:
+            assert listed == data["verdicts"][verdict], verdict
+        else:
+            assert listed in [threat["runs"] for threat in data["top_threats"]], href
+    page.click(".dash-result[data-verdict=masked]")
+    page.wait_for_selector(".logs-table:not([aria-busy]) tbody tr")
+    assert page.inner_text(".pagination > span").endswith("of %d run%s" % (
+        data["verdicts"]["masked"], "" if data["verdicts"]["masked"] == 1 else "s"))
+
+
+def test_the_runs_of_a_demo_in_logs(open_page, app, saved):
+    page = open_page("/dashboard")
+    page.click("text=Start a demo")
+    page.wait_for_timeout(1100)
+    assert page.context.request.post(app.url + "/api/analyze", data={"scenario": "code-help", **BOTH}).ok
+    refresh(page)
+    page.click(".dash-latest >> text=Open in Logs")
+    expect(page.locator(".pagination > span")).to_have_text("1 to 1 of 1 run")
+    assert page.locator("select[name=range] option:checked").inner_text().startswith("Since ")
+
+
+def test_latest_runs_have_the_verdict_of_the_server(open_page, app, saved):
+    page = open_page("/dashboard?range=24h")
+    page.wait_for_selector(NUMBERS)
+    runs = analytics(page, app)["recent_runs"]
+    assert page.eval_on_selector_all(".dash-run .pill", "all => all.map((pill) => pill.dataset.verdict)") == [
+        run["verdict"] or "unknown" for run in runs]
+    assert page.eval_on_selector_all(".dash-run a", "all => all.map((a) => a.getAttribute('href'))") == [
+        "/runs/" + run["id"] for run in runs]
+
+
+def test_benchmark_runs_are_named_but_not_counted(open_page, app, saved):
+    page = open_page("/dashboard?range=24h")
+    page.wait_for_selector(NUMBERS)
+    kinds = analytics(page, app)["kinds"]
+    assert kinds["benchmark"] == 2
+    assert "2 Benchmark runs are not counted" in page.inner_text("#dashboard-sources")
+    assert page.inner_text(".dash-outcome h2") == "How %d runs ended" % (kinds["playground"] + kinds["gateway"])
+
+
+def test_charts_have_the_same_numbers_as_a_table(open_page, app, saved):
+    page = open_page("/dashboard?range=24h")
+    page.wait_for_selector(NUMBERS)
+    data = analytics(page, app)
+    for summary in page.locator(".chart__data summary").all():
+        summary.focus()
+        page.keyboard.press("Enter")
+    cells = page.eval_on_selector_all(".dash-activity tbody tr", "rows => rows.map((row) => Number(row.cells[1].textContent))")
+    assert cells == [point["runs"] for point in data["timeline_points"] if point["runs"]]
+    measured = page.eval_on_selector_all(".dash-speed tbody tr", "rows => rows.map((row) => Number(row.cells[1].textContent))")
+    assert measured == [data["latency"]["steps"][step]["runs"] for step in ("inbound", "model", "outbound")]
+
+
+def test_a_failed_first_answer_can_be_tried_again(open_page, saved):
+    page = open_page("/settings")
+    page.watch.expected = ["500"]
+    page.route("**/api/analytics*", lambda route: route.fulfill(status=500, json={"error": "The logs could not be read"}))
+    page.goto(page.url.replace("/settings", "/dashboard"))
+    alert = page.locator(".dash-notice [role=alert]")
+    expect(alert).to_contain_text("The logs could not be read")
+    assert not page.locator(".dash").is_visible()
+    page.unroute("**/api/analytics*")
+    alert.get_by_role("button", name="Try again").click()
+    page.wait_for_selector(NUMBERS)
+
+
+def test_later_failures_keep_the_numbers_and_say_how_old_they_are(open_page, saved):
+    page = open_page("/dashboard?range=24h")
+    page.watch.expected = ["ERR_FAILED"]
+    page.wait_for_selector(NUMBERS)
+    page.route("**/api/analytics*", lambda route: route.abort())
+    refresh(page)
+    expect(page.locator("#dashboard-fresh")).to_contain_text("Not up to date since")
+    assert page.locator(".dash").is_visible()
+    page.unroute("**/api/analytics*")
+    refresh(page)
+    expect(page.locator("#dashboard-fresh")).to_contain_text("Updated")
+
+
+def test_a_refresh_keeps_the_focus(open_page, app, saved):
+    from saved_runs import add_rows
+
+    page = open_page("/dashboard?range=24h")
+    page.wait_for_selector(NUMBERS)
+    page.focus(".dash-result[data-verdict=passed]")
+    before = page.inner_text(".dash-outcome h2")
+    add_rows(app, [{"prompt": "one more", "timestamp": datetime.now() - timedelta(seconds=5)}])
+    refresh(page)
+    expect(page.locator(".dash-outcome h2")).not_to_have_text(before)
+    expect(page.locator(".dash-result[data-verdict=passed]")).to_be_focused()
+
+
+def test_the_charts_follow_presentation_mode(open_page, saved):
+    page = open_page("/dashboard?range=24h", reduced_motion="reduce")
+    page.wait_for_selector(NUMBERS)
+    page.click("#present-toggle")
+    page.wait_for_timeout(300)
+    assert page.evaluate("Chart.getChart(document.querySelector('.dash-activity canvas')).scales.x.ctx.font").startswith("16.25px")
+
+
+def test_the_report_fits_the_paper(open_page, saved):
+    page = open_page("/dashboard?range=24h", color_scheme="dark")
+    page.wait_for_selector(NUMBERS)
+    page.evaluate("""() => window.addEventListener("beforeprint", () => {
+        const chart = document.querySelector(".dash-activity canvas").getBoundingClientRect();
+        window.seen = { title: document.title, theme: document.documentElement.dataset.theme, chart: chart.width,
+                        box: document.querySelector(".dash-activity .chart__box").clientWidth };
+    })""")
+    assert page.pdf(prefer_css_page_size=True).startswith(b"%PDF")
+    seen = page.evaluate("window.seen")
+    assert seen["title"].startswith("AI Guardrails report, ") and seen["theme"] == "light"
+    assert abs(seen["chart"] - seen["box"]) <= 1 and seen["box"] <= 700
+    assert page.title().startswith("Dashboard") and not page.locator(".is-printing").count()
+
+
+@pytest.mark.parametrize("width", [390, 800, 1366, 1920])
+def test_the_page_fits_the_screen(open_page, saved, width):
+    page = open_page("/dashboard?range=30d", viewport={"width": width, "height": 800})
+    page.wait_for_selector(NUMBERS)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.evaluate("document.documentElement.dataset.present = ''")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

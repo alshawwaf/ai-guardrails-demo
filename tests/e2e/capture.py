@@ -20,7 +20,7 @@ from pathlib import Path
 
 from app_process import running_app
 from browser import launch, sign_in, signed_in_state
-from saved_runs import environment, seed
+from saved_runs import DEMO_ID, add_rows, delete_rows, demo_rows, environment, seed
 
 
 def _wrong_password(page, app):
@@ -71,6 +71,26 @@ def _ask_before_deleting(page, app):
     page.wait_for_selector(".dialog--sm")
 
 
+def _run_a_demo(page, app):
+    """The runs of one demo, and the page as its presenter sees it afterwards."""
+    add_rows(app, demo_rows())
+    page.evaluate("""() => {
+        const start = new Date(Date.now() - 25 * 60000).toISOString();
+        localStorage.setItem("dashboard_demo_start", start);
+    }""")
+    page.goto(app.url + "/dashboard")
+    page.wait_for_selector(".dash:not([hidden]) canvas")
+
+
+def _start_a_demo(page, app):
+    page.click("text=Start a demo")
+    page.wait_for_selector("text=Ready for your demo")
+
+
+def _delete_demo(page, app):
+    delete_rows(app, DEMO_ID)
+
+
 # name: (path, signed in, what to do before the picture, what to do after it)
 VIEWS = {
     "login": ("/login", False, None, None),
@@ -86,12 +106,14 @@ VIEWS = {
     "gateway": ("/gateway/", True, None, None),
     "benchmarking": ("/benchmarking", True, None, None),
     "dashboard": ("/dashboard", True, None, None),
+    "dashboard-demo": ("/dashboard", True, _run_a_demo, _delete_demo),
+    "dashboard-start": ("/dashboard", True, _start_a_demo, None),
     "logs": ("/logs", True, None, None),
     "logs-filtered": ("/logs?verdict=blocked,masked&range=24h", True, None, None),
     "logs-quick-view": ("/logs", True, _open_quick_view, None),
     "logs-delete": ("/logs?verdict=blocked&range=24h", True, _ask_before_deleting, None),
 }
-NEED_RUNS = {"logs-filtered", "logs-quick-view", "logs-delete"}
+NEED_RUNS = {"dashboard-demo", "dashboard-start", "logs-filtered", "logs-quick-view", "logs-delete"}
 
 
 def parse_size(text):
