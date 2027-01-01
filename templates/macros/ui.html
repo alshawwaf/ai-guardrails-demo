@@ -42,3 +42,8 @@
 <span class="pill tone-{{ tone }}" data-state="{{ state }}">{{ icon(name) }}{{ text or label }}</span>
 {%- endif -%}
 {%- endmacro %}
+
+{#- What a page shows until its script has the data. The same as loadingState() in js/components/state.js. -#}
+{% macro loading(text) -%}
+<div class="state" role="status"><span class="spinner spinner--lg" aria-hidden="true"></span><p>{{ text }}</p></div>
+{%- endmacro %}

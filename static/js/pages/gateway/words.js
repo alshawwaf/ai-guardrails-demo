@@ -1,7 +1,7 @@
 // What the pages say about checks, plans, installations and results. Only functions from data to
 // words, so that tests can read them. Rule: never more certain than the data.
 
-import { plural } from "../../core/format.js";
+import { formatMoment, formatWhen, plural } from "../../core/format.js";
 
 const WAITING = "pending";
 
@@ -17,10 +17,9 @@ export const isSystemData = (domain) => /^\s*system data\s*$/i.test(domain || ""
 
 /** "14:03:20", with the date in front when it was not today. */
 export function clockTime(value, now = new Date()) {
-  const time = value ? new Date(value) : null;
-  if (!time || Number.isNaN(time.getTime())) return value ? String(value) : "";
-  const clock = time.toLocaleTimeString([], { hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  return time.toDateString() === now.toDateString() ? clock : `${time.toLocaleDateString()} ${clock}`;
+  const time = new Date(value || NaN);
+  if (Number.isNaN(time.getTime())) return String(value || "");
+  return time.toDateString() === now.toDateString() ? formatWhen(time, now) : formatMoment(time);
 }
 
 /** The engine writes times of the management server as 2026-12-31T10:05+0000. */

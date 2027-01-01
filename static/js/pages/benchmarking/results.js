@@ -174,11 +174,3 @@ export function scannersText(models) {
   }
   return { tone: null, text: `${on.length} of ${models.length} scanners on${on.length ? `: ${on.map((m) => m.scanner.toLowerCase()).join(", ")}` : ""}.` };
 }
-
-export function formatWhen(iso) {
-  const date = new Date(iso);
-  if (!iso || Number.isNaN(date.getTime())) return "–";
-  // A run of an earlier year must not look like one of this year.
-  const year = date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" };
-  return date.toLocaleString("en-GB", { day: "numeric", month: "short", ...year, hour: "2-digit", minute: "2-digit" });
-}

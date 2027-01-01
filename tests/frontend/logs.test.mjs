@@ -3,7 +3,8 @@ import { test } from "node:test";
 
 import { detectorInfo } from "../../static/js/domain/detectors.js";
 import { fileNameOf } from "../../static/js/core/download.js";
-import { formatWhen, kindLabel, runUrl, verdictText } from "../../static/js/domain/runs.js";
+import { formatWhen } from "../../static/js/core/format.js";
+import { kindLabel, runUrl, verdictText } from "../../static/js/domain/runs.js";
 import { VERDICT_IDS } from "../../static/js/domain/verdicts.js";
 import { describeKinds } from "../../static/js/pages/logs/deletion.js";
 import { delivery, findings, maskedPrompt, timing, vendorLook } from "../../static/js/pages/logs/details.js";

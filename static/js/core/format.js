@@ -20,3 +20,23 @@ export function shorten(text, max) {
   const chars = Array.from(text === null || text === undefined ? "" : String(text));
   return chars.length > max ? `${chars.slice(0, max - 1).join("").trimEnd()}…` : chars.join("");
 }
+
+const two = (number) => String(number).padStart(2, "0");
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "14:03:22" today, "12 Jan, 14:03" before that, with the year when it is another one. */
+export function formatWhen(moment, now = new Date()) {
+  const date = new Date(moment);
+  if (!moment || Number.isNaN(date.getTime())) return MISSING;
+  const clock = `${two(date.getHours())}:${two(date.getMinutes())}`;
+  if (date.toDateString() === now.toDateString()) return `${clock}:${two(date.getSeconds())}`;
+  const year = date.getFullYear() === now.getFullYear() ? "" : ` ${date.getFullYear()}`;
+  return `${date.getDate()} ${MONTHS[date.getMonth()]}${year}, ${clock}`;
+}
+
+/** Day and time in full, for a tooltip or a list of facts. */
+export function formatMoment(moment) {
+  const date = new Date(moment);
+  if (!moment || Number.isNaN(date.getTime())) return MISSING;
+  return `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}, ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
+}

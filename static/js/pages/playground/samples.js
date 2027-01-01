@@ -33,7 +33,7 @@ export function createSamples({ secrets, onChosen, onBusy, onList, onOpen }) {
       }
       if (mine === wanted) onList(draw(scenario), scenario);
     } catch (error) {
-      if (mine === wanted && !isSignedOut(error)) onList(errorState("The samples could not be loaded", error.message, back), scenario);
+      if (mine === wanted && !isSignedOut(error)) onList(errorState("Could not load the samples", error.message, back), scenario);
     }
   };
 
@@ -45,7 +45,7 @@ export function createSamples({ secrets, onChosen, onBusy, onList, onOpen }) {
       const full = await loadSample(sample.id);
       if (mine === wanted) onOpen(VIEWS[full.kind](full, secrets), { title: full.title, back });
     } catch (error) {
-      if (mine === wanted && !isSignedOut(error)) onOpen(errorState("The sample could not be loaded", error.message, () => open(sample)), { title: sample.title, back });
+      if (mine === wanted && !isSignedOut(error)) onOpen(errorState("Could not load the sample", error.message, () => open(sample)), { title: sample.title, back });
     }
   };
 

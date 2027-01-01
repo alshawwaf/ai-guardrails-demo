@@ -2,10 +2,10 @@
 
 import { icon } from "../../components/icons.js";
 import { append, el, qs, uniqueId } from "../../core/dom.js";
-import { formatCount } from "../../core/format.js";
+import { formatCount, formatWhen } from "../../core/format.js";
 import { detectorInfo } from "../../domain/detectors.js";
 import { providerLabel } from "../../domain/providers.js";
-import { KIND_IDS, formatWhen, kindLabel } from "../../domain/runs.js";
+import { KIND_IDS, kindLabel } from "../../domain/runs.js";
 import { verdictInfo } from "../../domain/verdicts.js";
 import { NO_FILTERS, RESULT_IDS, TIME_SPANS, isFiltered } from "./query.js";
 

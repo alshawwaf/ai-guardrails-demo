@@ -96,5 +96,5 @@ const VENDOR_STATES = {
   failed: { label: "Failed", tone: "warn", icon: "error", failed: true },
 };
 
-/** How the state of a product in a benchmark is shown. */
+/** How the state of a vendor in a benchmark is shown. */
 export const vendorLook = (state) => VENDOR_STATES[state] || { label: "Unknown", tone: "warn", icon: "help", failed: true };

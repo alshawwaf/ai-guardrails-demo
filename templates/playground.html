@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "macros/ui.html" import loading %}
 {% block title %}Playground{% endblock %}
 {% block page %}playground{% endblock %}
 {% block head_styles %}
@@ -9,10 +10,6 @@
 
 {#- The sections are filled by js/pages/playground.js from the API. Their order here is the order
     for the keyboard and for a small screen. -#}
-{% macro loading(text) -%}
-<div class="state" role="status"><span class="spinner spinner--lg" aria-hidden="true"></span><p>{{ text }}</p></div>
-{%- endmacro %}
-
 {% block content %}
 <div class="playground">
   <div class="playground__title">

@@ -3,8 +3,7 @@
 import { icon } from "../../components/icons.js";
 import { callout, detectorTag } from "../../components/status.js";
 import { el, setBusy } from "../../core/dom.js";
-import { formatMs } from "../../core/format.js";
-import { formatWhen } from "../../domain/runs.js";
+import { formatMs, formatWhen } from "../../core/format.js";
 import { nextStep, splitMessage, testText } from "./words.js";
 
 /**

@@ -4,9 +4,9 @@ import { createDataTable } from "../../components/data-table.js";
 import { icon } from "../../components/icons.js";
 import { detectorTag, verdictBadge } from "../../components/status.js";
 import { el, qsa } from "../../core/dom.js";
-import { formatMs, shorten } from "../../core/format.js";
+import { formatMoment, formatMs, formatWhen, shorten } from "../../core/format.js";
 import { providerLabel } from "../../domain/providers.js";
-import { formatMoment, formatWhen, kindLabel, runUrl } from "../../domain/runs.js";
+import { kindLabel, runUrl } from "../../domain/runs.js";
 
 const TAGS_SHOWN = 2;
 // The first click on a column: the newest and the slowest first, words from A to Z.

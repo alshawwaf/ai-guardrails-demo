@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "macros/ui.html" import loading %}
 {% block title %}Run{% endblock %}
 {% block page %}run{% endblock %}
 {% block head_styles %}
@@ -11,6 +12,6 @@
 {% block content %}
 <article class="run" id="run" data-run="{{ run_id }}"{% if other_side %} data-other-side="{{ other_side }}"{% endif %}>
   <h1>Run</h1>
-  <div class="state" role="status"><span class="spinner spinner--lg" aria-hidden="true"></span><p>Loading the run</p></div>
+  {{ loading("Loading the run") }}
 </article>
 {% endblock %}

@@ -34,7 +34,7 @@ export async function init() {
       if (isSignedOut(error)) return;
       if (!(error instanceof ApiError)) console.error(error); // a mistake in the page itself
       place("library").replaceChildren();
-      composerRoot.replaceChildren(errorState("The playground could not be loaded", error.message, start));
+      composerRoot.replaceChildren(errorState("Could not load the Playground", error.message, start));
     }
   };
   await start();

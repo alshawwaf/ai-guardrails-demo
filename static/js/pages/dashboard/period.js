@@ -3,7 +3,7 @@
 // the demo is kept in this browser.
 
 import { readPref, writePref } from "../../core/store.js";
-import { formatWhen } from "../../domain/runs.js";
+import { formatWhen } from "../../core/format.js";
 import { readMoment } from "../logs/query.js";
 
 export const RANGES = Object.freeze({ "1h": "1 hour", "24h": "24 hours", "7d": "7 days", "30d": "30 days" });

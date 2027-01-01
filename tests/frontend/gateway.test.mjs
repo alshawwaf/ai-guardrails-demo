@@ -163,6 +163,13 @@ test("midnight is 00, not 24", () => {
   assert.match(words.clockTime(midnight.toISOString(), midnight), /^00.05.09$/);
 });
 
+test("times are written as on the other pages, with seconds to find them in a log", () => {
+  const now = new Date(2026, 4, 5, 15, 0, 0);
+  assert.equal(words.clockTime(new Date(2026, 4, 4, 9, 3, 7).toISOString(), now), "4 May 2026, 09:03:07");
+  assert.equal(words.clockTime("", now), "");
+  assert.equal(words.clockTime("no time", now), "no time");
+});
+
 test("a change that never answers ends as not known, not as a button that spins for ever", async () => {
   const limit = AbortSignal.timeout;
   AbortSignal.timeout = () => limit.call(AbortSignal, 5);

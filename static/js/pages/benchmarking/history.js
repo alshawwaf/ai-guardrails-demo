@@ -7,9 +7,9 @@ import { pill } from "../../components/status.js";
 import { toast } from "../../components/toast.js";
 import { api, isSignedOut } from "../../core/api.js";
 import { el, qs } from "../../core/dom.js";
-import { plural, shorten } from "../../core/format.js";
+import { formatWhen, plural, shorten } from "../../core/format.js";
 import { latestOnly } from "../../core/poll.js";
-import { EXPECTED, formatWhen, reportedInfo, RESULT_IDS, resultInfo } from "./results.js";
+import { EXPECTED, reportedInfo, RESULT_IDS, resultInfo } from "./results.js";
 
 const PER_PAGE = 10;
 const COLUMNS = [["guardrails", "Check Point AI Guardrails"], ["azure", "Azure AI Content Safety"], ["llmguard", "LLM Guard"]];
@@ -57,7 +57,7 @@ export function createHistory({ onOpen, onCleared }) {
     onOpen: (entry) => onOpen(entry.id),
     empty: { title: "No comparison yet", text: "Compare a text or run the library. The result is kept here." },
     columns: [
-      { key: "started_at", label: "When", size: "fit", render: (entry) => formatWhen(entry.started_at) },
+      { key: "started_at", label: "Time", size: "fit", render: (entry) => formatWhen(entry.started_at) },
       { key: "input", label: "Input", size: "wide", opens: true, render: inputCell },
       ...COLUMNS.map(([id, label]) => ({ key: id, label, render: (entry) => el("div", {}, el("span", { class: "history__vendor" }, label), resultCell(entry, id)) })),
     ],

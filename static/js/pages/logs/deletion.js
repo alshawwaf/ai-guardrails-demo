@@ -5,8 +5,8 @@ import { toast } from "../../components/toast.js";
 import { api, isSignedOut } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { withinTime } from "../../core/patience.js";
-import { formatCount, plural, shorten } from "../../core/format.js";
-import { formatMoment, kindLabel } from "../../domain/runs.js";
+import { formatCount, formatMoment, plural, shorten } from "../../core/format.js";
+import { kindLabel } from "../../domain/runs.js";
 import { describeFilters, filterParams, isFiltered } from "./query.js";
 
 const WHAT_GOES = "The prompts, the replies and the recorded requests are deleted from this server. The Dashboard and the Benchmark page no longer count these runs. This cannot be undone.";

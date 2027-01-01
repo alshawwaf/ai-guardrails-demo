@@ -2,9 +2,9 @@
 
 import { detectorTag, verdictBadge } from "../../components/status.js";
 import { el } from "../../core/dom.js";
-import { formatMs, shorten } from "../../core/format.js";
+import { formatMoment, formatMs, formatWhen, shorten } from "../../core/format.js";
 import { providerLabel } from "../../domain/providers.js";
-import { formatMoment, formatWhen, kindLabel, runUrl } from "../../domain/runs.js";
+import { kindLabel, runUrl } from "../../domain/runs.js";
 import { logsUrl } from "./links.js";
 
 const TAGS_SHOWN = 2;

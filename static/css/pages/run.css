@@ -13,7 +13,7 @@
   .run__sides { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); }
   .run__part { font-size: var(--fs-lg); }
   .run__input { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
-  .run__products th[scope="row"] { color: var(--text); font-weight: 600; text-align: left; }
+  .run__vendors th[scope="row"] { color: var(--text); font-weight: 600; text-align: left; }
 
   @media (max-width: 640px) {
     .run__body { padding: var(--sp-4); }

@@ -1,9 +1,10 @@
 // What the page asks for: the filters, the order and the page. All of it is in the address, so
 // a filtered view survives a reload and can be sent to somebody.
 
+import { formatWhen } from "../../core/format.js";
 import { providerLabel } from "../../domain/providers.js";
 import { detectorInfo } from "../../domain/detectors.js";
-import { KIND_IDS, formatWhen, kindLabel } from "../../domain/runs.js";
+import { KIND_IDS, kindLabel } from "../../domain/runs.js";
 import { VERDICT_IDS, verdictInfo } from "../../domain/verdicts.js";
 
 export const RESULT_IDS = [...VERDICT_IDS, "unknown"];

@@ -94,7 +94,7 @@ export async function init() {
     } catch (error) {
       if (isSignedOut(error)) return;
       if (!(error instanceof ApiError)) console.error(error);
-      root.replaceChildren(el("h1", {}, "Run"), errorState("The run could not be loaded", error.message, () => {
+      root.replaceChildren(el("h1", {}, "Run"), errorState("Could not load the run", error.message, () => {
         root.replaceChildren(...loading);
         draw();
       }));

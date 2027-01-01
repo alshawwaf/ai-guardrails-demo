@@ -7,11 +7,11 @@ import { errorState, loadingState } from "../../components/state.js";
 import { callout, detectorTag, pill, verdictPanel } from "../../components/status.js";
 import { api, isSignedOut } from "../../core/api.js";
 import { el } from "../../core/dom.js";
-import { formatMs } from "../../core/format.js";
+import { formatMoment, formatMs } from "../../core/format.js";
 import { withinTime } from "../../core/patience.js";
 import { latestOnly } from "../../core/poll.js";
 import { providerLabel } from "../../domain/providers.js";
-import { formatMoment, kindLabel, runUrl, verdictText } from "../../domain/runs.js";
+import { kindLabel, runUrl, verdictText } from "../../domain/runs.js";
 import { delivery, findings, maskedPrompt, timing, vendorLook } from "./details.js";
 
 const BESIDE_THE_TABLE = "(min-width: 900px)";
@@ -90,7 +90,7 @@ const textBox = (segments) => el("div", { class: "code run-panel__text", tabinde
   segments.map((part) => (part.masked ? el("mark", {}, part.text) : part.text)));
 
 function runDetails(run) {
-  const isBenchmark = run.kind === "benchmark"; // each product has its own findings, and nobody gets a reply
+  const isBenchmark = run.kind === "benchmark"; // each vendor has its own findings, and nobody gets a reply
   const found = isBenchmark ? [] : findings(run);
   const stages = timing(run);
   const masked = maskedPrompt(run);
@@ -117,7 +117,7 @@ function runDetails(run) {
 function facts(run) {
   const scenario = run.trace?.walkthrough?.title || run.trace?.scenario?.title;
   const rows = [
-    ["When", formatMoment(run.created_at)],
+    ["Time", formatMoment(run.created_at)],
     ["Source", kindLabel(run.kind)],
     scenario && ["Scenario", scenario],
     (run.model || run.provider) && ["Model", [run.model, run.provider && providerLabel(run.provider)].filter(Boolean).join(", ")],

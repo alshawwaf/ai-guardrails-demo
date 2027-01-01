@@ -1,7 +1,7 @@
 // What the page of one run says about it, as plain data. No DOM in here.
 
-import { formatMs, plural, shorten } from "../../core/format.js";
-import { formatMoment, kindLabel } from "../../domain/runs.js";
+import { formatMoment, formatMs, plural, shorten } from "../../core/format.js";
+import { kindLabel } from "../../domain/runs.js";
 import { providerLabel } from "../../domain/providers.js";
 import { listWords, stageOf } from "../../components/trace/words.js";
 
@@ -61,7 +61,7 @@ export function factsOf(run) {
 }
 
 const NO_TRACE = {
-  benchmark: "A benchmark sends one text to several products and compares what they say. There is no path from a user to a model in it.",
+  benchmark: "A benchmark sends one text to several vendors and compares what they say. There is no path from a user to a model in it.",
   gateway: "In Gateway Mode the security gateway scans the traffic itself. It tells this app the result, not the steps.",
 };
 

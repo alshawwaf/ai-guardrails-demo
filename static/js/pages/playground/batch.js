@@ -171,7 +171,7 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
       view = createRunView(run.trace);
       place.replaceChildren(view.element);
     } catch (error) {
-      if (!isSignedOut(error)) place.replaceChildren(errorState("The run could not be loaded", error.message, () => open(item)));
+      if (!isSignedOut(error)) place.replaceChildren(errorState("Could not load the run", error.message, () => open(item)));
     }
   };
 
@@ -227,7 +227,7 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
       if (newest && newest.id !== batch?.id) take(await loadBatch(newest.id));
       isLooked = true;
     } catch (error) {
-      if (!isSignedOut(error)) message.replaceChildren(errorState("The last results could not be read", error.message, look));
+      if (!isSignedOut(error)) message.replaceChildren(errorState("Could not load the last results", error.message, look));
     }
   };
 

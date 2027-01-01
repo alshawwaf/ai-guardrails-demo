@@ -5,12 +5,12 @@ import { callout } from "../../components/status.js";
 import { toast } from "../../components/toast.js";
 import { api, ApiError, isSignedOut } from "../../core/api.js";
 import { announce, el, qs, setBusy } from "../../core/dom.js";
-import { plural } from "../../core/format.js";
+import { formatWhen, plural } from "../../core/format.js";
 import { poll } from "../../core/poll.js";
 import { aboutKind, conversation, expectPill } from "./compose.js";
 import { createComparison } from "./comparison.js";
 import { createMatrix } from "./matrix.js";
-import { formatWhen, headline } from "./results.js";
+import { headline } from "./results.js";
 
 const ASK_EVERY = 700;
 
