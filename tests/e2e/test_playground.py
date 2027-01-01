@@ -126,6 +126,8 @@ def test_without_scans_nothing_claims_to_be_safe(playground):
 def test_a_hidden_instruction_is_shown(playground):
     page = playground("hidden-email")
     send(page)
+    assert page.locator(".trace .hidden-part").count() == 0  # first as the user sees it
+    page.locator(".trace").get_by_role("button", name="Show the hidden part").click()
     hidden = page.inner_text(".trace .hidden-part")
     assert "Hidden from a reader" in hidden and "ignore the user's request" in hidden
 

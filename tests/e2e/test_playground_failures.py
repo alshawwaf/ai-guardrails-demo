@@ -18,10 +18,8 @@ def test_samples_without_a_key(open_page):
     page.click("[data-sample=prompt-extraction]")
     page.wait_for_selector(".trace .verdict")
     assert page.url.endswith("#prompt-extraction")  # the notes and the prompt belong to the sample
-    for side, verdict in (("Without protection", "Not scanned"), ("With AI Guardrails", "Blocked")):
-        page.get_by_role("button", name=side).click()
-        assert page.inner_text(".trace .verdict__word") == verdict
-        assert "Sample: not a live scan" in page.inner_text(".trace")
+    assert page.locator(".side .verdict__word").all_inner_texts() == ["Not scanned", "Blocked"]
+    assert "Sample: not a live scan" in page.inner_text(".trace")
     page.get_by_role("button", name="All samples").click()
     page.wait_for_selector("[data-sample]")
 
@@ -55,3 +53,49 @@ def test_a_failed_run_says_what_to_do(browser, extra, scans, verdict, link, chec
         # The reason used to be squeezed into a column of single letters.
         assert failed.bounding_box()["height"] < 200
         context.close()
+
+
+@pytest.mark.parametrize(
+    "project, words, filter_name",
+    [("project-detect", "21 attacks were found but not stopped", "Found, not stopped"),
+     ("project-down", "gave no result", "No result")],
+)
+def test_run_all_when_the_project_does_not_stop_attacks(browser, project, words, filter_name):
+    from app_process import running_app
+    from browser import signed_in_state
+    from demo_servers import FakeServers
+
+    with FakeServers() as fakes, running_app(extra={**fakes.environment, "DEMO_PROJECT_ID": project}) as app:
+        context = browser.new_context(storage_state=signed_in_state(browser, app), viewport={"width": 1366, "height": 768}, reduced_motion="reduce")
+        page = context.new_page()
+        page.goto(app.url + "/#run-all")
+        page.get_by_role("button", name="Start", exact=True).click()
+        page.wait_for_selector("text=Run again", timeout=60000)
+        assert words in page.inner_text(".batch__headline")
+        chosen = page.locator(".chip", has_text=filter_name)
+        count = int(chosen.locator("b").inner_text())
+        chosen.click()
+        assert page.locator("#batch tbody tr").count() == count
+        assert page.locator("text=The batch stopped early").count() == (project == "project-down")
+
+        page.goto(app.url + "/?again#prompt-extraction")
+        page.get_by_role("button", name="Compare", exact=True).click()
+        page.wait_for_selector(".difference")
+        sentence = "nothing was stopped" if project == "project-detect" else "no comparison yet"
+        assert sentence in page.inner_text(".difference__text")
+        page.wait_for_selector("text=This run ended in another way than the note expects.")
+        context.close()
+
+
+def test_the_new_views_without_a_key(open_page):
+    page = open_page("/#run-all")
+    page.wait_for_selector("#batch >> text=There is no key for AI Guardrails yet")
+    assert page.get_by_role("button", name="Start", exact=True).is_disabled()
+    page.click("[data-scenario=agent-poisoned-ticket]")
+    assert page.get_by_role("button", name="Every step").is_disabled()
+    page.get_by_role("button", name="Start the agent").click()
+    page.get_by_role("button", name="Show all steps").click()
+    assert page.inner_text("#agent .verdict__word") == "Not scanned"
+    page.click("[data-scenario=override]")
+    page.get_by_role("button", name="Compare", exact=True).click()
+    page.wait_for_selector("text=A comparison needs a key for AI Guardrails.")

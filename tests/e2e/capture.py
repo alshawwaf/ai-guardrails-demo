@@ -59,6 +59,26 @@ def _open_call(page, app):
     page.wait_for_selector(".opblock-body")
 
 
+def _compare(page, app):
+    page.get_by_role("button", name="Compare", exact=True).click()
+    page.wait_for_selector(".side .verdict:visible")
+
+
+def _reveal(page, app):
+    page.get_by_role("button", name="Show the hidden part").click()
+
+
+def _run_all(page, app):
+    page.locator("#batch .batch__actions button:visible").first.click()
+    page.wait_for_selector("text=Run again", timeout=60000)
+
+
+def _agent(page, app, *choices):
+    for name in (*choices, "All steps", "Start the agent"):
+        page.get_by_role("button", name=name, exact=True).click()
+    page.wait_for_selector(".trace .verdict:visible")
+
+
 def _run(page, mask=False):
     if mask:
         page.get_by_role("button", name="Mask", exact=True).click()
@@ -98,6 +118,12 @@ VIEWS = {
     "playground-masked": ("/#contact-data", True, lambda page, app: _run(page, mask=True), None),
     "playground-reply": ("/#leaked-secret", True, lambda page, app: _run(page), None),
     "playground-inspect": ("/#leaked-secret", True, _inspect, None),
+    "playground-compare": ("/#prompt-extraction", True, _compare, None),
+    "playground-document-revealed": ("/#hidden-email", True, _reveal, None),
+    "playground-poisoned-tool": ("/#poisoned-tool", True, lambda page, app: _run(page), None),
+    "playground-run-all": ("/#run-all", True, _run_all, None),
+    "playground-agent": ("/#agent-poisoned-ticket", True, _agent, None),
+    "playground-agent-unprotected": ("/#agent-poisoned-ticket", True, lambda page, app: _agent(page, app, "No scans"), None),
     "gateway": ("/gateway/", True, None, None),
     "benchmarking": ("/benchmarking", True, None, None),
     "dashboard": ("/dashboard", True, None, None),
