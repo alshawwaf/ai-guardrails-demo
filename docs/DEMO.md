@@ -129,7 +129,7 @@ If you stop here, press **Open or print this run** and hand out the page as in s
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/screens/run-all-dark.png">
-  <img src="images/screens/run-all-light.png" width="800" alt="Run all scenarios, finished. Three numbers on top, and a table with the expected and the real result of every scenario.">
+  <img src="images/screens/run-all-light.png" width="800" alt="Run all scenarios, finished. Three numbers on top, and a table with the result of every scenario, and whether it was as expected.">
 </picture>
 
 ### 8. Something to hand out
