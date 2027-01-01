@@ -13,6 +13,3 @@ python-dotenv
 cryptography>=50
 gunicorn
 redis
-google-genai
-azure-ai-contentsafety
-azure-core
