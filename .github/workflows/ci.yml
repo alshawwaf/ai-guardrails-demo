@@ -81,21 +81,28 @@ jobs:
         token: ${{ secrets.CODECOV_TOKEN }}
         fail_ci_if_error: false
 
-  # The sign-in limit counts by client address. Behind the bundled nginx the app
-  # must trust exactly one proxy and its port must be on loopback only; without
-  # nginx it must trust none. Checks the files and what Docker Compose resolves.
+  # The rules that keep a deployment safe (see the top of the script), on the files
+  # and on what Docker Compose makes of them.
   deploy-config:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
 
-    - name: Check reverse proxy, client address and port settings
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Check the Docker, Compose and nginx files
       run: |
+        python -m pip install PyYAML
         docker compose version
-        docker compose config --format json > "$RUNNER_TEMP/base.json"
+        docker compose -f docker-compose.yml config --format json > "$RUNNER_TEMP/base.json"
+        docker compose config --format json > "$RUNNER_TEMP/local.json"
         docker compose -f docker-compose.yml -f docker-compose.prod.yml config --format json > "$RUNNER_TEMP/prod.json"
-        python3 scripts/check_deploy_config.py --self-test \
-          --base-json "$RUNNER_TEMP/base.json" --prod-json "$RUNNER_TEMP/prod.json"
+        docker compose -f docker-compose.dev.yml config --quiet
+        docker compose --profile debug config --quiet
+        python scripts/check_deploy_config.py --self-test --base-json "$RUNNER_TEMP/base.json" \
+          --local-json "$RUNNER_TEMP/local.json" --prod-json "$RUNNER_TEMP/prod.json"
 
   security:
     runs-on: ubuntu-latest
