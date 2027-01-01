@@ -49,12 +49,30 @@ def test_a_comparison_has_two_columns_in_presentation_mode(laptop):
     page.wait_for_selector(".side .verdict")
     left, right = [side.bounding_box() for side in page.locator(".side").all()]
     assert left["y"] == right["y"] and left["x"] + left["width"] <= right["x"]
-    # Neither a name nor a state of one stage lies over its neighbour
-    assert page.evaluate("""() => [...document.querySelectorAll(".side .gp-pipe")].flatMap((path) =>
+    assert stages_that_overlap(page) == 0
+
+
+def test_the_playground_fits_a_window_of_1200_pixels(laptop):
+    page = laptop("prompt-extraction", False)
+    page.set_viewport_size({"width": 1200, "height": HEIGHT})
+    button(page, "Compare").click()
+    page.wait_for_selector(".side .verdict")
+    page.wait_for_selector("[data-check=guard][data-state=ready]")
+    assert stages_that_overlap(page) == 0
+    # Name, state and button of a check in one line
+    for check in ("guard", "model"):
+        parts = page.locator(f"[data-check={check}] :is(.ready__name, .pill, .btn)").all()
+        middles = [place["y"] + place["height"] / 2 for place in (part.bounding_box() for part in parts)]
+        assert len(middles) == 3 and max(middles) - min(middles) < 6, check
+
+
+def stages_that_overlap(page):
+    """How many names or states of a stage lie over or touch the one before."""
+    return page.evaluate("""() => [...document.querySelectorAll(".side .gp-pipe")].flatMap((path) =>
       [".gp-name", ".gp-badge"].flatMap((part) => {
         const boxes = [...path.querySelectorAll(part)].map((node) => (node.querySelector(".pill") ?? node).getBoundingClientRect());
         return boxes.slice(1).filter((box, index) => box.left < boxes[index].right - 1);
-      })).length""") == 0
+      })).length""")
 
 
 def test_the_readiness_strip_keeps_its_height(laptop):

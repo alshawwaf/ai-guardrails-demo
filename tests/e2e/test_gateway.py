@@ -101,6 +101,13 @@ def test_without_a_connection_each_step_says_what_it_needs(gateway_page, lab, st
     assert page.locator("main").get_by_text("Loading").count() == 0
 
 
+def test_the_name_of_a_gateway_stays_in_one_line(gateway_page, lab):
+    page = gateway_page()
+    page.set_viewport_size({"width": 1200, "height": 800})
+    gateway_lab.connect(page, lab)
+    assert page.locator("[data-gw=gateways-body] tbody th").first.evaluate("(cell) => { const r = document.createRange(); r.selectNodeContents(cell); return new Set([...r.getClientRects()].map((b) => b.top)).size; }") == 1
+
+
 def test_opening_the_demo_contacts_nobody(gateway_page, lab):
     page = gateway_page()
     gateway_lab.connect(page, lab)

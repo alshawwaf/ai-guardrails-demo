@@ -153,6 +153,7 @@
   .gw-change__body ol { padding-left: 1.3em; }
   .gw-change__title { font-size: var(--fs-md); }
   .gw-values { margin-top: var(--sp-1); border: 1px solid var(--border); border-radius: var(--radius-1); }
+  [data-gw="gateways-body"] tbody th { white-space: nowrap; }
   .gw-values .table th,
   .gw-values .table td { padding: var(--sp-2) var(--sp-3); }
   .gw-values .table tbody th { color: var(--text-muted); font-weight: 500; }

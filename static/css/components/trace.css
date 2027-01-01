@@ -133,8 +133,8 @@
     /* The same part has the same height on both sides */
     .side { display: grid; grid-row: span 6; row-gap: var(--sp-3); grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; }
   }
-  /* Presentation mode on a laptop: five stages have to fit into some 380 px */
-  @container trace (min-width: 736px) and (max-width: 46rem) {
+  /* Presentation mode on a laptop, and a window of some 1200 px: five stages have to fit into some 380 px */
+  @container trace (min-width: 736px) and ((max-width: 46rem) or (max-width: 832px)) {
     .side { padding-inline: var(--sp-3); }
     .gp--compact :is(.gp-name, .pill) { font-size: 0.6875rem; }
     .gp--compact .pill .icon { display: none; }

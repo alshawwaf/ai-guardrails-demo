@@ -36,7 +36,7 @@
   .ready__name { font-size: var(--fs-sm); font-weight: 600; }
   .ready__whole { white-space: nowrap; }
   .ready__text { grid-column: 1 / -1; color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.4; overflow-wrap: anywhere; }
-  .ready__actions { display: flex; grid-area: 1 / 2; align-self: start; gap: var(--sp-2); }
+  .ready__actions { display: flex; flex-wrap: wrap; grid-area: 1 / 2; align-self: start; gap: var(--sp-2); }
   .ready__actions:empty { display: none; }
   .ready__actions .btn { white-space: nowrap; }
   .ready__actions .btn--sm { min-height: 1.75rem; }
@@ -137,6 +137,10 @@
   .model__foot > .link-button { margin-left: auto; }
   .model__message { min-width: 0; color: var(--text-muted); overflow-wrap: anywhere; }
 
+  /* Room for the longest name, state and button in one line */
+  @media (min-width: 900px) and (max-width: 1299px) {
+    .ready__list { grid-template-columns: minmax(0, 1.28fr) minmax(0, 0.95fr) minmax(0, 1.15fr); }
+  }
   @media (max-width: 899px) {
     .ready__list { grid-template-columns: minmax(0, 1fr); }
     .ready__item + .ready__item { border-left: 0; border-top: 1px solid var(--border); }
