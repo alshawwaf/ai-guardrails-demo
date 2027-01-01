@@ -1,0 +1,139 @@
+"""scripts/migrate_to_volumes.sh moves an old installation's data without losing any of it."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = "scripts/migrate_to_volumes.sh"
+PREFIX = "ai-guardrails-demo"
+
+
+@pytest.fixture
+def old_app(shell, tmp_path):
+    """The /app folder of an old container, with a write still waiting in the database's log."""
+    fake = tmp_path / "fake"
+    app = fake / "app"
+    for folder in ("instance", "logs/aiguard", "backups", "models_cache/hub", "data"):
+        (app / folder).mkdir(parents=True)
+    db = sqlite3.connect(str(app / "instance" / "demo_logs.db"))
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("CREATE TABLE logs (id INTEGER PRIMARY KEY, prompt TEXT)")
+    db.execute("CREATE TABLE settings (key TEXT, value TEXT)")
+    db.executemany("INSERT INTO logs (prompt) VALUES (?)", [("prompt %d" % n,) for n in range(25)])
+    db.execute("INSERT INTO settings VALUES ('DEMO_API_KEY', 'not-a-real-key')")
+    db.commit()
+    (app / "instance" / ".settings_key").write_text("fake settings key\n")
+    (app / "instance" / ".flask_secret").write_text("fake session key\n")
+    (app / "logs" / "aiguard" / "state.json").write_text("{}")
+    (app / "models_cache" / "hub" / "model.bin").write_bytes(b"model")
+    (app / "data" / "triggers.json").write_text("[]")
+    (fake / "volumes").mkdir()
+    shell.program("docker", 'exec "$PYTHON" "$FAKE_DOCKER" "$@"\n')
+    shell.env.update(FAKE=str(fake), FAKE_DOCKER=str(Path(__file__).with_name("fake_docker.py")))
+    yield app
+    db.close()
+
+
+def volume(app, name):
+    return app.parent / "volumes" / ("%s-%s" % (PREFIX, name))
+
+
+def rows(path, table):
+    with contextlib.closing(sqlite3.connect(str(path))) as db:
+        return db.execute("SELECT COUNT(*) FROM " + table).fetchone()[0]
+
+
+def contents(folder):
+    """Every file but SQLite's "-shm", which is only a lock table and changes when someone reads."""
+    return {p.relative_to(folder).as_posix(): p.read_bytes()
+            for p in folder.rglob("*") if p.is_file() and not p.name.endswith("-shm")}
+
+
+def test_everything_arrives_and_the_old_data_stays(shell, old_app):
+    before = contents(old_app)
+    result = shell.run("bash", SCRIPT)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    instance = volume(old_app, "instance")
+    # 25 rows, although they were only in the write-ahead log of the old database.
+    assert rows(instance / "demo_logs.db", "logs") == 25
+    assert rows(instance / "demo_logs.db", "settings") == 1
+    assert sorted(p.name for p in instance.iterdir()) == [".flask_secret", ".settings_key", "demo_logs.db"]
+    assert (instance / ".settings_key").read_text() == "fake settings key\n"
+    assert (volume(old_app, "logs") / "aiguard" / "state.json").read_text() == "{}"
+    assert (volume(old_app, "models") / "hub" / "model.bin").read_bytes() == b"model"
+    # A library that was edited on the host is not lost either.
+    assert (volume(old_app, "backups") / "triggers-before-volumes.json").read_text() == "[]"
+    assert "25 logs, 1 settings" in result.stdout
+    assert "triggers.json was changed" in result.stdout
+    assert contents(old_app) == before
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file modes")
+def test_keys_and_database_are_private(shell, old_app):
+    assert shell.run("bash", SCRIPT).returncode == 0
+    instance = volume(old_app, "instance")
+    assert instance.stat().st_mode & 0o777 == 0o700
+    for name in ("demo_logs.db", ".settings_key", ".flask_secret"):
+        assert (instance / name).stat().st_mode & 0o777 == 0o600
+
+
+def test_a_second_run_changes_nothing(shell, old_app):
+    assert shell.run("bash", SCRIPT).returncode == 0
+    copied = contents(volume(old_app, "instance"))
+    result = shell.run("bash", SCRIPT)
+    assert result.returncode == 1
+    assert "already holds data" in result.stderr
+    assert contents(volume(old_app, "instance")) == copied
+
+
+def test_a_failed_copy_leaves_no_volumes_behind(shell, old_app):
+    result = shell.run("bash", SCRIPT, FAKE_IMPORT_FAILS="1")
+    assert result.returncode != 0
+    assert "removed again" in result.stderr
+    assert list((old_app.parent / "volumes").iterdir()) == []
+
+
+def test_a_dry_run_creates_nothing(shell, old_app):
+    result = shell.run("bash", SCRIPT, "--dry-run")
+    assert result.returncode == 0, result.stderr
+    assert list((old_app.parent / "volumes").iterdir()) == []
+
+
+def test_models_can_be_left_out(shell, old_app):
+    assert shell.run("bash", SCRIPT, "--skip-models").returncode == 0
+    assert list(volume(old_app, "models").iterdir()) == []
+
+
+@pytest.mark.parametrize("env, message", [
+    ({"FAKE_CONTAINERS": ""}, "No running web container"),
+    ({"FAKE_CONTAINERS": "one\ntwo"}, "More than one"),
+    ({"FAKE_MOUNT": "volume"}, "nothing to move"),
+])
+def test_it_stops_when_the_container_is_not_clear(shell, old_app, env, message):
+    result = shell.run("bash", SCRIPT, **env)
+    assert result.returncode == 1
+    assert message in result.stderr
+
+
+def test_it_stops_when_the_folder_was_already_replaced(shell, old_app):
+    if sys.platform == "win32":
+        pytest.skip("Windows cannot delete the open database")
+    (old_app / "instance" / "demo_logs.db").unlink()
+    result = shell.run("bash", SCRIPT)
+    assert result.returncode == 1
+    assert "There is no database" in result.stderr
+    assert list((old_app.parent / "volumes").iterdir()) == []
+
+
+def test_it_stops_when_the_data_is_in_another_place(shell, old_app):
+    (old_app / ".env").write_text("DATABASE_URL=sqlite:////srv/elsewhere.db\n")
+    result = shell.run("bash", SCRIPT)
+    assert result.returncode == 1
+    assert "DATABASE_URL is set" in result.stderr
