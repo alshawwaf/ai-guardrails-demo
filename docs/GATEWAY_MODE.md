@@ -123,7 +123,8 @@ Know this before you approve:
 
 - **The first matching rule wins.** For the computers it covers, the demo rule replaces your own threat rules in that layer until you roll
   back. With the scope **Any**, that is all traffic of the gateway.
-- **An inspect rule for Any also inspects what you exempted**, because it stands above your Bypass rules.
+- **An inspect rule stands above your Bypass rules.** It covers the demo computer. If the address of that computer cannot be found, it covers
+  **Any**, and then also inspects what you exempted. The plan warns you; set `AIGUARD_LOCAL_IP` first.
 - **An installation activates everything that is published**, including the work of other administrators that was not installed yet.
 - **The Guard key is stored in the threat profile**, where administrators of that server can read it. Use a key made for demos.
 

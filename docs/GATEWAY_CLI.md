@@ -159,11 +159,11 @@ then from the last run.
 
 | Code | Meaning |
 |---|---|
-| 0 | Done. Also when you answered no. |
+| 0 | Done. Also when you answered no, or when nobody was there to approve. |
 | 1 | It ran, but a prompt was not blocked or allowed as expected. |
 | 2 | Stopped before the work: a check failed, the traffic is not inspected, or the command was typed wrong. |
 | 3 | An error. The message says what failed, why, how to fix it, and what was changed. |
-| 130 | You pressed Ctrl+C, or there was no one to answer a question. |
+| 130 | You pressed Ctrl+C, or a value was needed and there was no one to type it. |
 
 ## Files
 
@@ -200,6 +200,8 @@ Each entry in `steps` is one step:
 | `rollback` | The command that undoes the step. |
 | `manual_steps` | What to do by hand if the server cannot do the step. |
 | `conflict_fix` | What to advise when the name is taken. |
+| `access`, `threat_prevention` | In `install`: which policies are installed. |
+| `async` | `true` when the server does the command as a task that has to be waited for. |
 | `min_api_version`, `api_payload` | The oldest Management API for this step, and extra content for newer versions. |
 
 The order is fixed: changes first, then exactly one `publish`, then `install`, then scripts.
