@@ -1397,3 +1397,22 @@ def test_demo_policy_state_reads_the_rollback_points(statuses, state):
     points.append({"id": "fix", "status": "installed", "template": "https-inspection"})
     found = demo_policy_state(points)
     assert found["state"] == state and found["text"]
+
+
+# --------------------------------------------------------------------------- review
+
+
+def test_close_forgets_the_ai_key_of_an_earlier_apply(make_session, mgmt, pki):
+    """The demo apply is kept next to the last apply, also after a new plan and the HTTPS fix."""
+    srv = mgmt()
+    srv.gateway("HQ-GW")["enable-https-inspection"] = False
+    session = make_session()
+    ready(session, srv, pki)
+    key = secrets.token_hex(32)
+    session.set_lakera(key, "project-42")
+    applied = session.apply(session.build_plan(PlanOptions(gateway="HQ-GW")).plan_id)
+    session.build_plan(PlanOptions(gateway="HQ-GW"))
+    session.apply(session.build_https_plan().plan_id)
+    assert key in repr([s.payload for s in applied.steps])
+    session.close()
+    assert key not in repr([s.payload for s in applied.steps])

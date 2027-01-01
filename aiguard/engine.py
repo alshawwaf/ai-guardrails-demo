@@ -1754,9 +1754,11 @@ class Session(object):
         self.https_plan = None
         if plan is not None:
             plan.forget_secrets()
-        for step in self.last_apply.steps if self.last_apply is not None else []:
-            if step.secret_keys:
-                step.payload = dict(step.display_payload)
+        for result in (self.last_apply, self._demo_apply):
+            for step in result.steps if result is not None else []:
+                if step.secret_keys:
+                    step.payload = dict(step.display_payload)
+        self._demo_apply = None
 
     @property
     def closing(self) -> bool:
