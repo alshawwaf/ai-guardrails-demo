@@ -42,6 +42,8 @@ def test_the_whole_library_without_a_model(app, signed_in, demo_servers):
     with app.app_context():
         assert Log.query.filter_by(kind="playground").count() == COUNT
         assert {log.provider for log in Log.query} == {None}
+    found = {item["id"]: item["found"] for item in batch["items"]}
+    assert found["leaked-secret"] == ["pii/custom"] and found["code-help"] == []
     item = batch["items"][0]
     assert signed_in.get("/api/runs/" + item["run_id"]).get_json()["verdict"] == item["verdict"]
 
@@ -90,6 +92,7 @@ def test_it_stops_when_every_scan_fails(signed_in, demo_servers, monkeypatch):
     states = [item["state"] for item in batch["items"]]
     assert states == ["done"] * 3 + ["not_run"] * (COUNT - 3)
     assert set(outcomes(batch).values()) == {"failed", None}
+    assert batch["summary"]["median_scan_ms"] is None  # the time until an error is no scan time
 
 
 def test_progress_one_at_a_time_and_cancel(signed_in, demo_servers, monkeypatch):

@@ -44,7 +44,7 @@ function speed(result) {
   const [plain, guarded] = [timesOf(result.unprotected.trace), timesOf(result.protected.trace)];
   if (!plain || !guarded?.scans) return null;
   return el("p", { class: "small muted" }, "The scans took ", el("b", { class: "num" }, formatMs(guarded.scans)),
-    plain.model > 0 && [". The model alone took ", el("b", { class: "num" }, formatMs(plain.model))], ".");
+    result.unprotected.trace.verdict !== "model_error" && plain.model > 0 && [". The model alone took ", el("b", { class: "num" }, formatMs(plain.model))], ".");
 }
 
 /**
@@ -55,7 +55,7 @@ function speed(result) {
  */
 export function createComparison(result, { animate = false, secrets = [], onShown } = {}) {
   const [plain, guarded] = [result.unprotected.trace, result.protected.trace];
-  const sentences = differenceWords(plain, guarded, leakedSecret(plain, secrets));
+  const sentences = differenceWords(plain, guarded, leakedSecret(plain, secrets), leakedSecret(guarded, secrets));
   const differenceId = uniqueId("difference");
   const late = []; // what appears after the paths have played
 

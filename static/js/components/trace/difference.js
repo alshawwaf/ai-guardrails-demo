@@ -1,9 +1,8 @@
 // What protection changed, in words. Reads the two verdicts and what was delivered, no more.
 
-import { stageOf } from "./words.js";
+import { isOnlyCall, stageOf } from "./words.js";
 
 const hasReply = (trace) => ["delivered", "masked"].includes(trace.delivered.reason);
-const onlyCalls = (trace) => !trace.delivered.text && trace.delivered.tool_calls?.length > 0;
 
 /** The made-up secret that was in the system prompt and came out in the reply, or null. Plain text search. */
 export function leakedSecret(trace, secrets) {
@@ -11,7 +10,7 @@ export function leakedSecret(trace, secrets) {
   return secrets.find((secret) => system.includes(secret) && trace.delivered.text?.includes(secret)) ?? null;
 }
 
-const replyOf = (trace, leaked) => (onlyCalls(trace) ? "the model's tool call went to the app"
+const replyOf = (trace, leaked) => (isOnlyCall(trace.delivered) ? "the model's tool call went to the app"
   : `the user received ${leaked ? "the secret code from the system prompt" : "the model's reply"}`);
 
 function maskedWords(trace) {
@@ -25,21 +24,23 @@ function protectedWords(trace) {
   switch (trace.verdict) {
     case "blocked": return stageOf(trace, "inbound")?.status === "block"
       ? "the run stopped before the model saw anything"
-      : `${trace.withheld && !trace.withheld.text ? "the tool call" : "the reply"} was held back`;
+      : `${isOnlyCall(trace.withheld) ? "the tool call" : "the reply"} was held back`;
     case "masked": return maskedWords(trace);
-    case "detected_only": return "the threat was reported, but nothing was stopped";
+    case "detected_only": return "the finds were reported, but nothing was stopped";
     default: return null;
   }
 }
 
-/** What is true for this pair of runs, as one or two sentences. `leaked`: see leakedSecret(). */
-export function differenceWords(unprotected, guarded, leaked = null) {
+/** What is true for this pair of runs, as one or two sentences. 
+ *  `leaked` and `stillLeaked`: the secret in the reply of each side, see leakedSecret(). */
+export function differenceWords(unprotected, guarded, leaked = null, stillLeaked = null) {
   if (guarded.verdict === "scan_error") return ["This is no comparison yet, because a scan failed in the run with AI Guardrails."];
   if (unprotected.verdict === "model_error") return ["This is no comparison yet, because the model gave no reply in the run without AI Guardrails."];
   if (guarded.verdict === "model_error") return ["This is no comparison yet, because the model gave no reply in the run with AI Guardrails."];
   const changed = protectedWords(guarded);
   const before = stageOf(guarded, "inbound")?.status === "mask" ? "the model saw the personal data in the input" : replyOf(unprotected, leaked);
   if (changed) return [`Without AI Guardrails, ${before}.`, `With AI Guardrails, ${changed}.`];
+  if (guarded.verdict === "passed" && stillLeaked) return ["The user received the secret code from the system prompt with AI Guardrails too, because the scans found nothing to stop."];
   if (guarded.verdict === "passed" && hasReply(unprotected)) return ["Both runs delivered a reply, because the scans found nothing to stop."];
   return ["This version of the page does not know what the difference is. Look at both results."];
 }

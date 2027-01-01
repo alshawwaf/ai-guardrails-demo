@@ -103,7 +103,8 @@ class _Batch:
         entry = report.log_entry()
         entry["request"]["batch"] = {
             "id": self.id, "index": index, "inputs": len(self._requests),
-            "scan_ms": _scan_ms(report.trace["stages"])}
+            "scan_ms": _scan_ms(report.trace["stages"]),
+            "found": _found(report.trace["stages"])}
         return entry
 
     def _scans_keep_failing(self):
@@ -145,6 +146,14 @@ def _scan_ms(stages):
     return sum(times) if times else None
 
 
+def _found(stages):
+    """The full type of everything that was found, once each. The short names of
+    attack_vectors do not tell pii/custom from moderated_content/custom."""
+    return list(dict.fromkeys(
+        detector["type"] for stage in stages for detector in stage.get("detectors") or []
+        if detector["detected"]))
+
+
 _ITEM_FIELDS = ("id", "title", "group", "category", "direction", "expect", "threat_kind", "requires")
 
 
@@ -158,6 +167,7 @@ def item_of(run, saved=True):
         "verdict": run["verdict"],
         "outcome": scenario["outcome"],
         "attack_vectors": run["attack_vectors"],
+        "found": run["request"]["batch"].get("found", run["attack_vectors"]),
         "total_ms": run["total_ms"],
         "scan_ms": run["request"]["batch"]["scan_ms"],
         "error": run["error"],
@@ -168,7 +178,7 @@ def item_of(run, saved=True):
 
 def _waiting_item(scenario, state):
     return {**{name: scenario[name] for name in (*_ITEM_FIELDS, "prompt")}, "state": state,
-            "verdict": None, "outcome": None, "attack_vectors": [], "total_ms": None,
+            "verdict": None, "outcome": None, "attack_vectors": [], "found": [], "total_ms": None,
             "scan_ms": None, "error": None, "run_id": None, "saved": None}
 
 
@@ -191,7 +201,9 @@ def saved_batch(batch_id):
 
 def _as_json(batch_id, state, started, finished, items, options, problem, total=None):
     done = [item for item in items if item["state"] == "done"]
-    times = [item["scan_ms"] for item in done if item["scan_ms"] is not None]
+    # The time until an error says nothing about the time of a scan.
+    times = [item["scan_ms"] for item in done
+             if item["scan_ms"] is not None and item["verdict"] != "scan_error"]
     return {
         "id": batch_id,
         "state": state,

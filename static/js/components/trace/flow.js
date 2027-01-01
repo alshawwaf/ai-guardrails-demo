@@ -5,7 +5,7 @@ import { icon } from "../icons.js";
 import { createDocument } from "./document.js";
 import { deliveredText, joinPieces, markedText, plantedText, textBox } from "./texts.js";
 import { callText, toolDefinitions } from "./tools.js";
-import { nothingWords, stageOf } from "./words.js";
+import { isOnlyCall, nothingWords, stageOf } from "./words.js";
 
 const nothing = (text) => el("p", { class: "flow__nothing" }, icon("off"), el("span", {}, text));
 
@@ -57,6 +57,11 @@ export function whatTheModelSaw(trace, input = "Everything that came in", masked
   const model = stageOf(trace, "model");
   if (!model || model.status === "off") return [nothing("No model was asked in this run.")];
   if (model.status === "skip") return [nothing("Nothing. The run stopped before the model.")];
+  // Without a reply nobody knows what the model read, only what was sent.
+  if (model.status === "error") {
+    return [nothing(model.response ? "Not known. The provider answered with an error and not with a reply."
+      : model.request ? "Not known. The request got no answer." : "Nothing. No request was sent.")];
+  }
   const system = trace.input.messages.filter((message) => message.role === "system" || message.role === "developer");
   return [
     system.map((message) => textBox("System prompt", message.content)),
@@ -72,13 +77,14 @@ export function whatTheModelSaw(trace, input = "Everything that came in", masked
  */
 export function whatTheUserReceives(trace, onWithheld, planted = null) {
   const { delivered, withheld } = trace;
-  const why = nothingWords(delivered.reason);
+  const isCall = isOnlyCall(withheld);
+  const why = isCall && delivered.reason === "blocked_outbound" ? "Nothing from the model. The tool call was held back, so no tool is called." : nothingWords(delivered.reason);
   const reply = delivered.segments.length > 0
     && textBox(delivered.reason === "masked" ? "Reply, masked" : "Reply", planted ? plantedText(delivered.text, planted) : deliveredText(delivered.segments), { tone: "reply" });
   return [
     why ? nothing(why) : [reply, toolCalls(delivered.tool_calls ?? [])],
     stageOf(trace, "model")?.truncated && el("p", { class: "small muted" }, "The model stopped at its length limit, so the reply is not complete."),
-    withheld && onWithheld && el("button", { class: "btn btn--sm btn--ghost flow__withheld", type: "button", onclick: onWithheld }, icon("masked"), "Presenter: see the original reply"),
+    withheld && onWithheld && el("button", { class: "btn btn--sm btn--ghost flow__withheld", type: "button", onclick: onWithheld }, icon("masked"), `Presenter: see the original ${isCall ? "tool call" : "reply"}`),
   ];
 }
 

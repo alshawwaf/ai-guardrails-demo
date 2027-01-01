@@ -11,7 +11,7 @@ import { errorState, loadingState } from "../../components/state.js";
 import { callout, detectorTag, pill, verdictBadge } from "../../components/status.js";
 import { toast } from "../../components/toast.js";
 import { createRunView } from "../../components/trace/run.js";
-import { batchCsv, hasLibraryReply, headline, isActive, outcomeFilters, outcomeLook } from "./batch-data.js";
+import { batchCsv, hasLibraryReply, headline, isActive, outcomeFilters, outcomeLook, shareWords } from "./batch-data.js";
 import { changeBatch, loadBatch, loadBatches, loadRun, startBatch } from "./calls.js";
 import { expectation } from "./library.js";
 import { runLink } from "./run-link.js";
@@ -56,7 +56,7 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
   const replies = scenarios.filter((scenario) => scenario.direction === "outbound").length;
   const about = el("div", { class: "batch__about" },
     el("p", {}, `Sends all ${scenarios.length} scenarios to AI Guardrails, one after the other, and compares each result with what a good policy does.`),
-    el("p", { class: "small muted" }, `Both scans are on, and no model is asked. For the ${plural(replies, "scenario")} about a reply, the scanned reply comes from the library: no model wrote it. Every run is saved in Logs.`));
+    el("p", { class: "small muted" }, `Only the text is scanned, and no model is asked. For the ${plural(replies, "scenario")} about a reply, the scanned reply comes from the library: no model wrote it. Every run is saved in Logs.`));
 
   // ---- progress, result, filters
   const message = el("div");
@@ -88,7 +88,7 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
         // Quiet when all is well, so that the other rows are seen at once.
         return item.outcome === "as_expected" ? el("span", { class: "batch__good" }, icon("check"), look.label) : el("span", { title: look.text }, pill(look.label, look));
       } },
-      { key: "found", label: "Found", value: (item) => item.attack_vectors.join(" "), render: (item) => (item.error ? el("span", { class: "small" }, item.error) : el("span", { class: "cluster batch__found" }, item.attack_vectors.map(detectorTag))) },
+      { key: "found", label: "Found", value: (item) => item.found.join(" "), render: (item) => (item.error ? el("span", { class: "small batch__error" }, item.error) : el("span", { class: "cluster batch__found" }, item.found.map(detectorTag))) },
       { key: "scan_ms", label: "Scan", sortable: true, align: "num", render: (item) => (item.scan_ms === null ? "" : formatMs(item.scan_ms)) },
     ],
   });
@@ -99,7 +99,7 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
 
   const figure = (name, value, note) => el("div", { class: "figure" }, el("dt", {}, name), el("dd", {}, el("span", { class: "figure__value num" }, value), el("span", { class: "figure__note" }, note)));
 
-  const share = (name, { runs, as_expected: good }) => (runs ? figure(name, good, `of ${runs}${isActive(batch) ? " so far" : ""}`) : figure(name, "–", "none yet"));
+  const share = (name, totals) => figure(name, ...shareWords(totals, isActive(batch)));
 
   const drawFilters = () => {
     const offered = outcomeFilters(batch.items);

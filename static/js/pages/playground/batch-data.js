@@ -45,13 +45,21 @@ export function headline(batch) {
   return [early, result, others.length > 0 && `${listWords(others)}.`].filter(Boolean).join(" ");
 }
 
+/** [figure, note] for a group of scenarios. A scan that failed let nothing through and stopped nothing. */
+export function shareWords({ runs, failed, as_expected: good }, active) {
+  const judged = runs - failed;
+  const without = failed && `${failed} without a result`;
+  if (!judged) return ["–", without || (active ? "none yet" : "none was run")];
+  return [good, [`of ${judged}${active ? " so far" : ""}`, without].filter(Boolean).join(", ")];
+}
+
 const COLUMNS = [
   ["Scenario", (item) => item.title],
   ["Group", (item) => item.category],
   ["Expected", (item) => (item.expect === "block" ? "Block" : "Pass")],
   ["Result", (item) => (item.verdict ? verdictInfo(item.verdict).label : "Not run")],
   ["Outcome", (item) => outcomeLook(item.outcome)?.label ?? ""],
-  ["Found", (item) => item.attack_vectors.map((type) => detectorInfo(type).label).join(", ")],
+  ["Found", (item) => item.found.map((type) => detectorInfo(type).label).join(", ")],
   ["Scan (ms)", (item) => item.scan_ms ?? ""],
   ["Reply from the library", (item, batch) => (hasLibraryReply(batch, item) ? "yes" : "no")],
   ["Prompt", (item) => item.prompt],

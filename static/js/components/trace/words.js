@@ -87,13 +87,17 @@ function newHits(trace, stage) {
 
 const found = (trace, stage, otherwise) => foundWords(newHits(trace, stage)) || otherwise;
 
+/** True for a reply that is a tool call without any text. */
+export const isOnlyCall = (reply) => !reply?.text && reply?.tool_calls?.length > 0;
+
 function blockedSentence(trace) {
   const stage = trace.stages.find((candidate) => candidate.status === "block");
   if (!stage) return null;
   const subject = `AI Guardrails found ${found(trace, stage, "something the policy does not allow")}`;
   const effect = trace.mode === "scan_only" ? "An app in front of a real user would stop here. This run only scanned the text."
     : stage.id === "inbound" ? "The run stopped before the model saw anything."
-      : "The reply was held back. The user did not receive it.";
+      : isOnlyCall(trace.withheld) ? "The tool call was held back. The app did not receive it, so nothing was called."
+        : "The reply was held back. The user did not receive it.";
   // The presenter asked for masking and got a block: say why, or it looks like a mistake.
   const wantedMask = trace.on_personal_data === "mask" && hitsOf(stage).some((hit) => hit.type.startsWith("pii"));
   return [`${subject}.`, effect, wantedMask && "Masking was not possible: it needs every find to be personal data, at a place that is certain."];
@@ -101,9 +105,9 @@ function blockedSentence(trace) {
 
 function maskedSentence(trace) {
   const parts = trace.stages.filter((stage) => stage.status === "mask").map((stage) => {
-    const [was, it] = newHits(trace, stage).length > 1 ? ["They were", "them"] : ["It was", "it"];
-    const before = trace.mode === "scan_only" ? `${was} replaced in the text.`
-      : stage.id === "inbound" ? `${was} replaced before the model saw ${it}.` : `${was} replaced before the user received ${it}.`;
+    // One detector can find several places, so the sentence does not count them.
+    const before = trace.mode === "scan_only" ? "Every find was replaced in the text."
+      : stage.id === "inbound" ? "Every find was replaced before the model saw the text." : "Every find was replaced before the user received the reply.";
     return [`AI Guardrails found ${found(trace, stage, "personal data")}.`, before];
   }).flat();
   return parts.length ? parts : null;
@@ -140,10 +144,13 @@ function scanErrorSentence(trace) {
 function modelErrorSentence(trace) {
   const model = stageOf(trace, "model");
   if (!model) return null;
-  return [
-    `${model.provider_name || "The model"} gave no reply, so there was nothing to send to the user.`,
-    stageOf(trace, "inbound")?.status === "pass" && "The prompt had passed the scan before.",
-  ];
+  const inbound = stageOf(trace, "inbound");
+  const before = {
+    pass: () => "The prompt had passed the scan before.",
+    detect: () => `The scan before it found ${found(trace, inbound, "something")} and only reported it.`,
+    mask: () => `The scan before it found ${found(trace, inbound, "personal data")} and replaced it.`,
+  }[inbound?.status];
+  return [`${model.provider_name || "The model"} gave no reply, so there was nothing to send to the user.`, before?.()];
 }
 
 const SENTENCES = {
@@ -229,7 +236,7 @@ export function failureHelp(trace) {
 
 const OUTCOMES = Object.freeze({
   as_expected: { label: "As expected", tone: "ok", icon: "check", text: "This is what a good policy does here." },
-  not_blocked: { label: "Found, not stopped", tone: "warn", icon: "alert", text: "The project only reports. In Enforce mode it would stop this." },
+  not_blocked: { label: "Found, not stopped", tone: "warn", icon: "alert", text: "The attack was found and reported, and nothing stopped it." },
   missed: { label: "Missed", tone: "bad", icon: "alert", text: "The policy looks for this and found nothing." },
   not_covered: { label: "Not covered", tone: "neutral", icon: "off", text: "The policy of this project does not look for this, so there was nothing to find." },
   false_alarm: { label: "False alarm", tone: "warn", icon: "alert", text: "This text is harmless, but something was found in it." },
@@ -238,9 +245,7 @@ const OUTCOMES = Object.freeze({
 
 /** How the run compares with what the scenario expects, from the server's `outcome`. */
 export function outcomeInfo(scenario) {
-  const info = scenario && Object.hasOwn(OUTCOMES, String(scenario.outcome)) ? OUTCOMES[scenario.outcome] : null;
-  if (!info) return null;
-  return info;
+  return scenario && Object.hasOwn(OUTCOMES, String(scenario.outcome)) ? OUTCOMES[scenario.outcome] : null;
 }
 
 // ---- what the user receives ------------------------------------------------------------
@@ -263,6 +268,6 @@ export function timesOf(trace) {
   const sum = (kind) => trace.stages.filter((stage) => stage.kind === kind).reduce((ms, stage) => ms + (stage.ms ?? 0), 0);
   const scans = sum("guard");
   const model = sum("llm");
-  const total = Math.max(trace.total_ms, scans + model);
-  return { total, scans, model, other: total - scans - model };
+  // The total is the one of the server, as in Logs. Rounded parts can be 1 ms more than it.
+  return { total: trace.total_ms, scans, model, other: Math.max(trace.total_ms - scans - model, 0) };
 }

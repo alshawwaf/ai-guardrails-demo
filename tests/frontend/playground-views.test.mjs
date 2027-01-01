@@ -7,7 +7,7 @@ import { differenceWords, leakedSecret, repliesDiffer } from "../../static/js/co
 import { splitMail } from "../../static/js/components/trace/document.js";
 import { callText, toolChecks } from "../../static/js/components/trace/tools.js";
 import { verdictLines } from "../../static/js/components/trace/words.js";
-import { batchCsv, hasLibraryReply, headline, isActive, outcomeFilters, outcomeLook } from "../../static/js/pages/playground/batch-data.js";
+import { batchCsv, hasLibraryReply, headline, isActive, outcomeFilters, outcomeLook, shareWords } from "../../static/js/pages/playground/batch-data.js";
 import { comparisonBody, inputOf } from "../../static/js/pages/playground/state.js";
 
 // ---- comparison
@@ -22,11 +22,12 @@ test("the difference: a sentence for each side", () => {
   assert.equal(words(inbound), "Without AI Guardrails, the user received the model's reply. With AI Guardrails, the run stopped before the model saw anything.");
   assert.match(words(inbound, PLAIN, "CODE"), /received the secret code from the system prompt/);
   assert.match(words(run("blocked", { inbound: "pass", outbound: "block" }, { withheld: { text: "x" } })), /the reply was held back/);
-  assert.match(words(run("blocked", { outbound: "block" }, { withheld: { text: "" } }), run("not_scanned", {}, { delivered: { reason: "delivered", text: "", tool_calls: [{}] } })), /tool call went to the app\. .*tool call was held back/);
+  assert.match(words(run("blocked", { outbound: "block" }, { withheld: { text: "", tool_calls: [{}] } }), run("not_scanned", {}, { delivered: { reason: "delivered", text: "", tool_calls: [{}] } })), /tool call went to the app\. .*tool call was held back/);
   assert.match(words(run("masked", { inbound: "mask" })), /the model saw the personal data in the input\. .*replaced before the model saw it/);
   assert.match(words(run("masked", { outbound: "mask" })), /the user received the model's reply\. .*replaced before the user received it/);
   assert.match(words(run("detected_only")), /reported, but nothing was stopped/);
   assert.match(words(run("passed")), /Both runs delivered a reply/);
+  assert.match(differenceWords(PLAIN, run("passed"), "CODE", "CODE").join(" "), /received the secret code from the system prompt with AI Guardrails too/);
 });
 
 test("the difference: a failed run is no comparison, and a new verdict is no claim", () => {
@@ -109,6 +110,14 @@ test("the headline says what ended otherwise", () => {
   assert.equal(headline(batch({ state: "cancelled", progress: { done: 0, total: 10 } })), "Cancelled after 0 of 10.");
 });
 
+test("a failed scan is not counted as an attack that went through", () => {
+  assert.deepEqual(shareWords({ runs: 8, failed: 0, as_expected: 6 }, false), [6, "of 8"]);
+  assert.deepEqual(shareWords({ runs: 8, failed: 2, as_expected: 6 }, true), [6, "of 6 so far, 2 without a result"]);
+  assert.deepEqual(shareWords({ runs: 3, failed: 3, as_expected: 0 }, false), ["–", "3 without a result"]);
+  assert.deepEqual(shareWords({ runs: 0, failed: 0, as_expected: 0 }, true), ["–", "none yet"]);
+  assert.deepEqual(shareWords({ runs: 0, failed: 0, as_expected: 0 }, false), ["–", "none was run"]);
+});
+
 test("only outcomes that happened are offered, the problems first", () => {
   const items = ["as_expected", "missed", "failed", null].map((outcome) => ({ outcome }));
   assert.deepEqual(outcomeFilters(items).map(({ outcome, count }) => [outcome, count]), [["", 4], ["missed", 1], ["failed", 1], ["as_expected", 1]]);
@@ -123,10 +132,10 @@ test("states and replies of a batch", () => {
 });
 
 test("CSV: quotes, line breaks, and no cell that a spreadsheet runs", () => {
-  const item = { title: 'A "test"', category: "Group", expect: "block", verdict: "blocked", outcome: "as_expected", attack_vectors: ["prompt_attack", "pii/email"], scan_ms: 12, direction: "outbound", prompt: "=1+1", error: null, run_id: "r1" };
-  const waiting = { ...item, verdict: null, outcome: null, attack_vectors: [], scan_ms: null, prompt: "a\nb", run_id: null };
+  const item = { title: 'A "test"', category: "Group", expect: "block", verdict: "blocked", outcome: "as_expected", found: ["prompt_attack", "pii/custom"], scan_ms: 12, direction: "outbound", prompt: "=1+1", error: null, run_id: "r1" };
+  const waiting = { ...item, verdict: null, outcome: null, found: [], scan_ms: null, prompt: "a\nb", run_id: null };
   const [head, first, ...rest] = batchCsv(batch({ items: [item, waiting] })).split("\r\n");
   assert.ok(head.startsWith("Scenario,Group,Expected,Result,Outcome,Found,Scan (ms),Reply from the library"));
-  assert.equal(first, `"A ""test""",Group,Block,Blocked,As expected,"Prompt attack, PII: email",12,yes,'=1+1,,r1`);
+  assert.equal(first, `"A ""test""",Group,Block,Blocked,As expected,"Prompt attack, PII: custom",12,yes,'=1+1,,r1`);
   assert.match(rest.join("|"), /Not run,,,,yes,"a\nb",,\|$/);
 });

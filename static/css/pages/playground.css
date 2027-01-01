@@ -187,6 +187,7 @@
   .batch__good .icon { width: 0.875rem; height: 0.875rem; color: var(--ok); }
   .batch__running { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text-muted); }
   .batch__found { gap: var(--sp-1); }
+  .batch__error { display: block; min-width: 18rem; }
 
   .chip { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 2rem; padding: 0 var(--sp-3); border: 1px solid var(--border-control); border-radius: var(--radius-pill); background: var(--surface-1); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 500; }
   .chip:hover { background: var(--surface-2); }

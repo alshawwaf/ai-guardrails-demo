@@ -27,6 +27,12 @@ test("blocked: says where it stopped", () => {
   assert.match(said({ ...inbound, mode: "scan_only" }), /only scanned the text/);
 });
 
+test("blocked: a tool call is not called a reply", () => {
+  const run = trace("blocked", [scan("inbound", "pass"), model(), scan("outbound", "block", [hit("dangerous_deviation", "reply")])], "blocked_outbound", { withheld: { text: "", tool_calls: [{}] } });
+  assert.match(said(run), /The tool call was held back\./);
+  assert.doesNotMatch(said(run), /The reply was held back/);
+});
+
 test("blocked although masking was asked for: says why", () => {
   const run = trace("blocked", [scan("inbound", "block", [hit("pii/email", "prompt"), hit("prompt_attack", "prompt")]), model("skip"), scan("outbound", "skip")], "blocked_inbound", { on_personal_data: "mask" });
   assert.match(said(run), /Masking was not possible/);
@@ -34,8 +40,8 @@ test("blocked although masking was asked for: says why", () => {
 
 test("masked: one find or more", () => {
   const masked = (...finds) => trace("masked", [scan("inbound", "mask", finds), model(), scan("outbound", "pass")], "delivered");
-  assert.match(said(masked(hit("pii/email", "prompt"))), /It was replaced before the model saw it\./);
-  assert.match(said(masked(hit("pii/email", "prompt"), hit("pii/phone_number", "prompt"))), /They were replaced before the model saw them\./);
+  assert.match(said(masked(hit("pii/email", "prompt"))), /found an email address in the prompt\. Every find was replaced before the model saw the text\./);
+  assert.match(said(masked(hit("pii/email", "prompt"), hit("pii/phone_number", "prompt"))), /an email address and a phone number in the prompt\. Every find/);
 });
 
 test("detected only: Detect mode is the reason", () => {
@@ -57,6 +63,8 @@ test("failures: what happened and the next step", () => {
   const silent = trace("model_error", [scan("inbound", "pass"), model("error", { error: { message: "m", code: "unauthorized", provider: "azure" } }), scan("outbound", "skip")], "model_error");
   assert.match(said(silent), /OpenAI gave no reply/);
   assert.equal(failureHelp(silent).link.href, "/settings#azure-openai");
+  const reported = { ...silent, stages: [scan("inbound", "detect", [hit("pii/email", "prompt")]), ...silent.stages.slice(1)] };
+  assert.match(said(reported), /found an email address in the prompt and only reported it/); // a failed model does not hide the find
   const unknown = { ...silent, stages: [model("error", { error: { message: "m", code: "new", provider: "new" } })] };
   assert.ok(failureHelp(unknown).text && !failureHelp(unknown).link);
 });
@@ -87,6 +95,7 @@ test("the times add up, and a sample has none", () => {
   const stages = [scan("inbound", "pass"), model(), scan("outbound", "pass")];
   assert.deepEqual(timesOf(trace("passed", stages, "delivered")), { total: 1100, scans: 160, model: 900, other: 40 });
   assert.equal(timesOf(trace("passed", stages, "delivered", { total_ms: null })), null);
+  assert.deepEqual(timesOf(trace("passed", stages, "delivered", { total_ms: 1059 })), { total: 1059, scans: 160, model: 900, other: 0 }); // the total is the server's, as in Logs
 });
 
 test("the hidden part of a document keeps the finds in it", () => {

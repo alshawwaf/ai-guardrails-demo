@@ -98,8 +98,8 @@ def _mode_check():
     name, contact = "Project policy", _guard_contact()
     if contact is None or not contact.ok:
         action = _run_test(SERVICE) if guard_credentials()[0] else None
-        return _check("project_mode", name, "unknown", "Known after the first scan.", action,
-                      mode=None, covers=None)
+        return _check("project_mode", name, "unknown", "Known after the first scan." if contact is None
+                      else "Not known, because the last scan failed.", action, mode=None, covers=None)
     mode, detectors = contact.details["mode"], contact.details["detectors"]
     covers = [kind for kind in THREAT_KINDS if kind in {kind_of_detector(d) for d in detectors}]
     known = {"mode": mode, "covers": covers, "detectors": sorted(set(detectors)), "contact": contact}
