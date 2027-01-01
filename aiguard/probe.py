@@ -617,7 +617,7 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
          prompt_id=pid, expect=expect, prompt_len=len(prompt), prompt_sha256=digest,
          prompt_head=_redact.redact(prompt)[:60], key=key_source, timeout=timeout)
 
-    t0 = time.monotonic()
+    t0 = time.perf_counter()
     conn = _ProbeConnection(host, port, context=ctx, timeout=timeout)
     try:
         # ---- TCP + TLS handshake
@@ -720,7 +720,7 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
             conn.close()
         except Exception:  # noqa: BLE001
             pass
-        result.ms = int((time.monotonic() - t0) * 1000)
+        result.ms = int((time.perf_counter() - t0) * 1000)
         _log(log, "info" if result.verdict != "ERROR" else "warn", "result",
              id=result.id, verdict=result.verdict, expect=result.expect,
              matched=result.matched, status=result.http_status,
@@ -797,7 +797,7 @@ def tls_probe(host: str, port: int = 443, *, ca_file: Optional[str] = None,
         "local_ip": "", "remote_ip": "", "host": name, "port": port, "status": "tls_error",
         "ms": 0,
     }
-    t0 = time.monotonic()
+    t0 = time.perf_counter()
     conn = _ProbeConnection(name, port, context=ctx, timeout=timeout)
     try:
         conn.connect()
@@ -841,5 +841,5 @@ def tls_probe(host: str, port: int = 443, *, ca_file: Optional[str] = None,
             conn.close()
         except Exception:  # noqa: BLE001
             pass
-        out["ms"] = int((time.monotonic() - t0) * 1000)
+        out["ms"] = int((time.perf_counter() - t0) * 1000)
     return out
