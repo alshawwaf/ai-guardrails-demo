@@ -72,7 +72,7 @@
      "state": "" if errors else ("address" if values.ollama_api_url else "none")},
   ]),
   ("Comparison", [
-    {"id": "azure-cs", "name": "Azure Content Safety", "about": "Optional. Compared with AI Guardrails on the Benchmark page.",
+    {"id": "azure-cs", "name": "Azure AI Content Safety", "about": "Optional. Compared with AI Guardrails on the Benchmark page.",
      "state": azure_state(secrets.azure_cs_key.configured, values.azure_cs_endpoint.startswith("https://"))},
   ]),
 ] -%}

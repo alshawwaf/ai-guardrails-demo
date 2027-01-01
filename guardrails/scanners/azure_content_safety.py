@@ -45,7 +45,7 @@ def setup_problem(config):
     """Why a scan cannot run, or None."""
     if config["key"] and https_endpoint(config["endpoint"] or ""):
         return None
-    return "Azure Content Safety not configured"
+    return "Azure AI Content Safety not configured"
 
 
 def is_configured():
@@ -63,7 +63,7 @@ def scan(messages, config, tools=()):
     problem = setup_problem(config)
     if problem:
         return not_set_up(empty_result(ID, NAME), problem)
-    started = time.monotonic()
+    started = time.perf_counter()
     result = {**empty_result(ID, NAME), "checks_failed": []}
     checks, answers = [], {}
     endpoint = https_endpoint(config["endpoint"])

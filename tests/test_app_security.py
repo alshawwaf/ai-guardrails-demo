@@ -1490,7 +1490,7 @@ def test_http_endpoint_never_receives_a_key(app_module, logged_in_client, clean_
     assert data["llm_error"]["code"] == "not_configured"
     result = azure_content_safety.scan([{"role": "user", "content": "hello"}],
                                        {"endpoint": "http://cs.example.invalid", "key": "k" * 32})
-    assert result["error"] == "Azure Content Safety not configured"
+    assert result["error"] == "Azure AI Content Safety not configured"
     assert fake_post.calls == []
     data = logged_in_client.get("/api/settings").get_json()
     assert data["azure_cs_configured"] is False and data["azure_configured"] is False
