@@ -14,7 +14,8 @@
   .vendor__note { display: flex; gap: var(--sp-2); color: var(--text-muted); }
   .vendor__note.is-toned { color: var(--tone); }
   .vendor.is-unready { border-style: dashed; border-color: var(--border-control); background: transparent; box-shadow: none; }
-  .vendor.is-out > :not(.vendor__head) { opacity: 0.6; }
+  .vendor.is-out { border-style: dashed; }
+  .vendor.is-out > :not(.vendor__head, .vendor__foot) { color: var(--text-muted); }
 
   .method { margin-top: var(--sp-3); }
   .method summary { width: fit-content; color: var(--text-muted); font-size: var(--fs-sm); cursor: pointer; }
@@ -40,7 +41,7 @@
   @media (min-width: 900px) {
     .compose__panel--split { grid-template-columns: 20rem minmax(0, 1fr); gap: var(--sp-5); }
   }
-  .scenario { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+  .compose__scenario { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
   .parts { display: flex; flex-direction: column; gap: 1px; max-height: 20rem; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-1); background: var(--border); }
   .parts__item { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: var(--sp-1) var(--sp-4); padding: var(--sp-3) var(--sp-4); background: var(--surface-2); font-size: var(--fs-sm); }
   .parts dt { color: var(--text-muted); font-weight: 600; }
@@ -157,7 +158,7 @@
   .counts__part[data-part="as_expected"] { background: var(--ok); }
   .counts__part[data-part="missed"] { background: var(--bad); }
   .counts__part[data-part="false_alarm"] { background: var(--warn); }
-  .counts__part[data-part="failed"] { background: repeating-linear-gradient(135deg, var(--warn) 0 2px, transparent 2px 5px); }
+  .counts__part[data-part="failed"] { background: linear-gradient(135deg, var(--warn) 25%, transparent 25% 50%, var(--warn) 50% 75%, transparent 75%) 0 0 / 7px 7px; } /* as on the Dashboard */
   .counts__part[data-part="waiting"] { background: var(--surface-2); }
   /* The space inside the button must not move the digits away from the edge of the column. */
   .counts__number { min-width: 2.5rem; margin-right: calc(-1 * var(--sp-2)); padding: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--radius-1); background: none; color: var(--tone); font-size: var(--fs-xl); font-weight: 700; text-align: right; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-decoration-thickness: 1px; text-underline-offset: 0.25em; }

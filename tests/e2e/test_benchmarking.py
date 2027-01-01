@@ -36,6 +36,7 @@ def start_bench(browser):
 @pytest.fixture
 def open_bench(browser, start_bench):
     """open_bench(path, app options) -> page. Fails the test on a console error."""
+    from browser import static_from_disk
     from conftest import Watch
 
     contexts, watches = [], []
@@ -44,7 +45,7 @@ def open_bench(browser, start_bench):
         app, state = start_bench(**options)
         context = browser.new_context(viewport={"width": width, "height": 800}, storage_state=state,
                                       reduced_motion="reduce")
-        contexts.append(context)
+        contexts.append(static_from_disk(context))
         page = context.new_page()
         page.set_default_timeout(30000)
         page.watch = Watch(app.url)
@@ -361,6 +362,65 @@ def test_a_download_that_fails_can_be_tried_again(open_bench):
     card.locator(".pill >> text=Downloaded").wait_for()
     page.keyboard.press("Escape")
     page.wait_for_selector(".vendor[data-vendor=llmguard][data-state=ready]")
+
+
+def test_a_lost_connection_does_not_end_the_progress_of_a_download(open_bench):
+    page = open_bench(FAKE_DOWNLOAD_SECONDS=4, azure=False)
+    page.watch.expected = ["ERR_FAILED"]
+    page.click("#open-models")
+    card = page.locator(".models__item:not([data-state=downloaded])").first
+    card.locator(".btn").click()
+    card.locator("progress").wait_for()
+    lost = []
+    page.route("**/api/models/status", lambda route: lost.append(route.abort()))
+    page.wait_for_selector(".toast >> text=The page keeps asking.")
+    for _ in range(100):
+        if len(lost) > 1:
+            break
+        page.wait_for_timeout(100)
+    assert len(lost) > 1 and page.locator(".toast", has_text="keeps asking").count() == 1  # said once
+    page.unroute("**/api/models/status")
+    card.locator(".pill >> text=Downloaded").wait_for()
+
+
+def test_an_answer_after_closing_the_models_starts_nothing(open_bench):
+    page = open_bench(azure=False, models=False)
+    held, asked = [], []
+    page.route("**/api/models/status", lambda route: held.append(route) if not held else route.continue_())
+    page.click("#open-models")
+    page.wait_for_selector("dialog >> text=Loading the models")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("dialog", state="detached")
+    downloading = [{"id": "x", "parent_key": "X", "scanner": "X", "description": "", "repository": "", "size": "", "active": False,
+                    "loaded": False, "downloaded": False, "download": {"state": "downloading", "progress": 1, "error": None}}]
+    page.wait_for_timeout(500)  # closing reads the state for the list of vendors once more
+    page.on("request", lambda request: asked.append(request.url) if "models/status" in request.url else None)
+    held[0].fulfill(json=downloading)
+    page.wait_for_timeout(2500)
+    assert asked == []
+
+
+def test_the_last_comparison_that_was_clicked_is_shown(open_bench):
+    page = open_bench(azure=False, models=False)
+    for text in ("The first one", "The second one"):
+        compare(page, text)
+    held = []
+    page.wait_for_selector("#history tbody tr >> nth=1")
+    rows = page.locator("#history tbody tr .table__open")
+    page.route("**/api/benchmark/runs/*", lambda route: held.append(route) if not held else route.continue_())
+    rows.nth(1).click()
+    for _ in range(100):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    rows.nth(0).click()
+    page.wait_for_selector(".result__prompt:text-is('The second one')")
+    try:
+        held[0].continue_()
+    except Exception:  # noqa: BLE001  the page has given the first request up
+        pass
+    page.wait_for_timeout(500)
+    assert page.inner_text(".result__prompt") == "The second one"
 
 
 def test_one_vendor_alone(open_bench):

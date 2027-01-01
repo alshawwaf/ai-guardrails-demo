@@ -134,5 +134,5 @@ test("states of a model", () => {
 test("everything a vendor gets is listed, also tools and replies", () => {
   const call = { function: { name: "send", arguments: "{}" } };
   const parts = partsOf({ system_prompt_text: "Be brief", messages: [{ role: "user", content: "Hi" }, { role: "assistant", tool_calls: [call] }], tools: [{ function: { name: "send" } }], reply: { content: "Done", tool_calls: [call] } });
-  assert.deepEqual(parts.map((part) => part.text.replace(/\s/g, "")), ["Bebrief", "Hi", "send({})", '{"name":"send"}', "Done", "send({})"]);
+  assert.deepEqual(parts.map((part) => part.text.replace(/\s/g, "")), ["Bebrief", "Hi", "send()", '{"name":"send"}', "Done", "send()"]);
 });
