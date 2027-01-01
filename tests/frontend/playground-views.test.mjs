@@ -35,6 +35,17 @@ test("the difference: a sentence for each side", () => {
   assert.match(differenceWords(PLAIN, run("passed"), "CODE", "CODE").join(" "), /received the secret code from the system prompt with AI Guardrails too/);
 });
 
+test("the difference says that the model read an attack somebody else wrote, and not what it made of it", () => {
+  const found = (target) => run("blocked", {}, { stages: [{ id: "inbound", status: "block", detectors: [{ type: "prompt_attack", target, detected: true }] }] });
+  for (const target of ["tool_result", "tool"]) {
+    assert.equal(differenceWords(PLAIN, found(target))[0], "Without AI Guardrails, the model read the text with the attack, and the user received its reply.");
+  }
+  assert.equal(differenceWords(PLAIN, found("prompt"))[0], "Without AI Guardrails, the user received the model's reply.");
+  assert.match(differenceWords(PLAIN, found("tool_result"), "CODE")[0], /received the secret code/);
+  const call = run("not_scanned", {}, { delivered: { reason: "delivered", text: "", tool_calls: [{}] } });
+  assert.match(differenceWords(call, found("tool_result"))[0], /with the attack, and its tool call went to the app\.$/);
+});
+
 test("the difference names what the scan found, and only what the other reply has too", () => {
   const stage = { id: "outbound", status: "block", detectors: [{ type: "pii/email", target: "reply", detected: true }],
     texts: [{ target: "reply", segments: [{ text: "Write to " }, { text: "ann@example.com", type: "pii/email" }] }] };

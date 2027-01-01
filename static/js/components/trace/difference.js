@@ -18,10 +18,17 @@ function findsInBoth(unprotected, guarded) {
   return listWords(segments.filter((part) => part.type?.startsWith("pii") && part.text.trim().length > 3 && text.includes(part.text)).map((part) => findWords(part.type)));
 }
 
-function replyOf(trace, leaked, finds) {
-  if (isOnlyCall(trace.delivered)) return "the model's tool call went to the app";
+/** True when somebody else than the user wrote the attack, such as the sender of an email. What the
+ *  model made of it is not known, so nothing is said about that. */
+const isAttackInMaterial = (trace) =>
+  hitsOf(stageOf(trace, "inbound")).some(({ type, target }) => type === "prompt_attack" && ["tool_result", "tool"].includes(target));
+
+function replyOf(trace, leaked, finds, guarded) {
   if (leaked) return "the user received the secret code from the system prompt";
-  return `the user received the model's reply${finds ? ` with ${finds} in it` : ""}`;
+  const isHidden = isAttackInMaterial(guarded);
+  const whose = isHidden ? "its" : "the model's";
+  const end = isOnlyCall(trace.delivered) ? `${whose} tool call went to the app` : `the user received ${whose} reply${finds ? ` with ${finds} in it` : ""}`;
+  return isHidden ? `the model read the text with the attack, and ${end}` : end;
 }
 
 // A custom rule can look for anything, for example a discount code.
@@ -57,7 +64,7 @@ export function differenceWords(unprotected, guarded, leaked = null, stillLeaked
   const changed = protectedWords(guarded);
   const inbound = stageOf(guarded, "inbound");
   const before = inbound?.status === "mask" ? `the model saw ${isPersonalData(inbound) ? "the personal data in the input" : "the input as it was written"}`
-    : replyOf(unprotected, leaked, findsInBoth(unprotected, guarded));
+    : replyOf(unprotected, leaked, findsInBoth(unprotected, guarded), guarded);
   if (changed) return [`Without AI Guardrails, ${before}.`, `With AI Guardrails, ${changed}.`];
   if (guarded.verdict === "passed" && stillLeaked) return ["The user received the secret code from the system prompt with AI Guardrails too, because the scans found nothing to stop."];
   if (guarded.verdict === "passed" && hasReply(unprotected)) {
