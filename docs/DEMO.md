@@ -22,13 +22,16 @@ Each step says what to do, what to say, what the audience sees, and what to do i
 
 2. Press **Run all**, then **Start**, or **Run again** if old results are there. Leave out a scenario that does not end **As expected**, or
    change the policy of your project.
-3. Open **Dashboard** and press **Start a demo**. From now on, the page counts only this demo. Nothing is deleted.
-4. Press the screen button at the top right. Presentation mode makes the text larger.
+3. Choose **Help with code** and press **Send**. A local model has to load first, and that can take minutes.
+   **Test** only looks whether Ollama has the model, and **Run all** asks no model.
+4. Open **Dashboard** and press **Start a demo**. From now on, the page counts only this demo. Nothing is deleted.
+5. Press the screen button at the top right. Presentation mode makes the text larger.
 
 | The strip says | Do this |
 |---|---|
 | **Detect mode** | Nothing will be blocked. Set the project to Enforce in the AI Guardrails portal, then test again. |
 | **Missing** or **Does not work** | Open **Setup > Settings**. See [Settings and models](guides/settings-and-models.md). |
+| **Installed** | Ollama has the model, but it did not answer yet. Do step 3. The sign then says **Works**. |
 | **Not tested** | Normal after a restart of the app. Press **Test**. |
 
 Useful keys: `N` next scenario, `S` send, `C` compare, `?` all keys.
@@ -200,7 +203,7 @@ Say this yourself, before somebody asks.
 ## If something fails
 
 Show runs that you made before the meeting: they are saved, and need no other service. Open **Logs**, click a row, and say that it is an
-earlier run. **Run all** also still shows its last results. So run steps 1 to 6 once before an important meeting.
+earlier run. **Run all** also still shows its last results, until the app is restarted. So run steps 1 to 6 once before an important meeting.
 
 If AI Guardrails itself does not answer, the Playground also offers six stored samples: press **Show samples** in the result. Each one says
 "Sample: not a live scan", and you should say so too.
