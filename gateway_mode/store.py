@@ -70,7 +70,6 @@ RESOLVES: Dict[str, Tuple[str, ...]] = {
 }
 
 
-
 def settles(operation: Optional[str], error: Dict[str, Any]) -> bool:
     """Does the success of ``operation`` mean that ``error`` is no longer a problem?"""
     return bool(operation) and error.get("operation") in RESOLVES.get(operation, (operation,))
