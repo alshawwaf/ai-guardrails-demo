@@ -6,6 +6,8 @@ and compare them with the files, the Makefile and .env.example.
 
 from __future__ import annotations
 
+import argparse
+import ast
 import fnmatch
 import re
 import shutil
@@ -14,6 +16,8 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
+
+from aiguard.cli.args import build_parser
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -34,6 +38,7 @@ NOT_SETTINGS = {
     "NODE_EXTRA_CA_CERTS": "read by Node.js",
     "YOUR_PASSWORD": "the reader puts a value here",
     "PLAN_ID": "the reader puts a value here",
+    "PROJECT_ID": "the reader puts a value here",
     "AIGUARD_GUARD_KEY": "an example: the reader chooses the name",
     "AIGUARD_MGMT_KEY": "an example: the reader chooses the name",
 }
@@ -45,8 +50,13 @@ NOT_FILES = {
     "certs/outbound-ca.crt": "the reader puts it there",
     "results.json": "the reader names it",
     "state.json": "the aiguard command line writes it",
+    "reports/": "the aiguard command line makes this folder",
     "dist/chart.umd.min.js": "the path in the npm package",
 }
+# What an update removed. Only the changelog names it, and it must be gone.
+REMOVED_FILES = {"data/triggers.json", "docker-compose-dev.yml", "scripts/backup_db.py", "scripts/start_production.sh",
+                 "scripts/warmup_models.py", "docs/PRODUCTION.md", "docs/PRODUCTION_GUIDE.md", "docs/DEVELOPER_GUIDE.md"}
+REMOVED_SETTINGS = {"GUNICORN_WORKERS", "GUNICORN_BIND"}
 # Folders that the running app or the reader fills: their files are not in the repository.
 FILLED_LATER = ("instance/", "logs/", "backups/", "models_cache/", "nginx/ssl/", "guardrails-backups/", ".venv/")
 FILE_TYPES = ("py", "md", "yml", "yaml", "toml", "json", "js", "mjs", "css", "html", "sh", "conf", "txt", "in", "svg", "png")
@@ -167,7 +177,8 @@ def test_links_and_images_work(name):
 
 @each_document
 def test_named_files_exist(name):
-    missing = sorted({token for token in named_paths(read(name)) if not exists(token, name)} - set(NOT_FILES))
+    gone = REMOVED_FILES if name == "CHANGELOG.md" else set()
+    missing = sorted({token for token in named_paths(read(name)) if not exists(token, name)} - set(NOT_FILES) - gone)
     assert missing == []
 
 
@@ -199,7 +210,7 @@ def settings_named_in(text):
 
 @each_document
 def test_named_settings_exist(name):
-    known = set(template_settings())
+    known = set(template_settings()) | (REMOVED_SETTINGS if name == "CHANGELOG.md" else set())
     unknown = {
         found for found in settings_named_in(read(name)) - known - set(NOT_SETTINGS)
         if not (found.endswith("_") and any(setting.startswith(found) for setting in known))
@@ -237,6 +248,85 @@ def test_the_configuration_shows_the_real_defaults():
 
 
 # ---------------------------------------------------------------------------
+# CHANGELOG.md, docs/GATEWAY_CLI.md and docs/TROUBLESHOOTING.md
+# ---------------------------------------------------------------------------
+
+
+def test_what_the_changelog_calls_removed_is_gone():
+    assert REMOVED_FILES & set(FILES) == set()
+    assert REMOVED_SETTINGS & set(template_settings()) == set()
+
+
+def commands_and_options():
+    """{command: its option strings} of the aiguard command line, as its parser defines them."""
+    parser = build_parser()
+    commands = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
+    return {name: {option for action in command._actions for option in action.option_strings}
+            for name, command in commands.choices.items()}
+
+
+def missing_options(text):
+    """Commands and long options of the parser that the code of a document does not name."""
+    words = {word for piece in code(text) for word in re.findall(r"(?<![\w-])--?[a-z][a-z-]*|[a-z][\w-]*", piece)}
+    used = {name for piece in code(text) for name in re.findall(r"\baiguard ([a-z][a-z-]*)", piece)}
+    parser = commands_and_options()
+    options = {option for found in parser.values() for option in found if option.startswith("--")}
+    return sorted(set(parser) - used) + sorted(options - words)
+
+
+def unknown_commands(text):
+    """(command, option) in the code of a document that the parser does not have."""
+    parser = commands_and_options()
+    unknown = []
+    for piece in code(text):
+        for line in piece.splitlines():
+            for command, rest in re.findall(r"\baiguard ([a-z][a-z-]*)([^|;&]*)", line):
+                options = re.findall(r"(?<![\w-])(--[a-z][a-z-]*)", rest)
+                unknown += [(command, option) for option in options or [""]
+                            if command not in parser or (option and option not in parser[command])]
+    return unknown
+
+
+def test_the_command_line_document_names_every_command_and_option():
+    assert missing_options(read("docs/GATEWAY_CLI.md")) == []
+
+
+@each_document
+def test_aiguard_commands_exist(name):
+    assert unknown_commands(read(name)) == []
+
+
+ERROR_CODE = re.compile(r"(?:aiguard|cli|connect|engine|lakera|mgmt|plan|probe|scene|tls|web)\.[a-z][a-z0-9_]*")
+
+
+def error_codes_in_the_code():
+    """Every text in the Python code of Gateway Mode that is an error code."""
+    found = set()
+    for name in FILES:
+        if name.startswith(("aiguard/", "gateway_mode/")) and name.endswith(".py"):
+            found |= {node.value for node in ast.walk(ast.parse(read(name)))
+                      if isinstance(node, ast.Constant) and isinstance(node.value, str) and ERROR_CODE.fullmatch(node.value)}
+    return found
+
+
+def error_codes_named_in(text):
+    return {piece for piece in code(text) if ERROR_CODE.fullmatch(piece)}
+
+
+def test_the_error_codes_are_those_of_the_code():
+    documented, real = error_codes_named_in(read("docs/TROUBLESHOOTING.md")), error_codes_in_the_code()
+    assert len(real) > 100, "the codes were not found in the code"
+    assert documented - real == set(), "documented, but not in the code"
+    assert real - documented == set(), "in the code, but not documented"
+
+
+def test_the_codes_of_model_errors_are_described():
+    listed = re.search(r"``code`` is (.+?)\.", read("guardrails/providers/base.py"), re.S).group(1)
+    for name in re.findall(r"[a-z]+_[a-z]+|busy|refused|unauthorized", listed):
+        assert "| `%s` |" % name in read("docs/TROUBLESHOOTING.md")
+
+
+# ---------------------------------------------------------------------------
 # The checks find the mistakes they are for
 # ---------------------------------------------------------------------------
 
@@ -261,3 +351,15 @@ def test_headings_get_the_ids_of_github():
 def test_an_unknown_setting_is_found():
     assert settings_named_in("`GUNICORN_BIND=x` and `$GONE_NAME` but not NOT_CODE, `AIGUARD_MGMT_`, `docs/GATEWAY_MODE.md`") == {
         "GUNICORN_BIND", "AIGUARD_MGMT_"}
+
+
+def test_a_wrong_command_is_found():
+    text = "`aiguard apply --approve X` `aiguard plan --approve X` `aiguard undo` and `aiguard fix https-inspection --add-rule`"
+    assert unknown_commands(text) == [("plan", "--approve"), ("undo", "")]
+    assert "rollback" in missing_options(text) and "--scope" in missing_options(text)
+
+
+def test_an_unknown_error_code_is_found():
+    named = error_codes_named_in("`web.no_plan`, `web.gone` and `app.py`, but not web.not_code")
+    assert named == {"web.no_plan", "web.gone"}
+    assert named - error_codes_in_the_code() == {"web.gone"}
