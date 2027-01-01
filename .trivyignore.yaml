@@ -1,0 +1,39 @@
+# Known security problems in the image that we accept, each with the reason. CI scans
+# every image with Trivy and refuses to publish one with a serious problem that has a
+# fix, unless it is listed here. (Problems without a fix do not stop a release.)
+#
+# All entries are about transformers 4.51.3. llm-guard 0.3.16 works with exactly this
+# version, so there is no update to take. An entry covers this version only. After
+# "expired_at" the scan fails again: see whether a newer llm-guard exists, then remove
+# the entry or write down why it still holds. "make audit" lists all known problems.
+
+vulnerabilities:
+  - id: CVE-2026-4372
+    purls: ["pkg:pypi/transformers@4.51.3"]
+    expired_at: 2027-06-30
+    statement: >-
+      A model's config.json can name a second repository whose code is then run. The app
+      loads only the models named in its own code (LLM_GUARD_MODELS), and visitors cannot
+      enter a model name. What remains: one of those publishers changes a model to do harm.
+      The app runs without root rights and cannot change its own code.
+
+  - id: CVE-2026-5241
+    purls: ["pkg:pypi/transformers@4.51.3"]
+    expired_at: 2027-06-30
+    statement: >-
+      A LightGlue model can run code while it loads. The app loads no LightGlue model and
+      only the models named in its own code; what remains is the same as for CVE-2026-4372.
+
+  - id: CVE-2026-9856
+    purls: ["pkg:pypi/transformers@4.51.3"]
+    expired_at: 2027-06-30
+    statement: >-
+      Saving a tokenizer (save_pretrained) can write outside the chosen folder. The app
+      downloads and loads models but never saves one.
+
+  - id: CVE-2026-145808
+    purls: ["pkg:pypi/transformers@4.51.3"]
+    expired_at: 2027-06-30
+    statement: >-
+      This is about the web server that the command "transformers serve" starts. The image
+      never starts it.

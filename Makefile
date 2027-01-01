@@ -16,7 +16,7 @@ ARGS ?=
 
 .DEFAULT_GOAL := help
 .PHONY: help up prod dev down logs health shell backup backup-download restore migrate destroy-data \
-        install test lint format check-deploy clean \
+        install install-ml test test-frontend test-image lint format lock lock-upgrade audit check-deploy clean \
         aiguard-test aiguard-help aiguard-version aiguard-status aiguard-logs aiguard-run
 
 help: ## List the commands
@@ -75,20 +75,40 @@ destroy-data: ## Delete ALL data, after one last backup: make destroy-data CONFI
 
 # --- Work on the code ------------------------------------------------------
 
-install: ## Install the app and the test tools into the active Python environment
-	$(PYTHON) -m pip install -r requirements-torch.txt
-	$(PYTHON) -m pip install -r requirements-dev.txt
+install: ## Install the app (without LLM Guard) and the tools into the active Python environment
+	$(PYTHON) -m pip install --no-deps --require-hashes -r requirements-dev.txt
+
+install-ml: ## Add LLM Guard, as in the image: Linux on x86_64 and Python 3.12 only
+	$(PYTHON) -m pip install --no-deps --require-hashes -r requirements-torch.txt
+	$(PYTHON) -m pip install --no-deps --require-hashes -r requirements.txt
 
 test: ## Run all tests
 	$(PYTHON) -m pytest -q
 
-lint: ## Look for errors in the code and the shell scripts
-	$(PYTHON) -m ruff check --select E9,F63,F7,F82 .
+test-frontend: ## Run the unit tests of the JavaScript (need Node.js)
+	$(if $(wildcard tests/frontend/*.test.mjs),node --test $(wildcard tests/frontend/*.test.mjs),@echo "There are no JavaScript tests.")
+
+test-image: ## Build the image from this folder, start it and check it
+	docker build -t ai-guardrails-demo:test .
+	$(PYTHON) scripts/smoke_test.py ai-guardrails-demo:test
+
+lint: ## Look for errors in the Python code, the shell scripts and the JavaScript
+	$(PYTHON) -m ruff check .
 	@for script in scripts/*.sh; do bash -n "$$script" || exit 1; done
+	bash scripts/check_javascript.sh
 
 format: ## Format the files given in ARGS: make format ARGS=scripts/backup.py
 	@[ -n "$(ARGS)" ] || { echo "Name the files: make format ARGS=scripts/backup.py" >&2; exit 1; }
 	$(PYTHON) -m ruff format $(ARGS)
+
+lock: ## Write the lock files after a change in a requirements*.in file
+	$(PYTHON) scripts/lock_requirements.py
+
+lock-upgrade: ## Move the lock files to newer versions: of all packages, or of those in ARGS
+	$(PYTHON) scripts/lock_requirements.py --upgrade $(ARGS)
+
+audit: ## List known security problems of the locked packages, also the accepted ones
+	$(PYTHON) -m pip_audit --require-hashes --disable-pip -r requirements.txt
 
 check-deploy: ## Check the Docker, Compose and nginx files
 	$(PYTHON) scripts/check_deploy_config.py --self-test
