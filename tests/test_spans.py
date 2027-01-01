@@ -3,7 +3,7 @@
 import pytest
 
 from guardrails.guard_client import Match
-from guardrails.spans import Span, locate, masked_text, merge, segments
+from guardrails.spans import Span, locate, masked_text, merge, repeats, segments
 
 TEXT = "Caf\u00e9 \U0001f600 write to jo@example.com today"
 MAIL = "jo@example.com"
@@ -31,6 +31,12 @@ def test_the_matched_text_wins_over_wrong_offsets():
 def test_of_two_equal_texts_only_the_offsets_can_choose():
     assert locate("ab ab ab", Match("pii", 3, 5, text="ab")) == Span(3, 5, "pii")
     assert locate("ab ab ab", Match("pii", 4, 5, text="ab")) is None
+
+
+def test_repeats_are_whole_words():
+    assert repeats("Jo, Join Jo", "Jo", "pii/name") == [Span(0, 2, "pii/name"), Span(9, 11, "pii/name")]
+    assert repeats("+1 555, +1 555", "+1 555", "pii") == [Span(0, 6, "pii"), Span(8, 14, "pii")]
+    assert repeats("a b", " ", "pii") == []
 
 
 def test_without_the_matched_text_only_plain_ascii_is_certain():
