@@ -1,46 +1,44 @@
+# Data of this installation. The leading "/" matters: the package has folders
+# with names like these (guardrails/data), and they belong in git.
+/instance/
+/logs/
+/backups/
+/models_cache/
+.aiguard/
+
+# Settings, keys and certificates
 .env
-.venv/
-venv/
-env/
-__pycache__/
-instance/
-logs/
-backups/
-*.pyc
-.DS_Store
-.pytest_cache/
-htmlcov/
-.coverage
-*.egg-info/
-
-# IDEs and Editors
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# OS Files
-Thumbs.db
-
-# Local Development
-.gemini/
-tmp/
-models_cache/
-data/
-instance/
-
-# Secrets and certificates (TLS private keys, exported CAs, PKCS#12 bundles)
-nginx/ssl/
+.env.*
+!.env.example
+/nginx/ssl/
+/certs/*.crt
 *.key
 *.pem
 *.p12
 *.pfx
-.env.*
-!.env.example
-# AI Guard Demo Kit runtime files (logs, state, reports)
-.aiguard/
 
-# Lab CA certificates for the Docker build (certs/README.md explains)
-certs/*.crt
-# Built lab installer (scripts/make_lab_installer.sh)
-dist/
+# Python
+/.venv/
+/venv/
+/env/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+/htmlcov/
+
+# Built files (scripts/make_lab_installer.sh) and scratch folders
+/dist/
+/build/
+/tmp/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.gemini/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

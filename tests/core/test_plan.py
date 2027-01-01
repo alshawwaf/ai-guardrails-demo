@@ -138,9 +138,9 @@ def test_owned_modules_stdlib_only_py38_and_no_insecure_calls():
 
 
 def test_builtin_templates_load_as_package_data():
-    from importlib import resources
+    import pkgutil  # importlib.resources.files needs Python 3.9
 
-    assert resources.files("aiguard.templates").joinpath("ai-agent-security.json").is_file()
+    assert pkgutil.get_data("aiguard.templates", "ai-agent-security.json")
     ids = [t["id"] for t in list_templates()]
     assert "ai-agent-security" in ids and "https-inspection" in ids
     t = load_template("ai-agent-security")

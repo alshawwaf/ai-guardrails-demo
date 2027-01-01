@@ -1,70 +1,193 @@
-"""The Docker and nginx files keep the client address trustworthy (scripts/check_deploy_config.py).
+"""The packaging keeps the promises other parts rely on.
 
-CI also runs the script on what Docker Compose resolves; this keeps the text checks and
-their self-test in the normal pytest run, without Docker.
+scripts/check_deploy_config.py holds the rules for the Docker, Compose and nginx files;
+CI also runs it on what Docker Compose resolves. The tests here run the same rules
+without Docker, and check what the script does not cover: the settings template, the
+ignore rules of git, and line endings.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
+pytest.importorskip("yaml", reason="scripts/check_deploy_config.py needs PyYAML")
+
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = ROOT / "scripts" / "check_deploy_config.py"
+
+# Read by the app through a name in a variable, so the search below cannot see them.
+READ_INDIRECTLY = {
+    "SETTINGS_ENCRYPTION_KEY",
+    "AIGUARD_MGMT_FINGERPRINT_SHA1",
+    "GROQ_API_KEY",
+    "MISTRAL_API_KEY",
+    "TOGETHER_API_KEY",
+    "FIREWORKS_API_KEY",
+    "COHERE_API_KEY",
+    "PERPLEXITY_API_KEY",
+}
+# Decided for the overhaul and built in parallel (guardrails/).
+IN_PROGRESS = {"GATEWAY_MODE_ENABLED", "FRAME_ANCESTORS"}
+# Read from the terminal or set by the build, not settings a user chooses.
+NOT_SETTINGS = {"NO_COLOR", "TERM", "APP_VERSION", "AIGUARD_KEY"}
+COMPOSE_ONLY = {"APP_TAG", "VOLUME_PREFIX", "REDIS_PASSWORD", "COMPOSE_FILE"}
+# The template shows another value than the code, on purpose.
+DIFFERENT_DEFAULT = {
+    "OLLAMA_API_URL": "the template shows the default inside a container",
+    "HF_HOME": "the code names the folder in the container",
+}
 
 
 @pytest.fixture(scope="module")
 def checker():
-    spec = importlib.util.spec_from_file_location("check_deploy_config", str(SCRIPT))
+    spec = importlib.util.spec_from_file_location("check_deploy_config", str(ROOT / "scripts" / "check_deploy_config.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def test_nginx_sets_every_forwarded_header_itself(checker):
-    text = (ROOT / "nginx" / "nginx.conf").read_text(encoding="utf-8")
-    assert checker.nginx_problems(text) == []
+def read(name):
+    return (ROOT / name).read_text(encoding="utf-8")
 
 
-def test_compose_files_trust_exactly_the_bundled_proxy(checker):
-    base = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    prod = (ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8")
-    assert checker.compose_text_problems(base, prod) == []
+def test_the_repository_follows_every_rule(checker):
+    assert checker.repository_problems() == []
 
 
-def test_checks_catch_the_known_mistakes(checker):
+def test_the_rules_catch_the_known_mistakes(checker):
     assert checker.self_test() == []
 
 
-def test_gateway_api_is_rate_limited_in_both_server_blocks(checker):
-    """Defense in depth for /gateway/api/ (the app limits connect / domain / key check /
-    apply itself): the active server and the commented TLS twin both limit it, loosely
-    enough for the console's job polling (1 request per second)."""
-    text = (ROOT / "nginx" / "nginx.conf").read_text(encoding="utf-8")
-    assert "zone=gateway_api" in checker._strip_comments(text)
-    blocks = [checker._parse_blocks(text)] + [
-        checker._parse_blocks(b) for b in checker._commented_server_blocks(text)]
-    assert len(blocks) == 2
-
-    def locations(block):
-        for child in block["children"]:
-            if child["name"] == "location":
-                yield child
-            yield from locations(child)
-
-    for block in blocks:
-        api = [loc for loc in locations(block) if loc["args"] == ["/gateway/api/"]]
-        assert len(api) == 1
-        limits = [d for d in api[0]["directives"] if d[0] == "limit_req"]
-        assert limits and "zone=gateway_api" in limits[0]
+# ---------------------------------------------------------------------------
+# .env.example
+# ---------------------------------------------------------------------------
 
 
-def test_web_service_has_a_stop_grace_period_for_the_shutdown(checker):
-    base = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    web = checker._service_block(base, "web") or []
-    grace = [line.split(":", 1)[1].strip() for line in web
-             if line.startswith("    stop_grace_period:")]
-    assert grace and grace[0].endswith("s") and int(grace[0][:-1]) >= 15
-    assert any(line.strip() == "init: true" for line in web)
+def template_settings():
+    """{name: (value, active)} from .env.example."""
+    found = {}
+    for line in read(".env.example").splitlines():
+        match = re.match(r"^(#?)([A-Z][A-Z0-9_]+)=(.*)$", line)
+        if match:
+            assert match.group(2) not in found, "%s is listed twice" % match.group(2)
+            found[match.group(2)] = (match.group(3), not match.group(1))
+    return found
+
+
+def source_files():
+    yield from (ROOT / name for name in ("app.py", "secure_settings.py", "scripts/backup.py", "scripts/gunicorn.conf.py"))
+    for package in ("guardrails", "gateway_mode", "aiguard"):
+        yield from (ROOT / package).rglob("*.py")
+
+
+def settings_in_code():
+    """{name: default as text, or None} for every environment variable the code reads by name."""
+    call = re.compile(
+        r"(?:environ\.get|\w*env\w*|_setting|_whole_number)\(\s*[\"']([A-Z][A-Z0-9_]+)[\"']"
+        r"(?:,\s*(?:[\"']([^\"']*)[\"']|(\d+))\s*[,)])?"
+    )
+    constant = re.compile(r"^\w*ENV\w*\s*=\s*[\"']([A-Z][A-Z0-9_]+)[\"']", re.M)
+    found = {}
+    for path in source_files():
+        text = path.read_text(encoding="utf-8")
+        for name, quoted, number in call.findall(text):
+            found[name] = found.get(name) or quoted or number or None
+        for name in constant.findall(text):
+            found.setdefault(name, None)
+    return found
+
+
+def test_the_template_lists_every_setting_the_code_reads():
+    missing = set(settings_in_code()) - set(template_settings()) - NOT_SETTINGS
+    assert not missing, "add these to .env.example with one line of explanation: %s" % sorted(missing)
+
+
+def test_the_template_lists_nothing_that_has_no_effect():
+    known = set(settings_in_code()) | READ_INDIRECTLY | IN_PROGRESS | COMPOSE_ONLY
+    unknown = set(template_settings()) - known
+    assert not unknown, "nothing reads these: %s" % sorted(unknown)
+
+
+def test_the_template_shows_the_real_defaults():
+    template = template_settings()
+    wrong = {
+        name: (template[name][0], default)
+        for name, default in settings_in_code().items()
+        if default and name in template and name not in DIFFERENT_DEFAULT and template[name][0] != default
+    }
+    assert not wrong, "(template, code): %s" % wrong
+
+
+def test_compose_uses_the_defaults_of_the_template():
+    import yaml
+
+    template = template_settings()
+    environment = yaml.safe_load(read("docker-compose.yml"))["services"]["web"]["environment"]
+    defaults = {name: re.fullmatch(r"\$\{%s:-(.*)\}" % name, value) for name, value in environment.items()}
+    found = {name: match.group(1) for name, match in defaults.items() if match and name != "TRUSTED_PROXY_HOPS"}
+    # An older .env may hold these with no value, and the app would then use the empty text.
+    assert {"OPENAI_API_URL", "AZURE_OPENAI_DEPLOYMENT", "OLLAMA_MODEL", "DEFAULT_LLM_PROVIDER",
+            "DEFAULT_LLM_MODEL"} <= set(found)
+    assert {name: template[name][0] for name in found} == found
+
+
+def test_active_lines_of_the_template_hold_no_secret_and_break_nothing():
+    active = {name: value for name, (value, on) in template_settings().items() if on}
+    filled = {name for name, value in active.items() if value}
+    assert filled == {"DEFAULT_ADMIN_EMAIL"}
+    # An empty value must mean "not set" for every line that is active.
+    for name in set(active) - filled:
+        assert name.endswith(("_KEY", "_PASSWORD", "_PROJECT_ID", "_ENDPOINT")), name
+
+
+def test_the_template_explains_every_setting():
+    lines = read(".env.example").splitlines()
+    for number, line in enumerate(lines):
+        if re.match(r"^#?[A-Z][A-Z0-9_]+=", line):
+            above = number
+            while re.match(r"^#?[A-Z][A-Z0-9_]+=", lines[above]):
+                above -= 1
+            assert re.match(r"^# +\S", lines[above]), "no explanation above %r" % line
+
+
+# ---------------------------------------------------------------------------
+# git and line endings
+# ---------------------------------------------------------------------------
+
+
+def git(*args):
+    return subprocess.run(["git", *args], cwd=str(ROOT), capture_output=True, text=True)
+
+
+needs_git = pytest.mark.skipif(
+    shutil.which("git") is None or not (ROOT / ".git").exists(), reason="not a git checkout"
+)
+
+
+@needs_git
+@pytest.mark.parametrize("path", [
+    "data/triggers.json", "guardrails/data/scenarios.json", "guardrails/logs/routes.py",
+    "static/vendor/chart.js/dist/chart.js", ".env.example", "certs/README.md",
+])
+def test_git_keeps_files_that_belong_to_the_app(path):
+    assert git("check-ignore", "-q", "--no-index", path).returncode == 1, "%s is ignored" % path
+
+
+@needs_git
+@pytest.mark.parametrize("path", [
+    ".env", ".env.local", "instance/.settings_key", "logs/application.log", "models_cache/x", "certs/outbound-ca.crt",
+    "nginx/ssl/server.crt", "backups/guardrails-20000101-000000.tar.gz", "certs/server.key",
+])
+def test_git_ignores_local_data_and_secrets(path):
+    assert git("check-ignore", "-q", "--no-index", path).returncode == 0, "%s is not ignored" % path
+
+
+def test_files_that_run_on_linux_have_lf_line_endings():
+    names = [".env.example", "Dockerfile", "Makefile", "docker-compose.yml", "nginx/nginx.conf", "nginx/locations.conf"]
+    names += ["scripts/" + path.name for path in (ROOT / "scripts").glob("*.sh")]
+    assert [name for name in names if b"\r" in (ROOT / name).read_bytes()] == []

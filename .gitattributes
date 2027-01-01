@@ -1,4 +1,13 @@
-# Auto detect text files and perform LF normalization
+# Normalize line endings in the repository.
 * text=auto
-# Shell scripts must keep LF endings (they run on Linux lab hosts and in the image)
+# These run or are read on Linux, also from a Windows checkout: always LF.
 *.sh text eol=lf
+*.conf text eol=lf
+*.yml text eol=lf
+Dockerfile text eol=lf
+.dockerignore text eol=lf
+Makefile text eol=lf
+.env.example text eol=lf
+requirements*.txt text eol=lf
+requirements*.in text eol=lf
+scripts/*.py text eol=lf

@@ -1,0 +1,43 @@
+# For work on the code: builds the image from this folder, runs the code from
+# this folder and restarts the app when a Python file changes.
+#
+#   docker compose -f docker-compose.dev.yml up --build    (make dev)
+#
+# It is a project of its own with its own volumes, so it never touches the data
+# or the containers of docker-compose.yml.
+
+name: ai-guardrails-demo-dev
+
+services:
+  web:
+    build: .
+    init: true
+    # The code is mounted read-only beside the image's own copy. Data goes to the
+    # volumes, because the image sets absolute paths for it.
+    working_dir: /src
+    command: ["gunicorn", "--config", "scripts/gunicorn.conf.py", "--reload", "app:app"]
+    ports: ["${APP_PORT:-9000}:9000"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_PORT: "9000"
+      TRUSTED_PROXY_HOPS: "0"
+      INSTANCE_DIR: /app/instance
+      LOGS_DIR: /app/logs
+      BACKUP_DIR: /app/backups
+      HF_HOME: /app/models_cache
+      AIGUARD_HOME: /app/logs/aiguard
+      OLLAMA_API_URL: ${OLLAMA_API_URL:-http://host.docker.internal:11434}
+    volumes:
+      - .:/src:ro
+      - instance:/app/instance
+      - logs:/app/logs
+      - models:/app/models_cache
+    stop_grace_period: 30s
+
+volumes:
+  instance:
+  logs:
+  models:

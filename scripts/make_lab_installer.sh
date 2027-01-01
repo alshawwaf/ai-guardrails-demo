@@ -32,7 +32,7 @@ fi
 # .env.* holds local settings (.env.local, .env.prod, ...): excluded, then .env.example is added back.
 ( cd "$ROOT/.." && COPYFILE_DISABLE=1 tar cf "$TMP/kit.tar" ${TAR_FLAGS[@]+"${TAR_FLAGS[@]}"} \
     --exclude='.git' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.DS_Store' \
-    --exclude='.venv' --exclude='venv' --exclude='node_modules' --exclude='.aiguard' \
+    --exclude='.ruff_cache' --exclude='.venv' --exclude='venv' --exclude='node_modules' --exclude='.aiguard' \
     --exclude="$BASE/dist" --exclude="$BASE/tests" --exclude="$BASE/tmp" \
     --exclude="$BASE/instance" --exclude="$BASE/logs" \
     --exclude="$BASE/backups" --exclude="$BASE/models_cache" \

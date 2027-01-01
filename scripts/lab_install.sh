@@ -147,13 +147,21 @@ rerun_cmd() {  # rerun_cmd [EXTRA]: the command that started this installer, plu
   printf '%s' "$q"
 }
 
+container_running() {
+  command -v docker >/dev/null 2>&1 && [ "$($SUDO docker inspect -f '{{.State.Running}}' aiguard-web 2>/dev/null || true)" = true ]
+}
+# Stopping gives Gateway Mode time to discard unpublished changes and sign out of the
+# management server; "docker rm -f" would not.
+stop_container() { $SUDO docker stop -t 30 aiguard-web >/dev/null; }
+
 # ---------------------------------------------------------------- uninstall
 if [ "$UNINSTALL" = 1 ]; then
   say "Removing the container and image (data in $DIR is kept)"
   if ! command -v docker >/dev/null 2>&1; then
     warn "Docker is not installed: no container or image to remove"
   else
-    if $SUDO docker rm -f aiguard-web >/dev/null 2>&1; then ok "container removed"; else warn "no container"; fi
+    if container_running; then stop_container; fi
+    if $SUDO docker rm aiguard-web >/dev/null 2>&1; then ok "container removed"; else warn "no container"; fi
     if $SUDO docker rmi aiguard-web:lab >/dev/null 2>&1; then ok "image removed"; else warn "no image"; fi
   fi
   echo "    The outbound CA stays trusted on this host (/usr/local/share/ca-certificates/aiguard-outbound-ca-*.crt,"
@@ -268,17 +276,38 @@ if [ -n "$PAYLOAD_LINE" ]; then
   fi
   if [ -d "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
     BAK="${DIR}.bak-${TS}"; if [ -e "$BAK" ]; then BAK="${BAK}-$$"; fi
-    cp -a "$DIR" "$BAK"
+    # The data must not change while it is copied.
+    WAS_RUNNING=0
+    if container_running; then
+      if [ "$SKIP_DOCKER" = 1 ]; then
+        die "The web console is running, and --skip-docker leaves Docker alone." \
+            "Stop it, then run the installer again: ${SUDO:+$SUDO }docker stop -t 30 aiguard-web"
+      fi
+      stop_container; WAS_RUNNING=1
+      ok "stopped the running web console; it starts again at the end"
+    fi
+    # Earlier versions ran the container as root: hand its files to this user once.
+    for data in instance logs models_cache; do
+      if [ -n "$(find "$DIR/$data" ! -user "$(id -u)" -print -quit 2>/dev/null)" ]; then
+        $SUDO chown -R "$(id -u):$(id -g)" "$DIR/$data"
+      fi
+    done
     # keep this host's settings, data and CA files; replace the code
     for keep in .env instance logs; do if [ -e "$DIR/$keep" ]; then cp -a "$DIR/$keep" "$SRC/"; fi; done
     for crt in "$DIR"/certs/*.crt; do if [ -f "$crt" ]; then cp -a "$crt" "$SRC/certs/"; fi; done
-    rm -rf "$DIR"
+    mv "$DIR" "$BAK"
     ok "updated (previous copy kept in $BAK)"
     UPDATED=1
   fi
   mkdir -p "$(dirname "$DIR")"
   if [ -d "$DIR" ]; then rmdir "$DIR"; fi   # an empty folder given with --dir
   mv "$SRC" "$DIR"
+  # The downloaded models are large, so they are moved instead of copied.
+  if [ "$UPDATED" = 1 ] && [ -d "$BAK/models_cache" ]; then mv "$BAK/models_cache" "$DIR/models_cache"; fi
+  if [ "$UPDATED" = 1 ] && [ "$WAS_RUNNING" = 1 ] && [ "$SKIP_BUILD" = 1 ]; then
+    $SUDO docker start aiguard-web >/dev/null
+    ok "started the web console again (still the previous image, because of --skip-build)"
+  fi
   ok "kit $(grep -m1 -o '__version__ = "[^"]*"' "$DIR/aiguard/__init__.py" 2>/dev/null | cut -d'"' -f2 || true) in $DIR"
 else
   REPO="$(cd "$(dirname "$SELF")/.." && pwd)"
@@ -288,7 +317,7 @@ else
   ok "using the repository at $DIR"
 fi
 cd "$DIR"
-mkdir -p certs instance/aiguard logs data
+mkdir -p certs instance/aiguard logs models_cache
 
 # ---------------------------------------------------------------- management server (steps 2 and 5)
 MGMT_PROBED=0 MGMT_TLS=0 MGMT_CERT_PROBLEM=1 MGMT_NAME_OK="" MGMT_VNAME="" MGMT_SHA1="" MGMT_API=""
@@ -773,7 +802,7 @@ say "Docker"
 DOCKER_CERTS_D="" RESTARTED=0 N_RUNNING="?" PULL="" PULL_LOG="$WORK/pull.log"
 X509_RE='x509|certificate signed by unknown authority|failed to verify certificate|certificate verify failed|certificate is not trusted'
 BASE_IMAGE="$(awk 'toupper($1) == "FROM" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { print $i; exit } }' Dockerfile 2>/dev/null || true)"
-BASE_IMAGE="${BASE_IMAGE:-python:3.11-slim}"
+BASE_IMAGE="${BASE_IMAGE:-python:3.12-slim-trixie}"
 running_text() { case "$N_RUNNING" in 0) echo "no running containers" ;; "?") echo "all running containers" ;; *) echo "all $N_RUNNING running containers" ;; esac; }
 docker_certs_d() {  # the CA(s) for Docker's registries: read on every pull, no restart needed
   local h f="$WORK/docker-ca.crt"
@@ -944,6 +973,7 @@ fi
 chmod 600 .env
 if [ -n "$APP_PORT_OPT" ]; then set_env APP_PORT "$APP_PORT_OPT"; fi
 PORT="$(get_env APP_PORT)"; PORT="${PORT:-9000}"
+set_env GATEWAY_MODE_ENABLED true   # the web console this kit is for
 if [ -n "$HOST_IP" ]; then set_env AIGUARD_LOCAL_IP "$HOST_IP"; fi
 if [ -n "$GATEWAY" ]; then set_env AIGUARD_GATEWAY "$GATEWAY"; fi
 if [ -n "$MGMT_TYPE" ]; then set_env AIGUARD_MGMT_TYPE "$MGMT_TYPE"; fi

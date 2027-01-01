@@ -1,0 +1,13 @@
+# For work on the code, on any system with Python 3.10 or later: the app without the
+# machine learning packages (the tests replace those), and the tools.
+# After a change: make lock
+-r requirements-web.in
+pytest
+pytest-timeout
+pytest-cov
+playwright
+PyYAML
+ruff
+# Its current version needs Python 3.11.
+pip-audit; python_version >= "3.11"
+uv
