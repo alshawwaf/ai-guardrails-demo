@@ -2,6 +2,8 @@
 
 import pytest
 
+from guardrails.runs.legacy_import import migrate_logs_from_file
+
 LEGACY_LINES = (
     '2023-10-27 10:00:00\tTest Prompt 1\tSuccess\t'
     '{"breakdown": [{"detected": true, "detector_type": "moderated_content/crime"}]}\n'
@@ -24,7 +26,7 @@ def legacy_log(app_module, no_runs, monkeypatch, tmp_path):
 
 def import_logs(app_module):
     with app_module.app.app_context():
-        app_module.migrate_logs_from_file()
+        migrate_logs_from_file()
         return app_module.Log.query.order_by(app_module.Log.timestamp).all()
 
 

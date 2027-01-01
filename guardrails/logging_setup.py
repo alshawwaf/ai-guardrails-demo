@@ -48,7 +48,8 @@ def configure_logging(logs_dir):
         datefmt="%Y-%m-%d %H:%M:%S",
     )
     for handler in logging.getLogger().handlers:
-        handler.addFilter(SingleLineLogFilter())
+        if not any(isinstance(f, SingleLineLogFilter) for f in handler.filters):
+            handler.addFilter(SingleLineLogFilter())
 
 
 def startup_warning(message):

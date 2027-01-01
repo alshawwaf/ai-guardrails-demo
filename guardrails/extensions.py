@@ -1,4 +1,4 @@
-"""Flask extensions, created without an app. app.py connects each one to the app."""
+"""Flask extensions, created without an app. create_app() connects each one to the app."""
 
 from functools import wraps
 
@@ -45,7 +45,11 @@ swagger_config = {
     "specs_route": "/apispec_1.json",  # Serve spec but not UI
 }
 
-swagger = Swagger(template=swagger_template, config=swagger_config)
+
+def init_swagger(flask_app):
+    """Describe the routes at /apispec_1.json. Call it before the routes are added."""
+    Swagger(flask_app, template=swagger_template, config=swagger_config)
+
 
 _bound_app = None
 

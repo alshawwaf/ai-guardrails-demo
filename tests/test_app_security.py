@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import runpy
 import secrets
 import stat
 import sys
@@ -41,6 +42,7 @@ from guardrails.security.gate import is_api_path
 from guardrails.security.headers import CHARTJS_CDN_URL, chartjs_vendored
 from guardrails.security.origin import configure_cors, origin_is_same, parse_cors_origins
 from guardrails.security.proxy import apply_proxy_fix
+from guardrails.settings.upgrade import migrate_plaintext_secrets
 from guardrails.textsafe import clean_log_text, prompt_fingerprint
 
 PUBLIC_ENDPOINTS = {"auth.login", "static", "system.health_check"}
@@ -329,10 +331,16 @@ def test_debug_off_by_default(app_module, monkeypatch):
         assert debug_enabled() is expected, value
 
 
-def test_app_run_uses_debug_gate():
-    source = open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "app.py"), encoding="utf-8").read()
-    assert "debug=True" not in source
-    assert "app.run(debug=debug_enabled()" in source
+@pytest.mark.parametrize("flask_debug, expected", [("", False), ("yes", False), ("1", True)])
+def test_python_app_py_uses_the_debug_gate(monkeypatch, flask_debug, expected):
+    started = []
+    monkeypatch.setattr("guardrails.factory.create_app",
+                        lambda: types.SimpleNamespace(run=lambda **options: started.append(options)))
+    monkeypatch.setenv("FLASK_DEBUG", flask_debug)
+    monkeypatch.delenv("APP_HOST", raising=False)
+    monkeypatch.setenv("APP_PORT", "9100")
+    runpy.run_path(os.path.join(os.path.dirname(os.path.dirname(__file__)), "app.py"), run_name="__main__")
+    assert started == [{"debug": expected, "host": "127.0.0.1", "port": 9100}]
 
 
 # ---------------------------------------------------------------------------
@@ -468,12 +476,12 @@ def test_startup_migration_encrypts_plaintext_rows(app_module, clean_settings, p
         app_module.db.session.add(app_module.Settings(key="ANTHROPIC_API_KEY", value=value))
         app_module.db.session.add(app_module.Settings(key="OLLAMA_API_URL", value="http://127.0.0.1:9"))
         app_module.db.session.commit()
-        assert app_module.migrate_plaintext_secrets() == 1
+        assert migrate_plaintext_secrets() == 1
         raw = app_module.db.session.get(app_module.Settings, "ANTHROPIC_API_KEY").value
         assert raw.startswith("enc:v2:") and value not in raw
         assert app_module.get_setting("ANTHROPIC_API_KEY") == value
         assert app_module.db.session.get(app_module.Settings, "OLLAMA_API_URL").value == "http://127.0.0.1:9"
-        assert app_module.migrate_plaintext_secrets() == 0
+        assert migrate_plaintext_secrets() == 0
 
 
 def test_undecryptable_value_treated_as_unset(app_module, clean_settings):
@@ -1410,14 +1418,14 @@ def test_migration_upgrades_old_rows(app_module, clean_settings, pre_upgrade_ins
         assert app_module.get_setting("GEMINI_API_KEY") is None
         assert app_module.get_setting("AZURE_CONTENT_SAFETY_ENDPOINT") is None
 
-        assert app_module.migrate_plaintext_secrets() == 2
+        assert migrate_plaintext_secrets() == 2
         raw = app_module.db.session.get(app_module.Settings, "GEMINI_API_KEY").value
         assert raw.startswith("enc:v2:")
         assert app_module.get_setting("GEMINI_API_KEY") == value
         raw = app_module.db.session.get(app_module.Settings, "AZURE_CONTENT_SAFETY_ENDPOINT").value
         assert raw.startswith("mac:v1:")
         assert app_module.get_setting("AZURE_CONTENT_SAFETY_ENDPOINT") == "https://cs.example.invalid"
-        assert app_module.migrate_plaintext_secrets() == 0
+        assert migrate_plaintext_secrets() == 0
     assert pre_upgrade_install.exists()  # the upgrade is recorded and never runs again
 
 
@@ -1434,7 +1442,7 @@ def test_upgrade_never_launders_rows_written_later(app_module, clean_settings, c
         app_module.db.session.add(app_module.Settings(key="OPENAI_API_KEY", value="sk-planted-" + secrets.token_hex(8)))
         app_module.db.session.commit()
         with caplog.at_level(logging.WARNING):
-            assert app_module.migrate_plaintext_secrets() == 0  # "restart"
+            assert migrate_plaintext_secrets() == 0  # "restart"
         for key in ("AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "OPENAI_API_KEY"):
             raw = app_module.db.session.get(app_module.Settings, key).value
             assert not raw.startswith(("enc:v2:", "mac:v1:")), key
@@ -1460,7 +1468,7 @@ def test_migration_leaves_no_plaintext_in_the_database_file(app_module, clean_se
             app_module.db.session.add(app_module.Settings(key="PAD_%d" % index, value="padding-" + "p" * 40))
             app_module.db.session.commit()
         with caplog.at_level(logging.WARNING):
-            assert app_module.migrate_plaintext_secrets() == len(markers)
+            assert migrate_plaintext_secrets() == len(markers)
         for key, value in markers.items():
             assert app_module.get_setting(key) == value
         assert app_module.db.session.execute(text("PRAGMA secure_delete")).scalar() == 1
