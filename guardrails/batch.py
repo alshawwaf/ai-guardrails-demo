@@ -4,10 +4,10 @@ Every scenario becomes a normal playground run with its own trace in Logs.
 """
 
 import logging
-import statistics
 import threading
 import time
 import uuid
+from statistics import median_low
 
 from guardrails import expectation
 from guardrails.jobs import JobList, iso_time
@@ -221,5 +221,6 @@ def _as_json(batch_id, state, started, finished, items, options, problem, proble
         "progress": {"done": len(done), "total": total or len(items)},
         "items": items,
         "summary": {**expectation.totals(done),
-                    "median_scan_ms": round(statistics.median(times)) if times else None},
+                    # median_low: the same rule as the Dashboard (runs/timing.py).
+                    "median_scan_ms": median_low(times) if times else None},
     }

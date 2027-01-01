@@ -149,9 +149,9 @@ def test_a_detection_of_something_else_is_marked():
     assert found_something_else({**row, "checks": []}, "personal_data") is False  # an old run
 
 
-def test_the_median_of_an_even_number_of_times_is_in_the_middle():
+def test_the_median_follows_the_rule_of_the_dashboard():
     rows = [{"state": "passed", "outcome": None, "ms": ms} for ms in (10, 20, 30, 1000)]
-    assert totals(rows)["median_ms"] == 25
+    assert totals(rows)["median_ms"] == 20  # the lower one of the two in the middle
 
 
 def test_the_whole_library(app, signed_in, fakes, scenarios):
