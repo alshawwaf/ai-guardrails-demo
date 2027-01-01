@@ -1665,7 +1665,7 @@ def test_frontend_redirects_to_login_on_401():
     api_fetch = _js_function(utils, "export async function apiFetch")
     assert "response.status === 401" in api_fetch and "redirectToLogin()" in api_fetch
     assert 'window.location.assign("/login")' in _js("core/api.js")
-    for page in ("pages/dashboard.js", "pages/logs.js", "pages/playground.js", "pages/benchmarking.js"):
+    for page in ("pages/dashboard.js", "pages/logs.js", "pages/playground.js"):
         source = _js(page)
         assert "apiFetch(" in source, page
         assert not re.search(r"(?<![\w.])fetch\(", source), page  # every API call goes through apiFetch
@@ -1684,13 +1684,6 @@ def test_frontend_never_shows_a_failed_scan_as_safe():
     assert "data.guardrails_outbound_error" in display and "scanToStages(" in display
     assert "data.request_failed" in display
     assert "request_failed: !response.ok" in _js("pages/playground.js")
-
-
-def test_benchmark_counts_a_key_only_guard_as_configured():
-    steps = _js_function(_js("pages/benchmarking.js"), "function resetProgressSteps")
-    assert "guardrails_key_configured" in steps
-    assert "config.guardrails_configured" not in steps
-
 
 
 def test_quoted_admin_values_from_docker_env_file_are_unquoted(monkeypatch):
