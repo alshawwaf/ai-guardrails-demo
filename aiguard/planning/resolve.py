@@ -7,7 +7,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from .. import gateways as _gateways
 from ..errors import MgmtApiError, PlanError
 from ..mgmt import api_version_tuple, release_for_api, show_outbound_certificate
-from ..steps import HTTPS_ON, OUTBOUND_CA, Step
+from ..steps import Step
 from .common import _NOT_FOUND
 from .model import PlanOptions
 
@@ -195,16 +195,10 @@ def _check_outbound_certificate(client: Any, gw: Any, warnings: List[str]) -> No
                  % gw.name,
                  Step("Step 2: deploy that CA to the demo computers (aiguard trust-ca shows how)",
                       web="Step 2: deploy that CA to the demo computers (the outbound CA panel "
-                          "on Preflight shows how)", action=OUTBOUND_CA),
+                          "on Preflight shows how)"),
                  Step("Publish, then run aiguard fix https-inspection again",
-                      web='Publish, then press "Turn on for me" on Preflight again',
-                      action=HTTPS_ON)],
-            state="Nothing was changed.",
-            details={"action": [
-                {"id": "https-inspection", "label": "Turn on HTTPS Inspection again (asks for "
-                 "approval)", "cli": "aiguard fix https-inspection"},
-                {"id": "outbound-ca", "label": "Trust the outbound CA for the demo traffic",
-                 "cli": "aiguard trust-ca"}]}) from None
+                      web='Publish, then check again on Preflight and press "Turn on for me"')],
+            state="Nothing was changed.") from None
 
 
 _SCOPE_PROBES = ("show-host", "show-network", "show-group", "show-address-range",

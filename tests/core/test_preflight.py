@@ -26,8 +26,8 @@ from fakes import (LAB_DATA_TYPES_ERROR, FakeMgmtServer, FakeProviderServer,  # 
 
 from aiguard import gateways  # noqa: E402
 from aiguard.mgmt import MgmtClient  # noqa: E402
-from aiguard.preflight import (CHECK_IDS, TRUST_CA_FIX, CheckResult,  # noqa: E402
-                               PreflightReport, run_preflight)
+from aiguard.preflight import (CHECK_IDS, MGMT_UPGRADE_FIX, TRUST_CA_FIX,  # noqa: E402
+                               CheckResult, PreflightReport, run_preflight)
 from aiguard.runlog import RunLog  # noqa: E402
 
 AIGUARD_DIR = Path(__file__).resolve().parents[2] / "aiguard"
@@ -156,7 +156,7 @@ def test_detail_is_fetched_when_gateway_not_detailed(connect, pki, provider, run
 
 
 def test_https_off_is_blocking_and_fixable(connect, pki, provider, runlog):
-    srv, client, gw = connect(scenario="https_off")
+    srv, client, gw = connect(gateways_=[lab_gateway(https_inspection=False)])
     report = run(client, gw, pki, provider, runlog)
     c = by_id(report)
     https = c["https_gw"]
@@ -166,23 +166,20 @@ def test_https_off_is_blocking_and_fixable(connect, pki, provider, runlog):
     assert https.action == {"id": "https-inspection",
                             "label": "Turn on HTTPS Inspection on HQ-GW (asks for approval)",
                             "cli": "aiguard fix https-inspection", "options": {"add_rule": False}}
-    assert c["outbound_ca"].status == "warn" and not c["outbound_ca"].blocking
-    assert "needed before HTTPS Inspection can be enabled" in c["outbound_ca"].detail
     assert report.ok is False and report.failed_blocking == 1
     assert report.fixable() == ["https-inspection"]
     assert [b.id for b in report.blocking()] == ["https_gw"]
 
 
-def test_autonomous_mode_warns_not_blocking(connect, pki, provider, runlog):
+def test_autonomous_mode_blocks(connect, pki, provider, runlog):
     srv, client, gw = connect(scenario="autonomous")
     report = run(client, gw, pki, provider, runlog)
     tp = by_id(report)["tp_mode"]
-    assert tp.status == "warn" and tp.blocking is False
-    assert tp.detail.startswith("Custom threat profiles apply only when the gateway uses Custom "
-                                "Threat Prevention.")
+    assert tp.status == "fail" and tp.blocking is True
+    assert "the gateway would not stop any prompt" in tp.detail
     assert tp.fix[0] == ("SmartConsole > Gateways & Servers > HQ-GW (double-click) > General "
                          "Properties > Threat Prevention tab: select Custom Threat Prevention")
-    assert report.ok is True and report.warnings == 1
+    assert report.ok is False and [c.id for c in report.blocking()] == ["tp_mode"]
 
 
 def test_old_api_version_fails(connect, pki, provider, runlog):
@@ -519,3 +516,20 @@ def test_package_check_finds_the_layer_like_the_plan(connect, pki, provider, run
     c = by_id(run(client, gw, pki, provider, runlog))["package"]
     assert c.status == "pass", c.detail
     assert srv.calls_for("show-threat-layers")
+
+
+def test_no_outbound_ca_comes_before_https_inspection(connect, pki, provider, runlog):
+    srv, client, gw = connect(scenario="https_off")
+    report = run(client, gw, pki, provider, runlog)
+    assert [c.id for c in report.blocking()][:2] == ["outbound_ca", "https_gw"]
+    https = by_id(report)["https_gw"]
+    assert https.fixable is None and https.action is None and "https-inspection" not in report.fixable()
+    assert not any(getattr(step, "action", None) for c in ("outbound_ca", "https_gw")
+                   for step in by_id(report)[c].fix)
+
+
+def test_no_upgrade_is_asked_for_when_only_the_command_is_missing(connect, pki, provider, runlog):
+    srv, client, gw = connect(scenario="ai_unsupported")
+    check = by_id(run(client, gw, pki, provider, runlog))["ai_support"]
+    assert check.status == "fail" and check.blocking
+    assert "needs R82.20" not in check.detail and check.fix != MGMT_UPGRADE_FIX
