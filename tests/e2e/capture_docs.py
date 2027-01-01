@@ -308,7 +308,7 @@ class UnreachableError(Exception):
     """The page or the app did not reach a server, so the picture would show an error or nothing."""
 
 
-def take_patiently(browser, started, state, shot, theme):
+def take_patiently(name, browser, started, state, shot, theme):
     """The PNG of one picture, or the reason why there is none after some tries."""
     from playwright.sync_api import Error
 
@@ -318,7 +318,7 @@ def take_patiently(browser, started, state, shot, theme):
         except (Error, UnreachableError) as error:
             reason = str(error).partition("\n")[0]
         if attempt < TRIES:
-            print("  trying again in %d seconds: %s" % (PAUSE, reason), flush=True)
+            print("%s: %s Next try in %d seconds." % (name, reason.rstrip(".") + ".", PAUSE), flush=True)
             time.sleep(PAUSE)
     return None, reason
 
@@ -343,8 +343,8 @@ def take(browser, started, state, shot, theme):
         lost = [request for request in lost if "ERR_ABORTED" not in request]  # the page itself stopped those
         if lost:
             raise UnreachableError("a file did not load, %s" % lost[0])
-        if "could not be reached" in page.locator("body").inner_text():
-            raise UnreachableError("the page says that a stand-in could not be reached")
+        if "could not be reached" in page.locator(shot.area or "body").first.inner_text():
+            raise UnreachableError("the picture would say that a stand-in could not be reached")
         page.mouse.move(0, 0)
         page.evaluate("document.activeElement?.blur()")
         page.evaluate("document.fonts.ready.then(() => scrollTo(0, 0))")
@@ -386,7 +386,7 @@ def main(argv=None):
                 for name in names:
                     for theme in ("dark", "light"):
                         file = args.folder / ("%s-%s.png" % (name, theme))
-                        png, problem = take_patiently(browser, started, state, shots[name], theme)
+                        png, problem = take_patiently(file.name, browser, started, state, shots[name], theme)
                         if problem:
                             missing.append("%s: %s" % (file.name, problem))
                             continue
