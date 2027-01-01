@@ -24,7 +24,7 @@
   .first-step .btn { margin-top: var(--sp-1); }
 
   /* ------------------------------------------------------------- readiness */
-  .ready { display: flex; flex-wrap: wrap; min-width: 0; min-height: 4.5rem; border: 1px solid var(--border); border-radius: var(--radius-2); background: var(--surface-1); }
+  .ready { display: flex; flex-wrap: wrap; min-width: 0; min-height: 7.75rem; border: 1px solid var(--border); border-radius: var(--radius-2); background: var(--surface-1); }
   .ready__loading, .ready__failed { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin: auto var(--sp-4); color: var(--text-muted); font-size: var(--fs-sm); }
   .ready__failed { color: var(--text); }
   .ready__old { display: flex; flex: 1 0 100%; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--border); font-size: var(--fs-xs); }
@@ -34,12 +34,15 @@
   .ready__item + .ready__item { border-left: 1px solid var(--border); }
   .ready__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
   .ready__name { font-size: var(--fs-sm); font-weight: 600; }
-  .ready__text { grid-column: 1; color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.4; overflow-wrap: anywhere; }
-  .ready__actions { display: flex; grid-area: 1 / 2 / span 2; gap: var(--sp-2); }
+  .ready__whole { white-space: nowrap; }
+  .ready__text { grid-column: 1 / -1; color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.4; overflow-wrap: anywhere; }
+  .ready__actions { display: flex; grid-area: 1 / 2; align-self: start; gap: var(--sp-2); }
   .ready__actions:empty { display: none; }
+  .ready__actions .btn { white-space: nowrap; }
+  .ready__actions .btn--sm { min-height: 1.75rem; }
   /* A failure has a long reason and two buttons: the buttons go below the text. */
   .ready__item[data-state="failed"] { grid-template-columns: minmax(0, 1fr); }
-  .ready__item[data-state="failed"] .ready__actions { flex-wrap: wrap; grid-area: auto; margin-top: var(--sp-1); }
+  .ready__item[data-state="failed"] .ready__actions { grid-area: auto; }
 
   /* ------------------------------------------------------------- library */
   .library { display: flex; flex-direction: column; }
@@ -93,6 +96,11 @@
   .composer__head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); min-height: 2rem; }
   .composer__name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-4); min-width: 0; }
   .composer__about { color: var(--text-muted); font-size: var(--fs-sm); }
+  /* Prompt and buttons stay at the lower edge of the window while a long document is above them */
+  @media (min-width: 641px) {
+    .composer__write { position: sticky; bottom: 0; z-index: 1; margin: calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2)); padding: var(--sp-3) var(--sp-2); background: var(--surface-1); }
+    :root:has(.composer__write) { scroll-padding-bottom: 10rem; }
+  }
   /* The buttons stand next to the prompt, where the eye is after writing */
   .composer__ask { display: grid; grid-template-columns: minmax(0, 1fr) 8rem; gap: var(--sp-4); }
   .composer__actions { display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -189,7 +197,7 @@
   .batch__good .icon { width: 0.875rem; height: 0.875rem; color: var(--ok); }
   .batch__running { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text-muted); }
   .batch__found { gap: var(--sp-1); }
-  .batch__error { display: block; min-width: 18rem; }
+  .batch__error { display: block; }
 
   .chip { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 2rem; padding: 0 var(--sp-3); border: 1px solid var(--border-control); border-radius: var(--radius-pill); background: var(--surface-1); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 500; }
   .chip:hover { background: var(--surface-2); }
@@ -203,7 +211,7 @@
   .agent__head { display: flex; flex-direction: column; gap: var(--sp-2); }
   .agent__settings { align-items: flex-end; padding-top: 0; border-top: 0; }
   .agent__settings > .btn { margin-left: auto; }
-  .agent__settings fieldset:disabled { opacity: 0.5; }
+
   .agent__place { display: flex; flex-direction: column; gap: var(--sp-5); }
   @media (max-width: 640px) {
     #batch, #agent { padding: var(--sp-4); }

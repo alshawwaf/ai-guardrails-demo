@@ -59,9 +59,10 @@ export function createComparison(result, { animate = false, secrets = [], onShow
     const openable = new Set(trace.stages.filter((stage) => stage.request).map((stage) => stage.id));
     const text = verdictLines(trace) ?? [verdictInfo(trace.verdict).text];
     const part = (title, name, ...content) => el("div", { class: "side__part", dataset: { part: name } }, el("h4", {}, title), content);
+    // The texts are the proof, so they come first: on a laptop a large verdict would push them off the screen.
     const rows = [
-      verdictPanel(trace.verdict, { text: text.map((line) => el("span", { class: "trace__line" }, line)) }),
       part(receivesTitle(trace), "delivered", whatTheUserReceives(trace, () => openInspect(trace, "withheld"), leakedSecret(trace, secrets))),
+      verdictPanel(trace.verdict, { text: text.map((line) => el("span", { class: "trace__line" }, line)) }),
       part("What the model saw", "model", whatTheModelSaw(trace, "The whole input", maskedTexts(guarded), trace === guarded), failureView(trace)),
       el("div", { class: "side__foot" }, canInspect(trace) && el("button", { class: "btn btn--sm", type: "button", "aria-label": `Inspect requests and answers: ${about[1]}`, "aria-keyshortcuts": trace === guarded ? "I" : null, onclick: () => openInspect(trace) }, icon("search"), "Inspect requests and answers")),
     ];

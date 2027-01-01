@@ -18,9 +18,9 @@
     background: none;
     color: var(--text);
     text-align: center;
-    transition: opacity var(--slow), background-color var(--fast);
   }
-  button.gp-node:hover { background: var(--surface-2); }
+  /* No box: after Send the pointer often rests on a stage, and a box would look like a statement */
+  button.gp-node:hover .gp-name { text-decoration: underline; text-underline-offset: 0.2em; }
 
   .gp-chip {
     display: grid;
@@ -42,8 +42,9 @@
 
   .gp-stage[data-state="done"] .gp-chip { border-color: var(--tone); color: var(--tone); }
   .gp-stage.is-stop .gp-chip { border-color: transparent; background: var(--tone-fill); color: var(--on-fill); box-shadow: 0 0 0 5px var(--tone-bg); }
-  .gp-stage[data-state="off"] .gp-node { opacity: 0.55; }
-  .gp-stage[data-state="off"] .gp-chip { border-style: dashed; }
+  /* What did not run steps back, but its words must still be readable: no opacity */
+  .gp-stage[data-state="off"] .gp-node { color: var(--text-muted); }
+  .gp-stage[data-state="off"] .gp-chip { border-style: dashed; background: none; }
   .gp-stage[data-state="running"] .gp-chip { border-color: var(--accent-text); color: var(--accent-text); animation: gp-pulse 1.4s ease-in-out infinite; }
   @keyframes gp-pulse { 50% { box-shadow: 0 0 0 6px var(--accent-bg); } }
 

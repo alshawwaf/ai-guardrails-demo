@@ -13,8 +13,7 @@
   .trace__line { display: block; text-wrap: pretty; }
   .outcome { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); color: var(--text-muted); font-size: var(--fs-sm); }
 
-  /* What did not run steps back, but its words must still be readable */
-  :is(.trace, .trace__path) .gp-stage[data-state="off"] .gp-node { opacity: 0.75; }
+
   .only-print { display: none; }
   @media print {
     .only-print { display: block; }
@@ -106,7 +105,7 @@
   .tool-def .code { margin-top: var(--sp-2); background: var(--surface-1); }
 
   /* ------------------------------------------------------------- comparison */
-  .difference { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-4) var(--sp-5); border-radius: var(--radius-2); background: var(--surface-2); }
+  .difference { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-3) var(--sp-5); border-radius: var(--radius-2); background: var(--surface-2); }
   .difference__label { color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0; }
   .difference__text { font-size: var(--fs-xl); font-weight: 700; line-height: 1.35; letter-spacing: -0.01em; text-wrap: balance; }
   .sides { display: grid; gap: var(--sp-4); }
@@ -114,14 +113,15 @@
   .side[data-side="unprotected"] { border-style: dashed; }
   .side__head { display: flex; align-items: center; gap: var(--sp-2); }
   .side__head .small { margin-left: auto; }
-  .side__part { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
-  .side__part[data-part="delivered"] :is(.text-box__text, .flow__nothing) { font-size: var(--fs-md); }
+  .side__part { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+  .side__part[data-part="delivered"] :is(.text-box__text, .flow__nothing) { font-size: var(--fs-md); line-height: 1.5; }
   .side .verdict { align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4); }
   .side .verdict__icon { width: 2.5rem; height: 2.5rem; }
   .side .verdict__icon .icon { width: 1.5rem; height: 1.5rem; }
   .side .verdict__word { font-size: var(--fs-2xl); }
   .side .verdict__text { font-size: var(--fs-sm); }
-  @container trace (min-width: 46rem) {
+  /* In pixels: larger type is no reason to put the two sides under each other */
+  @container trace (min-width: 736px) {
     /* The five stages in half the width: always in one row, so that both paths can be compared */
     .gp--compact { --chip: 2.5rem; container: none; }
     .gp--compact .gp-chip .icon { width: 1.25rem; height: 1.25rem; }
@@ -132,7 +132,13 @@
     .gp--compact .pill { gap: 2px; padding-inline: 0.25rem; letter-spacing: -0.01em; }
     .sides { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5) var(--sp-4); }
     /* The same part has the same height on both sides */
-    .side { display: grid; grid-row: span 6; grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; }
+    .side { display: grid; grid-row: span 6; row-gap: var(--sp-3); grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; }
+  }
+  /* Presentation mode on a laptop: five stages have to fit into some 380 px */
+  @container trace (min-width: 736px) and (max-width: 46rem) {
+    .side { padding-inline: var(--sp-3); }
+    .gp--compact :is(.gp-name, .pill) { font-size: 0.6875rem; }
+    .gp--compact .pill .icon { display: none; }
   }
 
   /* ------------------------------------------------------------- steps of an agent */
@@ -152,7 +158,7 @@
   .step__say { color: var(--text-muted); font-size: var(--fs-sm); }
   .step__body > :is(.doc, .text-box) { margin-top: var(--sp-2); }
   .step__body code { white-space: pre-wrap; }
-  .step[data-state="not_reached"] .step__body { opacity: 0.7; }
+  .step[data-state="not_reached"] .step__body { color: var(--text-muted); }
   .step__scan { display: flex; grid-column: 2; flex-direction: column; align-items: flex-start; gap: var(--sp-2); font-size: var(--fs-sm); }
   .step__verdict { display: flex; align-items: center; gap: var(--sp-3); }
   .step__effect { text-wrap: pretty; }

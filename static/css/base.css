@@ -8,6 +8,7 @@
 
   html {
     scroll-padding-top: calc(var(--header-h) + var(--sp-4));
+    scroll-padding-bottom: var(--sp-4);
     -webkit-text-size-adjust: 100%;
   }
 
@@ -130,7 +131,7 @@
   .small { font-size: var(--fs-sm); }
   .mono { font-family: var(--font-mono); font-variant-ligatures: none; }
   .num { font-variant-numeric: tabular-nums; }
-  .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 
   /* Help text the audience does not need. The page still makes sense without it. */
   :root[data-present] .help { display: none; }

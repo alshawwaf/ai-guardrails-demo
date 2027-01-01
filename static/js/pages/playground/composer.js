@@ -144,7 +144,7 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
   root.replaceChildren(
     el("div", { class: "composer__head" }, el("div", { class: "composer__name" }, title, about), reset),
     context.element,
-    el("div", { class: "field" }, el("div", { class: "cluster cluster--between" }, el("label", { class: "field__label", for: promptId }, "Prompt"), count),
+    el("div", { class: "field composer__write" }, el("div", { class: "cluster cluster--between" }, el("label", { class: "field__label", for: promptId }, "Prompt"), count),
       el("div", { class: "composer__ask" }, prompt, el("div", { class: "composer__actions" }, send, compareButton)), problem),
     el("div", { class: "run-settings" },
       el("fieldset", { class: "run-group" }, el("legend", { class: "field__label" }, "Scans by AI Guardrails"), el("div", { class: "run-scans" }, inbound.element, outbound.element)),

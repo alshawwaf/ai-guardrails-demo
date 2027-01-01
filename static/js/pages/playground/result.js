@@ -88,8 +88,9 @@ export function createResult(root, { secrets, onFinished, onSample }) {
 
   const finished = (data, isComparison) => {
     // The path is at the top of the window, with the verdict right under it.
+    // A comparison starts with its difference, so that on a laptop the two texts are in view as well.
     // Without animation the view is complete before it is on the page, so the scrolling waits for that.
-    const options = { animate: true, onShown: () => requestAnimationFrame(() => bringIntoView(root, "start")) };
+    const options = { animate: true, onShown: (top) => requestAnimationFrame(() => bringIntoView(isComparison ? top : root, "start")) };
     const view = isComparison ? createComparison(data, { ...options, secrets }) : createTraceView(data.trace, options);
     const sides = isComparison ? [data.unprotected, data.protected] : [data];
     const { scenario } = sides.at(-1).trace;

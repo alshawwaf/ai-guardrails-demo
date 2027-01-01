@@ -52,7 +52,7 @@
     .verdict__word { font-size: var(--fs-2xl); }
 
     .gp-chip, .pill, .flow__nothing, .text-box__text, .doc__bar, .tool-def { background: none; }
-    .gp-stage[data-state="off"] .gp-node { opacity: 1; color: var(--text-muted); }
+
     .gp-stage.is-stop .gp-chip { border: 4px double var(--tone); box-shadow: none; background: none; color: var(--tone); }
     .gp-link { height: 0; border-top: 1px dashed var(--border-control); border-radius: 0; background: none; }
     .gp-link.is-passed { border-top: 2px solid var(--text); }
@@ -94,10 +94,11 @@
 
     h1, h2, h3, h4, .scan__head, .text-box__label, .step__title { break-after: avoid; }
     .verdict, .gp, .outcome, .difference, .run__facts, .callout, .step__scan, tr, li.tool-def { break-inside: avoid; }
-    .step, .scan { break-inside: avoid; animation: none; }
+    .scan { break-inside: avoid; }
+    .step { animation: none; } /* a long step may break, or most of a page stays empty */
     .step .step__chip { background: none; box-shadow: none; color: var(--tone); }
     .step[data-state="stopped"] .step__chip { border: 4px double var(--tone); }
-    .step .step__body { opacity: 1; }
+
     p, .text-box__text, .doc__body { orphans: 3; widows: 3; }
   }
 }
