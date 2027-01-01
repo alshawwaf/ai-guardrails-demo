@@ -453,7 +453,7 @@ function openDetailModal(item) {
             const rows = res.breakdown.map(b => {
                 let rowClass = 'good';
                 let statusText = 'Pass';
-                let scoreText = Math.round(Number(b.score) * 100) + '%';
+                let scoreText = String(b.score ?? '--');
                 let tooltip = '';
 
                 if (b.error) {
@@ -853,6 +853,18 @@ async function toggleModel(id, enabled) {
     }
 }
 
+async function waitForDownload(id, btn) {
+    for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const response = await apiFetch('/api/models/status');
+        if (!response.ok) throw new Error('Could not read the download status');
+        const download = (await response.json()).find((model) => model.id === id)?.download;
+        if (download?.state === 'downloaded') return;
+        if (download?.state !== 'downloading') throw new Error(download?.error || 'Download failed');
+        btn.textContent = `Downloading ${download.progress}%`;
+    }
+}
+
 async function downloadModel(id, btn) {
     const originalText = btn.textContent;
     btn.disabled = true;
@@ -866,6 +878,8 @@ async function downloadModel(id, btn) {
         });
 
         if (!response.ok) throw new Error('Download failed');
+        // 202: the server downloads in the background.
+        if (response.status === 202) await waitForDownload(id, btn);
 
         showNotification('Model downloaded successfully', 'success');
         loadModels(); // Refresh list

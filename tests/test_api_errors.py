@@ -30,7 +30,7 @@ def test_a_bug_is_logged_and_hidden_from_the_browser(signed_in, monkeypatch, cap
 
 
 def test_missing_example_prompts_are_an_error(signed_in, monkeypatch, tmp_path):
-    monkeypatch.setattr("guardrails.api.triggers.basedir", str(tmp_path))
+    monkeypatch.setattr("guardrails.library.LIBRARY_PATH", str(tmp_path / "none.json"))
     response = signed_in.get("/api/triggers")
     assert response.status_code == 500 and "could not be read" in response.get_json()["error"]
 

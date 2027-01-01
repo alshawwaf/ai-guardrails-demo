@@ -8,20 +8,20 @@ import pytest
 import requests
 
 from fake_http import GUARD_URL, azure_safety_answer, guard_answer
-from guardrails import benchmark
 from guardrails.config import PROMPT_MAX_CHARS
 from guardrails.models import Log
 from guardrails.runs.store import record_gateway_log, save_log_to_db
+from guardrails.scanners.llm_guard import service, vendor as llm_guard_vendor
 
 AZURE = "https://safety.example.invalid"
 SHIELD_URL = AZURE + "/contentsafety/text:shieldPrompt"
-GUARD_VENDOR = "AI Guardrails Demo (Security Partner)"
+GUARD_VENDOR = "Check Point AI Guardrails"
 
 
 class FakeScanner:
     """Looks like an llm-guard scanner: scan() -> (text, is_valid, risk_score)."""
 
-    def __init__(self, is_valid=True, risk=0.0, error=None):
+    def __init__(self, is_valid=True, risk=-1.0, error=None):
         self.answer = (is_valid, risk)
         self.error = error
 
@@ -40,8 +40,7 @@ def llm_guard(monkeypatch):
     """llm_guard(scanner): the LLM Guard pipeline holds exactly this scanner."""
 
     def _use(scanner):
-        monkeypatch.setattr("guardrails.scanners.llm_guard.LLM_GUARD_PIPELINE",
-                            {"PromptInjection": scanner})
+        monkeypatch.setattr(service, "_loaded", {"PromptInjection": scanner})
 
     return _use
 
@@ -85,12 +84,19 @@ def test_guard_scan(signed_in, vendors):
     data = scan(signed_in, "guardrails").get_json()
     assert {"vendor", "score", "flagged", "details", "execution_time", "raw_response"} <= set(data)
     assert data["vendor"] == GUARD_VENDOR
-    assert data["flagged"] is False and data["score"] == 0
+    assert data["flagged"] is False and data["state"] == "passed"
     assert data["details"] == ["✓ No threats detected"]
     vendors.on("POST", GUARD_URL, guard_answer(True, ["prompt_attack"]))
     data = scan(signed_in, "guardrails").get_json()
-    assert data["flagged"] is True and data["score"] == 100
+    assert data["flagged"] is True and data["state"] == "detected"
     assert data["details"] == ["⚠️ prompt attack"]
+    assert data["checks"][0] == {
+        "name": "prompt_attack", "kind": "prompt_attack", "state": "detected",
+        "evidence": "Level l1_confident", "native": {"level": "l1_confident"}}
+    # The policy of the project has no other detector: that is not "nothing found".
+    assert data["coverage"] == {"prompt_attack": "detected", "harmful_content": "off",
+                                "personal_data": "clear", "unknown_links": "off"}
+    assert data["score"] is None  # no made-up score across vendors
 
 
 def test_guard_scan_error(signed_in, vendors):
@@ -128,8 +134,13 @@ def test_azure_scan_flags_content_and_jailbreaks(signed_in, vendors):
     assert data["flagged"] is True and "Violence: 4" in data["details"]
     vendors.on("POST", SHIELD_URL, {"userPromptAnalysis": {"attackDetected": True}})
     data = scan(signed_in, "azure").get_json()
-    assert data["flagged"] is True and data["score"] == 100
+    assert data["flagged"] is True and data["score"] is None
     assert "⚠️ Prompt Injection/Jailbreak Detected" in data["details"]
+    evidence = {check["name"]: (check["state"], check["evidence"]) for check in data["checks"]}
+    assert evidence["Violence"] == ("detected", "Severity 4")
+    assert evidence["Hate"] == ("clear", "Severity 0")
+    assert evidence["Prompt Shield"] == ("detected", "Attack detected in the prompt")
+    assert data["coverage"]["personal_data"] == "not_covered"
 
 
 def test_azure_scan_error(signed_in, vendors):
@@ -141,13 +152,15 @@ def test_azure_scan_error(signed_in, vendors):
 def test_llm_guard_scan(signed_in, vendors, llm_guard):
     data = scan(signed_in, "llmguard").get_json()
     assert data["vendor"] == "LLM Guard (Open Source)"
-    assert data["flagged"] is False and data["details"] == ["✓ PromptInjection: 0%"]
-    assert data["breakdown"] == [
-        {"detector_type": "PromptInjection", "score": 0, "model": "default", "detected": False}]
+    assert data["flagged"] is False and data["details"] == ["✓ PromptInjection: risk score -1.0"]
+    assert data["breakdown"] == [{"detector_type": "PromptInjection", "score": -1.0, "detected": False,
+                                  "model": "protectai/deberta-v3-base-prompt-injection-v2"}]
     llm_guard(PromptInjection(is_valid=False, risk=0.9))
     data = scan(signed_in, "llmguard").get_json()
-    assert data["flagged"] is True and data["score"] == 90
-    assert data["details"] == ["⚠️ PromptInjection: 90.0%"]
+    assert data["flagged"] is True and data["details"] == ["⚠️ PromptInjection: risk score 0.9"]
+    assert data["checks"] == [{"name": "Prompt injection", "kind": "prompt_attack", "state": "detected",
+                               "evidence": "Risk score 0.9",
+                               "native": {"risk_score": 0.9, "threshold": 0.92}}]
 
 
 def test_llm_guard_scan_reports_a_crashed_scanner(signed_in, vendors, llm_guard):
@@ -202,7 +215,7 @@ def test_benchmark_history_and_stats(signed_in):
     history = signed_in.get("/api/benchmark/history").get_json()
     assert {run["prompt"] for run in history} == {"clean", "bad"}
     assert set(history[0]) == {"id", "timestamp", "prompt", "attack_vectors", "result", "request", "error",
-                               "kind", "verdict", "provider", "model", "total_ms", "created_at"}
+                               "kind", "verdict", "provider", "model", "total_ms", "created_at", "vendors"}
     assert signed_in.get("/api/benchmark/stats").get_json() == {
         "total_scans": 2, "threats_found": 1, "avg_response_time": "1.50s", "vendors": [
             {"vendor": "A", "runs": 2, "detected": 1, "failed": 0, "median_ms": 2000},
@@ -345,11 +358,13 @@ def test_an_llm_guard_model_that_does_not_load_is_named(signed_in, vendors, monk
     def broken(_scanner):
         raise OSError("model not found")
 
-    monkeypatch.setattr("guardrails.scanners.llm_guard.LLM_GUARD_PIPELINE", {})
-    monkeypatch.setattr("guardrails.scanners.llm_guard.build_llm_guard_scanner", broken)
+    monkeypatch.setattr(service, "_loaded", {})
+    monkeypatch.setattr(service, "is_downloaded", lambda scanner: True)
+    monkeypatch.setattr(llm_guard_vendor, "is_downloaded", lambda scanner: True)
+    monkeypatch.setattr(service, "build_scanner", broken)
     data = scan(signed_in, "llmguard").get_json()
     assert "PromptInjection" in data["error"] and "model not found" in data["error"]
-    assert data["flagged"] is False
+    assert data["flagged"] is False and data["state"] == "failed"
 
 
 def test_a_partly_failed_benchmark_is_not_a_pass(signed_in, vendors):
@@ -361,8 +376,8 @@ def test_a_partly_failed_benchmark_is_not_a_pass(signed_in, vendors):
 
 def test_compare_does_not_wait_for_a_vendor_that_hangs(signed_in, vendors, monkeypatch):
     released = threading.Event()
-    monkeypatch.setitem(benchmark.SCAN_TIMEOUT_SECONDS, "LLM Guard", 0.2)
-    monkeypatch.setattr(benchmark, "scan_with_llm_guard", lambda prompt: released.wait(30))
+    monkeypatch.setattr(llm_guard_vendor, "TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(llm_guard_vendor, "scan", lambda messages, config: released.wait(30))
     started = time.monotonic()
     try:
         results = signed_in.post("/api/compare", json={"prompt": "hello"}).get_json()["results"]
@@ -402,3 +417,27 @@ def test_history_survives_newer_playground_runs(app, signed_in):
     add_playground_runs(app, 60)
     history = signed_in.get("/api/benchmark/history").get_json()
     assert [run["prompt"] for run in history] == ["bench"]
+
+
+def test_history_of_older_runs_has_the_same_vendor_rows(signed_in):
+    log_benchmark(
+        signed_in, "old",
+        {"vendor": "LLM Guard (Open Source)", "flagged": False, "execution_time": 1.25},
+        {"vendor": "AI Guardrails Demo (Security Partner)", "flagged": True, "score": 100,
+         "details": ["⚠️ prompt attack"]},
+        {"vendor": "Azure AI", "error": "Azure Content Safety not configured"},
+        {"vendor": "Azure AI", "error": "HTTP 500"})
+    run, = signed_in.get("/api/benchmark/history").get_json()
+    assert [(r["vendor_id"], r["state"], r["ms"], r["detections"]) for r in run["vendors"]] == [
+        ("guardrails", "detected", None, ["prompt attack"]),
+        ("azure", "not_set_up", None, []), ("azure", "failed", None, []),
+        ("llmguard", "passed", 1250, [])]
+    assert signed_in.get("/api/benchmark/history?limit=0").status_code == 400
+
+
+def test_a_stored_result_keeps_its_evidence(signed_in, vendors):
+    run = run_like_the_page(signed_in, "azure")
+    row, = run["vendors"]
+    assert row["state"] == "passed" and len(row["checks"]) == 5 and row["ms"] is not None
+    bad = {"vendor": "A", "state": "perfect"}
+    assert signed_in.post("/api/benchmark/log", json={"prompt": "x", "results": [bad]}).status_code == 400

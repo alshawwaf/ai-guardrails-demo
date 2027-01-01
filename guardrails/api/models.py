@@ -1,63 +1,100 @@
 """The LLM Guard models: downloaded or not, on or off."""
 
-import logging
-
 from flask import Blueprint, jsonify
 
 from guardrails.api.helpers import ApiError, as_bool, json_body
-from guardrails.scanners.llm_guard import (
-    NOT_INSTALLED_MSG,
-    active_scanner_names,
-    download_scanner,
-    find_llm_guard_model,
-    llm_guard_installed,
-    models_status,
-    switch_scanner,
-)
-from guardrails.textsafe import clean_log_text
+from guardrails.scanners.llm_guard import service, store
+from guardrails.scanners.llm_guard.catalogue import SCANNERS, find_scanner
+from guardrails.scanners.llm_guard.vendor import NOT_INSTALLED
 
 bp = Blueprint("api_models", __name__)
 
 
-def _requested_model(data):
-    """(model id, scanner name, option) of the model named in the request."""
+def _requested_scanner(data):
+    """(id as it was sent, scanner)"""
     model_id = data.get("id")
     if not model_id or not isinstance(model_id, str) or len(model_id) > 100:
         raise ApiError("Model ID is required")
-    found = find_llm_guard_model(model_id)
-    if found is None:
+    scanner = find_scanner(model_id)
+    if scanner is None:
         raise ApiError("Unknown model or scanner", 404)
-    return (model_id, *found)
+    return model_id, scanner
+
+
+def _model_status(scanner, active):
+    download = store.download_status(scanner)
+    return {
+        "id": scanner.model_id,
+        "parent_key": scanner.key,
+        "name": scanner.model_name,
+        "scanner": scanner.label,
+        "description": scanner.description,
+        "size": scanner.size,
+        "repository": scanner.repo,
+        "downloaded": download["state"] == "downloaded",
+        "download": download,
+        "active": scanner.key in active,
+        "loaded": service.is_loaded(scanner),
+    }
 
 
 @bp.route("/api/models/status", methods=["GET"])
 def get_models_status():
-    """Get the download status of all LLM Guard models."""
-    return jsonify(models_status())
+    """
+    Get the LLM Guard models: downloaded or not, on or off.
+    ---
+    tags:
+      - LLM Guard
+    responses:
+      200:
+        description: >
+          One entry per model. download has state (not_downloaded, downloading, downloaded or
+          failed), progress in percent and error. Ask again while one is downloading
+    """
+    active = service.active_scanners()
+    return jsonify([_model_status(scanner, active) for scanner in SCANNERS.values()])
 
 
 @bp.route("/api/models/toggle", methods=["POST"])
 def toggle_model():
-    """Enable or disable a specific LLM Guard model."""
+    """
+    Switch an LLM Guard scanner on or off. The choice is kept.
+    ---
+    tags:
+      - LLM Guard
+    responses:
+      200:
+        description: active_models has the scanners that are on now
+    """
     data = json_body()
-    _, scanner, option = _requested_model(data)
-    enabled = as_bool(data.get("enabled", False))
-    switch_scanner(scanner, option, enabled)
-    return jsonify({"success": True, "active_models": active_scanner_names()})
+    _, scanner = _requested_scanner(data)
+    active = service.switch_scanner(scanner, as_bool(data.get("enabled", False)))
+    return jsonify({"success": True, "active_models": active})
 
 
 @bp.route("/api/models/download", methods=["POST"])
 def download_model():
-    """Trigger a download for a specific LLM Guard model."""
-    model_id, scanner, option = _requested_model(json_body())
-    if not llm_guard_installed():
-        raise ApiError(NOT_INSTALLED_MSG, 503)
-    logging.info("Model download requested: %s", clean_log_text(model_id, 100))
-    try:
-        download_scanner(scanner, option)
-    except Exception as exc:
-        logging.error("Model download failed: %s", clean_log_text(exc))
-        return jsonify({"error": "Download failed: %s" % clean_log_text(exc)}), 500
-    return jsonify(
-        {"success": True, "message": f"Model {model_id} downloaded successfully"}
-    )
+    """
+    Download an LLM Guard model in the background. Does not switch the scanner on.
+    ---
+    tags:
+      - LLM Guard
+    responses:
+      200:
+        description: The model is already there
+      202:
+        description: The download runs. Follow it with /api/models/status
+      503:
+        description: LLM Guard is not installed on this server
+    """
+    model_id, scanner = _requested_scanner(json_body())
+    if not service.is_installed():
+        raise ApiError(NOT_INSTALLED, 503)
+    ready = store.is_downloaded(scanner)
+    if not ready:
+        store.start_download(scanner)
+    return jsonify({
+        "success": True,
+        "message": "Model %s is %s" % (model_id, "downloaded" if ready else "downloading"),
+        "download": store.download_status(scanner),
+    }), 200 if ready else 202

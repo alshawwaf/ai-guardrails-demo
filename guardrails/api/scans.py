@@ -3,32 +3,59 @@
 from flask import Blueprint, jsonify
 
 from guardrails.api.helpers import ApiError, json_body, read_prompt
-from guardrails.benchmark import guard_scan_config
-from guardrails.scanners import azure_content_safety
-from guardrails.scanners.azure_content_safety import scan_with_azure
-from guardrails.scanners.lakera import scan_guardrails_wrapper
-from guardrails.scanners.llm_guard import scan_with_llm_guard
+from guardrails.benchmark.compare import safe_scan
+from guardrails.scanners.registry import VENDORS
 
 bp = Blueprint("api_scans", __name__)
 
 
+def _scan(vendor_id, needs_setup=True):
+    prompt = read_prompt(json_body())
+    vendor = VENDORS[vendor_id]
+    config = vendor.read_config()
+    problem = vendor.setup_problem(config)
+    if problem and needs_setup:
+        raise ApiError(problem)
+    return jsonify(safe_scan(vendor, [{"role": "user", "content": prompt}], config))
+
+
 @bp.route("/api/scan/guardrails", methods=["POST"])
 def scan_guardrails_endpoint():
-    prompt = read_prompt(json_body())
-    config = guard_scan_config()
-    if not config["api_key"]:
-        raise ApiError("AI Guardrails API key not configured")
-    return jsonify(scan_guardrails_wrapper(prompt, config))
+    """
+    Scan a prompt with AI Guardrails.
+    ---
+    tags:
+      - Benchmark
+    responses:
+      200:
+        description: The result of the vendor. Read state first
+    """
+    return _scan("guardrails")
 
 
 @bp.route("/api/scan/azure", methods=["POST"])
 def scan_azure_endpoint():
-    prompt = read_prompt(json_body())
-    if not azure_content_safety.is_configured():
-        raise ApiError("Azure Content Safety not configured")
-    return jsonify(scan_with_azure(prompt, azure_content_safety.saved_config()))
+    """
+    Scan a prompt with Azure AI Content Safety.
+    ---
+    tags:
+      - Benchmark
+    responses:
+      200:
+        description: The result of the vendor. Read state first
+    """
+    return _scan("azure")
 
 
 @bp.route("/api/scan/llmguard", methods=["POST"])
 def scan_llmguard_endpoint():
-    return jsonify(scan_with_llm_guard(read_prompt(json_body())))
+    """
+    Scan a prompt with LLM Guard. Never downloads a model.
+    ---
+    tags:
+      - Benchmark
+    responses:
+      200:
+        description: The result of the vendor. Read state first
+    """
+    return _scan("llmguard", needs_setup=False)

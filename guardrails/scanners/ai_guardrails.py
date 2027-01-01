@@ -1,0 +1,97 @@
+"""AI Guardrails (Lakera Guard) as a benchmark vendor (contract: scanners/registry.py)."""
+
+import time
+
+from guardrails.config import GUARD_TIMEOUT
+from guardrails.guard_client import ScanError, guard_api_url, guard_credentials, screen, short_names
+from guardrails.scanners.result import (
+    OTHER,
+    THREAT_KINDS,
+    empty_result,
+    failed,
+    finish,
+    make_check,
+    not_set_up,
+)
+from guardrails.textsafe import clean_log_text
+
+ID = "guardrails"
+NAME = "Check Point AI Guardrails"
+COVERS = tuple(THREAT_KINDS)
+SCALE = "Confidence level of each detector, from l1 (confident) to l5 (unlikely)."
+NOTE = "The policy of your AI Guardrails project decides which detectors run."
+TIMEOUT_SECONDS = GUARD_TIMEOUT + 15
+
+_KIND_OF_GROUP = {"prompt_attack": "prompt_attack", "moderated_content": "harmful_content",
+                  "pii": "personal_data", "unknown_links": "unknown_links"}
+
+
+def read_config():
+    key, project = guard_credentials()
+    return {"api_key": key, "project_id": project, "url": guard_api_url()}
+
+
+def setup_problem(config):
+    return None if config["api_key"] else "AI Guardrails API key not configured"
+
+
+def kind_of_detector(name):
+    """The threat kind of a detector name such as "pii/email"."""
+    return _KIND_OF_GROUP.get(name.split("/")[0], OTHER)
+
+
+def scan(messages, config):
+    """Scan the messages. ``flagged`` is also true for a hit in a Detect-mode project,
+    where Guard itself never sets the flag: a benchmark compares what is detected."""
+    problem = setup_problem(config)
+    if problem:
+        return not_set_up(empty_result(ID, NAME), problem)
+    started = time.monotonic()
+    try:
+        answer = screen(messages, config["api_key"], config["project_id"], url=config["url"])
+    except ScanError as exc:
+        status = exc.details["status"]
+        return failed(
+            empty_result(ID, NAME), started,
+            exc.message if status in (None, 200) else "AI Guardrails API error: %s" % status,
+            guardrails_error=exc.details, details=[clean_log_text(exc.details["error"] or "", 200)])
+    detections = short_names(hit.type for hit in answer.hits)
+    flagged = answer.flagged or bool(detections)
+    result = {
+        **empty_result(ID, NAME),
+        "flagged": flagged,
+        "action": answer.mode,
+        "details": _details(answer, detections, flagged),
+        "detections": detections,
+        "raw_response": answer.raw,
+    }
+    return finish(result, started, _checks(answer), COVERS)
+
+
+def _details(answer, detections, flagged):
+    if not flagged:
+        return ["✓ No threats detected"]
+    details = ["⚠️ %s" % name.replace("_", " ") for name in detections]
+    details = details or ["⚠️ flagged, no detector named"]
+    if not answer.flagged:
+        details.append("Reported only: the project is in Detect mode" if answer.mode == "detect"
+                       else "Reported only: AI Guardrails did not flag the text")
+    return details
+
+
+def _checks(answer):
+    """One check per detector. It can run on several messages: the hit counts, and the
+    most confident level."""
+    by_type = {}
+    for detection in answer.detectors:
+        best = by_type.get(detection.type)
+        rank = (not detection.detected, detection.level or "z")
+        if best is None or rank < (not best.detected, best.level or "z"):
+            by_type[detection.type] = detection
+    return [
+        make_check(
+            name, kind_of_detector(name), "detected" if detection.detected else "clear",
+            "Level %s" % detection.level if detection.level else "No level given",
+            level=detection.level)
+        for name, detection in by_type.items()
+    ]

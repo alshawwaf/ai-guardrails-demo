@@ -7,7 +7,7 @@ import logging
 
 from sqlalchemy import inspect
 
-from guardrails.benchmark import detections_of
+from guardrails.benchmark.entry import detections_of
 from guardrails.extensions import db
 from guardrails.models import ADDED_LOG_COLUMNS, Log
 from guardrails.textsafe import clean_log_text

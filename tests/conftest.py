@@ -89,13 +89,11 @@ def _ml_stub(name):
 
 
 def install_ml_stubs():
-    # from_pretrained gets wrapped by the app, so it needs a class to live on.
-    tokenizer = type("AutoTokenizer", (), {"from_pretrained": _ml_stub("AutoTokenizer")})
-    _stub("transformers", AutoTokenizer=tokenizer, set_seed=lambda seed: None)
+    _stub("transformers")
     _stub("llm_guard")
     _stub("llm_guard.input_scanners", **{
         name: _ml_stub(name) for name in ("PromptInjection", "Toxicity", "BanTopics")})
-    _stub("llm_guard.model", Model=_ml_stub("Model"))
+    _stub("huggingface_hub", snapshot_download=_ml_stub("snapshot_download"))
 
 
 def install_stubs():

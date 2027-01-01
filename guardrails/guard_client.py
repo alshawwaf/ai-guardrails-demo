@@ -14,8 +14,6 @@ from guardrails.settings.store import setting_value
 from guardrails.textsafe import clean_log_text
 
 DEFAULT_GUARD_URL = "https://api.lakera.ai/v2/guard"
-# The name stored with benchmark runs; the Benchmarking page looks for "AI Guardrails" in it.
-GUARD_VENDOR_NAME = "AI Guardrails Demo (Security Partner)"
 
 
 def guard_credentials():

@@ -37,7 +37,7 @@ from guardrails.guard_client import guard_api_url
 from fake_http import make_response
 from guardrails.providers.ollama import ollama_timeout_seconds
 from guardrails.runs.export import csv_safe_cell
-from guardrails.scanners.azure_content_safety import scan_with_azure
+from guardrails.scanners import azure_content_safety
 from guardrails.security.auth import admin_login_config, password_matches
 from guardrails.security.gate import is_api_path
 from guardrails.security.headers import CHARTJS_CDN_URL, chartjs_vendored
@@ -1498,7 +1498,8 @@ def test_http_endpoint_never_receives_a_key(app_module, logged_in_client, clean_
     data = response.get_json()
     assert data["openai_response"] is None
     assert data["llm_error"]["code"] == "not_configured"
-    result = scan_with_azure("hello", {"endpoint": "http://cs.example.invalid", "key": "k" * 32})
+    result = azure_content_safety.scan([{"role": "user", "content": "hello"}],
+                                       {"endpoint": "http://cs.example.invalid", "key": "k" * 32})
     assert result["error"] == "Azure Content Safety not configured"
     assert fake_post.calls == []
     data = logged_in_client.get("/api/settings").get_json()

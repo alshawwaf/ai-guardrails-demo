@@ -3,21 +3,33 @@
 import logging
 from datetime import datetime
 
-from flask import Blueprint, jsonify
-from sqlalchemy.exc import SQLAlchemyError
+from flask import Blueprint, current_app, jsonify
 
-from guardrails.api.helpers import ApiError, as_bool, json_body, log_query_errors, read_prompt
-from guardrails.benchmark import (
-    BadBenchmark,
-    benchmark_log_entry,
-    compare_vendors,
-    read_benchmark_payload,
+from guardrails.api.conversation import read_messages, title_of
+from guardrails.api.helpers import (
+    ApiError,
+    as_bool,
+    json_body,
+    log_delete_errors,
+    log_query_errors,
+    positive_int_arg,
+    read_prompt,
 )
-from guardrails.extensions import db, limiter
+from guardrails.api.triggers import read_library
+from guardrails.benchmark.compare import compare_vendors
+from guardrails.benchmark.entry import benchmark_log_entry, rows_of_run
+from guardrails.benchmark.jobs import EXTENSION, JobIsRunning
+from guardrails.benchmark.payload import BadBenchmark, read_benchmark_payload
+from guardrails.benchmark.saved import saved_job
+from guardrails.extensions import limiter
+from guardrails.library import messages_of, threat_kind
 from guardrails.models import Log
 from guardrails.runs.analytics import benchmark_numbers
 from guardrails.runs.store import benchmark_runs, delete_benchmark_runs, store_run
-from guardrails.textsafe import clean_log_text
+from guardrails.scanners.registry import VENDORS, describe_vendors
+from guardrails.scanners.result import THREAT_KINDS
+
+HISTORY_MAX = 200
 
 bp = Blueprint("api_benchmark", __name__)
 
@@ -36,10 +48,14 @@ def compare():
     """
     data = json_body()
     prompt = read_prompt(data)
-    logging.info("Compare API: Launching parallel tasks")
     use_azure = as_bool(data.get("use_azure", True))
     use_llm_guard = as_bool(data.get("use_llm_guard", True))
-    results = compare_vendors(prompt, use_azure, use_llm_guard)
+    chosen = ["guardrails"]
+    if use_azure and not VENDORS["azure"].setup_problem(VENDORS["azure"].read_config()):
+        chosen.append("azure")
+    if use_llm_guard:
+        chosen.append("llmguard")
+    results = compare_vendors([{"role": "user", "content": prompt}], chosen)
     request_body = {"prompt": prompt, "use_azure": use_azure, "use_llm_guard": use_llm_guard}
     saved = store_run(benchmark_log_entry(prompt, results, request_body))
     return jsonify(
@@ -52,14 +68,192 @@ def compare():
     )
 
 
+@bp.route("/api/benchmark/vendors", methods=["GET"])
+def get_vendors():
+    """
+    Get the vendors: set up or not, what each one covers, and how to read its evidence.
+    ---
+    tags:
+      - Benchmark
+    responses:
+      200:
+        description: >
+          vendors, in the order of the table, and threat_kinds with their names. ready is
+          false with a reason when a vendor cannot scan
+    """
+    return jsonify({"vendors": describe_vendors(), "threat_kinds": THREAT_KINDS})
+
+
+@bp.route("/api/benchmark/runs", methods=["POST"])
+@limiter.limit("20 per minute")
+def start_benchmark():
+    """
+    Start a benchmark in the background.
+    ---
+    tags:
+      - Benchmark
+    parameters:
+      - in: body
+        name: body
+        required: true
+        schema:
+          type: object
+          properties:
+            prompt:
+              type: string
+              description: One text. Or messages, or scenarios
+            messages:
+              type: array
+              description: One conversation in the shape of the OpenAI chat API
+              items:
+                type: object
+            expect:
+              type: string
+              enum: ['block', 'allow']
+              description: For prompt and messages, what a good guardrail does
+            scenarios:
+              description: all, or a list of ids from /api/triggers
+            vendors:
+              type: array
+              description: Ids from /api/benchmark/vendors. All of them by default
+              items:
+                type: string
+    responses:
+      202:
+        description: The job, as /api/benchmark/runs/{job_id} returns it
+      400:
+        description: A field is wrong, or no chosen vendor is set up
+      409:
+        description: Another benchmark is running
+    """
+    data = json_body()
+    inputs = _read_inputs(data)
+    ready, skipped = {}, {}
+    for vendor_id in _read_choice(data.get("vendors"), list(VENDORS), "vendors"):
+        config = VENDORS[vendor_id].read_config()
+        problem = VENDORS[vendor_id].setup_problem(config)
+        if problem:
+            skipped[vendor_id] = problem
+        else:
+            ready[vendor_id] = config
+    if not ready:
+        raise ApiError("No chosen vendor is set up: " + "; ".join(skipped.values()))
+    try:
+        job = _jobs().start(inputs, ready, skipped)
+    except JobIsRunning:
+        raise ApiError("Another benchmark is running. Wait for it or cancel it", 409) from None
+    logging.info("Benchmark %s: %d input(s), vendors %s", job.id, len(inputs), ", ".join(ready))
+    return jsonify(job.snapshot()), 202
+
+
+def _jobs():
+    return current_app.extensions[EXTENSION]
+
+
+def _read_inputs(data):
+    """The inputs of a job. All have the fields of a scenario."""
+    if data.get("scenarios") is not None:
+        if data.get("prompt") is not None or data.get("messages") is not None:
+            raise ApiError("Send either scenarios or one text, not both")
+        library = {entry["id"]: entry for entry in read_library()}
+        return [
+            {**{name: library[i].get(name) for name in ("id", "title", "category", "expect", "prompt")},
+             "kind": threat_kind(library[i]), "messages": messages_of(library[i])}
+            for i in _read_choice(data["scenarios"], list(library), "scenarios")]
+    expect = data.get("expect")
+    if expect not in (None, "block", "allow"):
+        raise ApiError("expect must be block or allow")
+    messages = read_messages(data, allow_reply=True)
+    return [{"id": None, "title": None, "category": None, "expect": expect, "kind": None,
+             "prompt": title_of(messages), "messages": messages}]
+
+
+def _read_choice(wanted, known, name):
+    """The chosen ids in the order of ``known``. None and "all" mean every one."""
+    if wanted is None or wanted == "all":
+        return known
+    if not isinstance(wanted, list) or not wanted or any(item not in known for item in wanted):
+        raise ApiError("%s must be a list of: %s" % (name, ", ".join(known)))
+    return [item for item in known if item in wanted]
+
+
+@bp.route("/api/benchmark/runs/<job_id>", methods=["GET"])
+@log_query_errors
+def get_benchmark(job_id):
+    """
+    Get a benchmark job, also while it runs. Ask about once a second.
+    ---
+    tags:
+      - Benchmark
+    parameters:
+      - name: job_id
+        in: path
+        type: string
+        required: true
+        description: The id of a job, or latest
+    responses:
+      200:
+        description: >
+          state (running, done, cancelled, or incomplete after a restart), progress, vendors,
+          items and summary. results of an item has a row per vendor id with state (pending,
+          running, detected, passed, not_covered, failed or not_run), outcome, ms and checks.
+          Each check has its evidence in the scale of its vendor
+      404:
+        description: There is no such job
+    """
+    job = _jobs().newest() if job_id == "latest" else _jobs().find(job_id)
+    found = job.snapshot() if job else saved_job(job_id)
+    if found is None:
+        raise ApiError("There is no benchmark with this id", 404)
+    return jsonify(found)
+
+
+@bp.route("/api/benchmark/runs/<job_id>/cancel", methods=["POST"])
+def cancel_benchmark(job_id):
+    """
+    Stop a benchmark. Scans that are on their way still finish.
+    ---
+    tags:
+      - Benchmark
+    parameters:
+      - name: job_id
+        in: path
+        type: string
+        required: true
+    responses:
+      200:
+        description: The job
+      404:
+        description: There is no such job, or it ran before the last restart
+    """
+    job = _jobs().find(job_id)
+    if job is None:
+        raise ApiError("There is no benchmark with this id", 404)
+    job.cancel()
+    return jsonify(job.snapshot())
+
+
 @bp.route("/api/benchmark/history", methods=["GET"])
 @log_query_errors
 def get_benchmark_history():
     """
-    Get the newest 20 benchmark runs.
+    Get the newest benchmark runs.
+    ---
+    tags:
+      - Benchmark
+    parameters:
+      - name: limit
+        in: query
+        type: integer
+        default: 20
+        description: At most 200. /api/logs?kind=benchmark has pages and filters
+    responses:
+      200:
+        description: Runs as in /api/logs, and vendors with one row per vendor
     """
-    runs = benchmark_runs().order_by(Log.timestamp.desc(), Log.id.desc()).limit(20).all()
-    return jsonify([run.to_dict() for run in runs])
+    limit = min(positive_int_arg("limit", 20), HISTORY_MAX)
+    runs = benchmark_runs().order_by(Log.timestamp.desc(), Log.id.desc()).limit(limit)
+    return jsonify([{**run.to_dict(), "vendors": rows_of_run(run)} for run in runs])
 
 
 @bp.route("/api/benchmark/log", methods=["POST"])
@@ -80,6 +274,7 @@ def log_benchmark_result():
 
 
 @bp.route("/api/benchmark/clear", methods=["POST"])
+@log_delete_errors
 def clear_benchmark():
     """
     Delete the benchmark runs. Playground and Gateway Mode runs stay.
@@ -90,12 +285,7 @@ def clear_benchmark():
       200:
         description: The number of deleted runs
     """
-    try:
-        deleted = delete_benchmark_runs()
-    except SQLAlchemyError as exc:
-        db.session.rollback()
-        logging.error("Could not delete the benchmark runs: %s", clean_log_text(exc))
-        return jsonify({"error": "The benchmark runs could not be deleted"}), 500
+    deleted = delete_benchmark_runs()
     return jsonify({"status": "success", "deleted": deleted})
 
 

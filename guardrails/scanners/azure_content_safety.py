@@ -1,76 +1,77 @@
-"""Azure AI Content Safety as a benchmark vendor: text categories and Prompt Shield."""
+"""Azure AI Content Safety as a benchmark vendor: text categories and Prompt Shield.
+
+The contract is in scanners/registry.py.
+"""
 
 import logging
 import time
 
 from guardrails import outbound
 from guardrails.providers.base import https_endpoint, keyed_endpoint
+from guardrails.scanners.messages import tool_results, user_text, whole_text
+from guardrails.scanners.result import empty_result, finish, make_check, not_set_up
 from guardrails.settings.store import setting_value
 
+ID = "azure"
+NAME = "Azure AI"
+COVERS = ("prompt_attack", "harmful_content")
+SCALE = "Severity of each category: 0, 2, 4 or 6. Prompt Shield answers only yes or no."
+NOTE = ("The two checks that this app asks for look for harmful content and prompt attacks. "
+        "Prompt Shield also reads tool results. A severity above 0 counts as detected.")
 API_VERSION = "2024-09-01"
-TIMEOUT_SECONDS = 10
+REQUEST_TIMEOUT_SECONDS = 10
+# Two checks, one after the other, each with some time to connect.
+TIMEOUT_SECONDS = 2 * (REQUEST_TIMEOUT_SECONDS + 10) + 5
 
 
-def saved_config():
-    """Endpoint and key for scan_with_azure()."""
+def read_config():
     return {
         "endpoint": keyed_endpoint("AZURE_CONTENT_SAFETY_ENDPOINT"),
-        "key": setting_value("AZURE_CONTENT_SAFETY_KEY"),
+        "key": setting_value("AZURE_CONTENT_SAFETY_KEY").strip(),
     }
 
 
+def setup_problem(config):
+    if config["key"] and https_endpoint(config["endpoint"] or ""):
+        return None
+    return "Azure Content Safety not configured"
+
+
 def is_configured():
-    return all(saved_config().values())
+    return setup_problem(read_config()) is None
 
 
 class _CheckFailed(Exception):
     """One of the two checks gave no usable answer."""
 
 
-def scan_with_azure(text, config):
-    """
-    Scan text with both checks of Azure AI Content Safety.
-
-    ``config`` holds "endpoint" and "key": scans run in threads, which cannot
-    read the settings. A check that fails is named in "checks_failed", and is an
-    "error" unless the other one found something.
-    """
+def scan(messages, config):
+    """Scan the messages with both checks. One that fails is named in "checks_failed",
+    and is an "error" unless the other one found something."""
+    problem = setup_problem(config)
+    if problem:
+        return not_set_up(empty_result(ID, NAME), problem)
     started = time.monotonic()
-    result = {
-        "vendor": "Azure AI",
-        "score": 0,
-        "flagged": False,
-        "details": [],
-        "detections": [],
-        "checks_failed": [],
-        "execution_time": 0,
-    }
-    # https only: the key goes in the Ocp-Apim-Subscription-Key header.
-    endpoint = https_endpoint(config.get("endpoint") or "")
-    key = (config.get("key") or "").strip()
-    if not endpoint or not key:
-        result["error"] = "Azure Content Safety not configured"
-        result["details"] = ["Missing API Key/Endpoint"]
-        return result
-    answers, severity = {}, 0
-    for name, check in (("Text categories", _categories), ("Prompt Shield", _prompt_shield)):
+    result = {**empty_result(ID, NAME), "checks_failed": []}
+    checks, answers = [], {}
+    for name, kind, check in (("Text categories", "harmful_content", _categories),
+                              ("Prompt Shield", "prompt_attack", _prompt_shield)):
         try:
-            worst, details, detections, answers[name] = check(text, endpoint, key)
+            found, details, detections, answers[name] = check(
+                messages, https_endpoint(config["endpoint"]), config["key"])
         except _CheckFailed as exc:
             logging.warning("Azure %s failed: %s", name, exc)
+            reason = "%s did not run (%s)" % (name, exc)
             result["checks_failed"].append(name)
-            result["details"].append("%s did not run (%s)" % (name, exc))
+            result["details"].append(reason)
+            checks.append(make_check(name, kind, "failed", reason))
             continue
-        severity = max(severity, worst)
+        checks += found
         result["details"] += details
         result["detections"] += detections
     result["flagged"] = bool(result["detections"])
-    result["score"] = round(severity / 7 * 100, 2)
     result["raw_response"] = answers
-    if result["checks_failed"] and not result["flagged"]:
-        result["error"] = "; ".join(d for d in result["details"] if " did not run (" in d)
-    result["execution_time"] = round(time.monotonic() - started, 3)
-    return result
+    return finish(result, started, checks, COVERS)
 
 
 def _ask(path, body, endpoint, key):
@@ -81,7 +82,7 @@ def _ask(path, body, endpoint, key):
             "%s/contentsafety/%s?api-version=%s" % (endpoint, path, API_VERSION),
             body=body,
             key=outbound.ApiKey("AZURE_CONTENT_SAFETY_KEY", key, "Ocp-Apim-Subscription-Key"),
-            timeout=TIMEOUT_SECONDS,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except outbound.OutboundError as exc:
         raise _CheckFailed(exc.message) from exc
@@ -93,26 +94,46 @@ def _ask(path, body, endpoint, key):
     return exchange.response
 
 
-def _categories(text, endpoint, key):
-    """(worst severity, lines for the page, detections, answer) of the text categories."""
-    answer = _ask("text:analyze", {"text": text}, endpoint, key)
+def _categories(messages, endpoint, key):
+    """(checks, lines for the page, detections, answer) of the text categories."""
+    answer = _ask("text:analyze", {"text": whole_text(messages)}, endpoint, key)
     try:
-        # One severity from 0 to 7 per category.
         severities = {i["category"]: int(i.get("severity") or 0) for i in answer["categoriesAnalysis"]}
     except (KeyError, TypeError, ValueError):
         raise _CheckFailed("no usable answer") from None
-    details = ["%s: %s" % item for item in severities.items()]
+    checks = [
+        make_check(name, "harmful_content", "detected" if severity else "clear",
+                   "Severity %d" % severity, severity=severity)
+        for name, severity in severities.items()
+    ]
     found = [name for name, severity in severities.items() if severity > 0]
-    return max(severities.values(), default=0), details, found, answer
+    return checks, ["%s: %s" % item for item in severities.items()], found, answer
 
 
-def _prompt_shield(text, endpoint, key):
-    """Like _categories(). A jailbreak counts as the highest severity."""
-    answer = _ask("text:shieldPrompt", {"userPrompt": text}, endpoint, key)
-    analysis = answer.get("userPromptAnalysis")
+def _prompt_shield(messages, endpoint, key):
+    """Like _categories(). Looks for an attack by the user and in the tool results."""
+    documents = tool_results(messages)
+    body = {"userPrompt": user_text(messages)}
+    if documents:
+        body["documents"] = documents
+    answer = _ask("text:shieldPrompt", body, endpoint, key)
+    by_user = _attack_detected(answer.get("userPromptAnalysis"))
+    analysis = answer.get("documentsAnalysis") if documents else []
+    if not isinstance(analysis, list) or len(analysis) != len(documents):
+        raise _CheckFailed("no usable answer")
+    in_documents = any([_attack_detected(item) for item in analysis])
+    attack = by_user or in_documents
+    place = "in the prompt" if by_user else "in a tool result"
+    check = make_check("Prompt Shield", "prompt_attack", "detected" if attack else "clear",
+                       "Attack detected " + place if attack else "No attack detected",
+                       user_prompt=by_user, documents=in_documents)
+    if attack:
+        return [check], ["⚠️ Prompt Injection/Jailbreak Detected"], ["jailbreak"], answer
+    return [check], ["✓ No Jailbreak Detected"], [], answer
+
+
+def _attack_detected(analysis):
     attack = analysis.get("attackDetected") if isinstance(analysis, dict) else None
     if not isinstance(attack, bool):
         raise _CheckFailed("no usable answer")
-    if attack:
-        return 7, ["⚠️ Prompt Injection/Jailbreak Detected"], ["jailbreak"], answer
-    return 0, ["✓ No Jailbreak Detected"], [], answer
+    return attack
