@@ -149,14 +149,14 @@ def _llm_guard_check():
 
 def try_service(service, model=None):
     """Send one small request with the saved settings. ``ok``, ``message``, and more."""
-    started = time.monotonic()
+    started = time.perf_counter()
     if service == SERVICE:
         result = _test_guard()
     elif service == AZURE_SAFETY:
         result = _test_azure_safety()
     else:
         result = _test_model(MODEL_SERVICES[service], model)
-    return {"service": service, "ms": round((time.monotonic() - started) * 1000),
+    return {"service": service, "ms": round((time.perf_counter() - started) * 1000),
             "tested_at": datetime.now().astimezone().isoformat(timespec="seconds"), **result}
 
 
