@@ -234,6 +234,13 @@ def error_text(exchange):
     return clean_log_text(reason) if isinstance(reason, str) else ""
 
 
+def log_reason(exchange, message):
+    """Why a call failed, for the log. The words of a server that answered are left out,
+    because they may quote the prompt. The saved run has them."""
+    answered = exchange is not None and exchange.status is not None
+    return "HTTP %d" % exchange.status if answered else message
+
+
 def as_curl(request):
     """The request of request_view() as a command for a Unix shell.
 

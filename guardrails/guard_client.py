@@ -135,8 +135,8 @@ def _screen(messages, api_key, project_id, url, tools, timeout):
         return _read_answer(exchange)
     except ScanError as exc:
         logging.error(
-            "AI Guardrails scan failed status=%s request_id=%s: %s",
-            exchange.status, exc.details["request_id"], exc.message)
+            "AI Guardrails scan failed status=%s request_id=%s",
+            exchange.status, exc.details["request_id"])
         raise
 
 

@@ -8,6 +8,7 @@ from typing import Any, List, Optional
 
 from guardrails.guard_client import Detection, ScanError, ScanResult, screen, short_names
 from guardrails.outbound import Exchange
+from guardrails.outbound import log_reason
 from guardrails.providers.base import ChatResult, ProviderError
 from guardrails.providers.registry import ask
 from guardrails.spans import Span, locate, masked_text, merge, segments
@@ -174,7 +175,8 @@ def _ask_model(run, messages):
     try:
         stage.result = ask(request.provider, messages, request.model, request.tools or None)
     except ProviderError as exc:
-        logging.error("Model call failed (%s): %s", exc.code, exc.message)
+        logging.error("Model call of %s failed (%s): %s", request.provider, exc.code,
+                      log_reason(exc.exchange, exc.message))
         stage.status, stage.exchange = "error", exc.exchange
         stage.error = {"provider": request.provider, "code": exc.code, "message": exc.message}
         run.error = exc.message

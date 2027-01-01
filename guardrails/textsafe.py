@@ -44,8 +44,10 @@ def clean_log_text(text, limit=300):
 
 
 def prompt_fingerprint(prompt):
-    """Log-safe description of a prompt: length, short hash, redacted first 60 chars."""
+    """Describe a prompt in a log line without any of its text: length and a short hash.
+
+    The hash tells whether two lines are about the same prompt.
+    """
     prompt = prompt if isinstance(prompt, str) else str(prompt or "")
     digest = hashlib.sha256(prompt.encode("utf-8", "replace")).hexdigest()[:12]
-    head = clean_log_text(prompt[:60], 80)
-    return 'len=%d sha256=%s head="%s"' % (len(prompt), digest, head.replace('"', "'"))
+    return "len=%d sha256=%s" % (len(prompt), digest)
