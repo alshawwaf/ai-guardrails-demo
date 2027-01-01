@@ -136,12 +136,17 @@ export function createPagination({ onPage }) {
     update({ page, totalPages, text }) {
       summary.textContent = text;
       const total = Math.max(1, totalPages);
+      const focused = pages.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
       pages.replaceChildren(
         button(icon("left"), page - 1, { "aria-label": "Previous page", disabled: page <= 1 }),
         ...pageList(page, total).map((n) => (n === null
           ? el("span", { "aria-hidden": "true" }, "…")
           : button(String(n), n, { "aria-label": `Page ${n}`, "aria-current": n === page ? "page" : null }))),
         button(icon("right"), page + 1, { "aria-label": "Next page", disabled: page >= total }));
+      if (!focused) return;
+      // The buttons are new: put the focus back, or on the current page when that button is gone or disabled.
+      const same = qsa("button:not(:disabled)", pages).find((node) => node.getAttribute("aria-label") === focused);
+      (same || pages.querySelector("[aria-current]"))?.focus();
     },
   };
 }

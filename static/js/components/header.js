@@ -20,6 +20,13 @@ function initNavigation() {
     setOpen(false);
     toggle.focus();
   });
+  // The open list covers the page, so it must not stay when the focus moves on.
+  for (const part of [toggle, nav]) {
+    part.addEventListener("focusout", (event) => {
+      const to = event.relatedTarget;
+      if (to && !nav.contains(to) && to !== toggle) setOpen(false);
+    });
+  }
   document.addEventListener("pointerdown", (event) => {
     if (isOpen() && !nav.contains(event.target) && !toggle.contains(event.target)) setOpen(false);
   });

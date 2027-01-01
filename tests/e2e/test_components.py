@@ -94,6 +94,33 @@ def test_navigation_on_a_phone(open_gallery):
     assert not page.is_visible("#site-nav")
 
 
+def test_phone_navigation_with_the_keyboard(open_gallery):
+    """Tab goes from the button into the list, and the list does not stay open over the page."""
+    page = open_gallery(width=390, height=844)
+    page.focus("#site-nav-toggle")
+    page.keyboard.press("Enter")
+    for name in ("Gallery", "Buttons", "Forms", "Tables"):
+        page.keyboard.press("Tab")
+        assert focused(page, "textContent") == name
+    page.keyboard.press("Tab")
+    assert not page.is_visible("#site-nav")
+    assert page.get_attribute("#site-nav-toggle", "aria-expanded") == "false"
+
+
+def test_pagination_keeps_the_focus(open_gallery):
+    page = open_gallery()
+    page.get_by_role("button", name="Next page").focus()
+    page.keyboard.press("Enter")
+    assert focused(page, "ariaLabel") == "Next page"
+    page.get_by_role("button", name="Page 12").focus()
+    page.keyboard.press("Enter")
+    page.get_by_role("button", name="Previous page").focus()
+    page.keyboard.press("Enter")
+    page.get_by_role("button", name="Next page").focus()
+    page.keyboard.press("Enter")  # the last page: this button is disabled now
+    assert focused(page, "ariaLabel") == "Page 12"
+
+
 def test_dialog_keeps_focus_and_gives_it_back(open_gallery):
     page = open_gallery()
     page.click("#open-dialog")

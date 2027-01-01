@@ -42,8 +42,9 @@ export const uniqueId = (prefix = "id") => `${prefix}-${++counter}`;
 export const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
- * Show that a button is working, and keep it from being pressed twice. aria-disabled instead of
- * disabled, so the keyboard focus stays where it is. Returns false when it was busy already.
+ * Show that a button is working, and keep it from starting the same work twice. It is not disabled, so
+ * the keyboard focus stays where it is. Returns false when nothing changed: a click handler starts
+ * with `if (!setBusy(button, true)) return;`.
  */
 export function setBusy(button, busy) {
   const isBusy = button.getAttribute("aria-busy") === "true";

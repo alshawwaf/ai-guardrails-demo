@@ -38,6 +38,9 @@
           <span class="brand__name">AI Guardrails <span class="brand__more">Playground</span></span>
         </a>
         {% if current_user.is_authenticated %}
+        {#- Before the navigation, so that Tab goes from the button into the open list. -#}
+        <button class="btn btn--ghost btn--icon site-nav-toggle" id="site-nav-toggle" type="button"
+                aria-label="Menu" aria-expanded="false" aria-controls="site-nav">{{ icon("menu") }}</button>
         <nav class="site-nav" id="site-nav" aria-label="Main">
           {{ nav_link(url_for('playground'), "Playground", request.endpoint in ['playground', 'index']) }}
           {% if gateway_mode_enabled %}
@@ -68,10 +71,6 @@
           <a class="btn btn--ghost btn--icon" href="{{ url_for('logout') }}" aria-label="Sign out" title="Sign out">{{ icon("sign-out") }}</a>
           {% endif %}
         </div>
-        {% if current_user.is_authenticated %}
-        <button class="btn btn--ghost btn--icon site-nav-toggle" id="site-nav-toggle" type="button"
-                aria-label="Menu" aria-expanded="false" aria-controls="site-nav">{{ icon("menu") }}</button>
-        {% endif %}
       </div>
     </header>
 
