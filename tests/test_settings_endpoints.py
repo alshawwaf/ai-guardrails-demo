@@ -107,6 +107,7 @@ def test_a_missing_container_name_is_not_looked_up_every_time(app, monkeypatch):
         raise OSError("no such name")
 
     monkeypatch.setenv("OLLAMA_API_URL", "http://localhost:11434")
+    monkeypatch.delenv("OLLAMA_CONTAINER_HOST")
     monkeypatch.setattr(ollama.socket, "gethostbyname", slow_lookup)
     monkeypatch.setattr(ollama, "HOST_CACHE", {})
     with app.app_context():
