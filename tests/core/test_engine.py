@@ -33,6 +33,7 @@ from aiguard.engine import GUARD_KEY_WARNING, WILL_VALIDATE_LATER, Session  # no
 from aiguard.errors import AiguardError, ApprovalError, LakeraError  # noqa: E402
 from aiguard.plan import PlanOptions  # noqa: E402
 from aiguard.probe import ProbeResult  # noqa: E402
+from aiguard.steps import web_form  # noqa: E402
 
 PROVIDER_ENV = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY")
 RULES = [
@@ -230,6 +231,8 @@ def test_end_to_end_demo_flow(make_session, mgmt, pki, provider, lakera_srv, aig
     assert "connection terminated" in scene[1].evidence
     assert scene[2].evidence == "timeout"
     assert [p[1] for p in progress] == ["running", "done"] * 3
+    done = [web_form(p[3]) for p in progress if p[1] == "done"]
+    assert done[0] == "Blocked, as expected" and done[2] == "Not clear, not as expected"
 
     # one gateway log per prompt sent (same source IP, same time, dst = host). Log times
     # have one-second precision, so which log pairs with which prompt may vary; every
@@ -1442,3 +1445,12 @@ def test_status_lists_this_servers_points_behind_those_of_another(make_session, 
     for _ in range(10):
         session.state.add_rollback({"server": "192.0.2.77", "status": "installed", "objects": []})
     assert [p["id"] for p in session.status()["rollbacks"]] == [ours]
+
+
+def test_the_progress_of_a_scene_says_blocked_only_with_proof(make_session):
+    session = make_session()
+    proven = fake_result(verdict="BLOCKED", inspected=True)
+    bare = fake_result(verdict="BLOCKED", inspected=None, evidence="connection terminated by reset")
+    assert web_form(session._progress_text(proven)) == "Blocked, as expected"
+    assert "Nothing proves a block" in web_form(session._progress_text(bare))
+    assert str(session._progress_text(bare)) == "BLOCKED (as expected)"

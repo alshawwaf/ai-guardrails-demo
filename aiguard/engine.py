@@ -1163,12 +1163,22 @@ class Session(object):
             out: List[ProbeResult] = []
             total = len(scene.prompts)
             for i, p in enumerate(scene.prompts):
-                self._emit(progress_cb, p.id, "running", int(i * 100 / total), "Sending %s" % p.id)
+                self._emit(progress_cb, p.id, "running", int(i * 100 / total),
+                           Step("Sending %s" % p.id, web="Sending the prompt"))
                 r = self.run_prompt(p.text, provider=provider, expect=p.expect, prompt_id=p.id)
                 out.append(r)
                 self._emit(progress_cb, p.id, "done", int((i + 1) * 100 / total),
-                           "%s (%s)" % (r.verdict, "as expected" if r.matched else "unexpected"))
+                           self._progress_text(r))
             return out
+
+    def _progress_text(self, r: ProbeResult) -> Step:
+        """One result in a few words. The web text says "Blocked" only when that is proven."""
+        text = "%s (%s)" % (r.verdict, "as expected" if r.matched else "unexpected")
+        if r.verdict == "BLOCKED" and not self.proves_enforcement(r):
+            return Step(text, web="The connection ended. Nothing proves a block yet")
+        word = {"BLOCKED": "Blocked", "ALLOWED": "Allowed", "UNKNOWN": "Not clear"}.get(
+            r.verdict, "No result")
+        return Step(text, web="%s, %s" % (word, "as expected" if r.matched else "not as expected"))
 
     def closing_line(self, scene_id: str, results: Sequence[ProbeResult]) -> str:
         """What the presenter can say after a scene. The scene's own sentence claims that the
