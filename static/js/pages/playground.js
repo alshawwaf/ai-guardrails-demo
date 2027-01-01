@@ -9,7 +9,7 @@
 //   playground/batch.js      Run all
 //   playground/agent.js      the agent, step by step
 
-import { ApiError, isSignedOut } from "../core/api.js";
+import { isSignedOut, messageOf } from "../core/api.js";
 import { bringIntoView, qs } from "../core/dom.js";
 import { SHORTCUT, createShortcuts } from "../components/shortcuts.js";
 import { errorState } from "../components/state.js";
@@ -24,6 +24,21 @@ import { createResult } from "./playground/result.js";
 
 const place = (id) => document.getElementById(id);
 
+/** What the address names, or "" when it is broken, for example "#%". */
+function keyInAddress() {
+  try {
+    return decodeURIComponent(window.location.hash.slice(1));
+  } catch {
+    return "";
+  }
+}
+
+/** Why the second note may not fit: the result differs from what the scenario expects, or it is another input now. */
+function noteProblem({ scenario }, chosen) {
+  if (!chosen || scenario?.outcome === "as_expected") return null;
+  return scenario ? "ended_otherwise" : "changed";
+}
+
 export async function init() {
   const composerRoot = place("composer");
   const start = async () => {
@@ -32,9 +47,9 @@ export async function init() {
       build({ ...library, walkthroughs }, offer);
     } catch (error) {
       if (isSignedOut(error)) return;
-      if (!(error instanceof ApiError)) console.error(error); // a mistake in the page itself
+
       place("library").replaceChildren();
-      composerRoot.replaceChildren(errorState("Could not load the Playground", error.message, start));
+      composerRoot.replaceChildren(errorState("Could not load the Playground", messageOf(error), start));
     }
   };
   await start();
@@ -67,8 +82,7 @@ function build(library, offer) {
     secrets: library.system_prompts.map((preset) => preset.secret).filter(Boolean),
     onSample: (id) => { if (id !== scenario?.id) scenarios.select(id); },
     onFinished: (data) => {
-      // A scenario that was changed or not scanned has no outcome, and the note does not fit it either.
-      scenarios.setRan(true, { asNoted: (data.protected ?? data).trace.scenario?.outcome === "as_expected" });
+      scenarios.setRan(true, noteProblem((data.protected ?? data).trace, scenario));
       readiness.load(); // the run has shown whether the key and the model work
     },
   });
@@ -118,10 +132,11 @@ function build(library, offer) {
     },
   });
 
-  const openFromAddress = () => scenarios.select(decodeURIComponent(window.location.hash.slice(1)));
+  const openFromAddress = () => scenarios.select(keyInAddress());
   window.addEventListener("hashchange", openFromAddress);
   if (!openFromAddress()) result.reset(composer.setup, null);
   readiness.load();
+  batch.look(); // it may still run, and its button says so
   picker.start();
 
   const { openHelp } = createShortcuts([

@@ -24,9 +24,11 @@
   .first-step .btn { margin-top: var(--sp-1); }
 
   /* ------------------------------------------------------------- readiness */
-  .ready { display: flex; min-width: 0; min-height: 4.5rem; border: 1px solid var(--border); border-radius: var(--radius-2); background: var(--surface-1); }
+  .ready { display: flex; flex-wrap: wrap; min-width: 0; min-height: 4.5rem; border: 1px solid var(--border); border-radius: var(--radius-2); background: var(--surface-1); }
   .ready__loading, .ready__failed { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin: auto var(--sp-4); color: var(--text-muted); font-size: var(--fs-sm); }
   .ready__failed { color: var(--text); }
+  .ready__old { display: flex; flex: 1 0 100%; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--border); font-size: var(--fs-xs); }
+  .ready__old .icon { width: 1rem; height: 1rem; color: var(--warn); }
   .ready__list { display: grid; flex: 1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ready__item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; align-items: center; gap: var(--sp-1) var(--sp-3); padding: var(--sp-3) var(--sp-4); }
   .ready__item + .ready__item { border-left: 1px solid var(--border); }

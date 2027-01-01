@@ -1,6 +1,6 @@
 // Provider and model of a run. The choice can be kept as the default of this browser.
 
-import { isSignedOut } from "../../core/api.js";
+import { isSignedOut, messageOf } from "../../core/api.js";
 import { el, uniqueId } from "../../core/dom.js";
 import { latestOnly } from "../../core/poll.js";
 import { readDefaultModel, writeDefaultModel } from "../../core/store.js";
@@ -72,7 +72,7 @@ export function createModelPicker(offer, { onChange }) {
       if (list.state === "ready") showList(list.models, list.models.length ? "" : "This provider offers no model.");
       else failed(list.error?.message ?? "");
     } catch (error) {
-      if (!isSignedOut(error)) failed(error.message);
+      if (!isSignedOut(error)) failed(messageOf(error));
     }
   }
   const failed = (text) => {

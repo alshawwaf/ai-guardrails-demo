@@ -129,10 +129,12 @@ export function createAgentView(trace, { animate = false, stepwise = false, reve
     count.textContent = `Step ${shown} of ${items.length}`;
   };
   const showAll = () => { draw(items.length); finish(); };
+  // After a failed scan nothing more happens, so the reason must not wait for the last button.
+  const isOver = () => shown === items.length || trace.steps.slice(shown).every((step) => trace.steps[shown - 1].state === "failed" && step.state === "not_reached");
   function showNext() {
     draw(shown + 1);
     const { title, state } = trace.steps[shown - 1];
-    if (shown === items.length) { finish(); return; }
+    if (isOver()) { showAll(); return; }
     announce(`Step ${shown}: ${title}. ${(STATE[state] ?? UNKNOWN).label}.`);
     bringIntoView(controls);
   }
@@ -155,6 +157,7 @@ export function createAgentView(trace, { animate = false, stepwise = false, reve
     top.hidden = rest.hidden = true;
     draw(1);
     if (!stepwise) timer = setTimeout(playOn, STEP_MS);
+    else if (isOver()) showAll();
   } else {
     draw(items.length);
     if (animate) finish();

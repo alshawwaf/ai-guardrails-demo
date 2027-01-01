@@ -1,6 +1,6 @@
 // The agent walk-through: choose how the scripted agent is protected, and watch it step by step.
 
-import { isAbort, isSignedOut } from "../../core/api.js";
+import { isAbort, isSignedOut, messageOf } from "../../core/api.js";
 import { bringIntoView, el, setBusy } from "../../core/dom.js";
 import { readPref, writePref } from "../../core/store.js";
 import { icon } from "../../components/icons.js";
@@ -85,7 +85,7 @@ export function createAgent(root, { onStart, onFinished }) {
       if (pace.value === "step") place.querySelector(".steps__next button")?.focus({ preventScroll: true });
     } catch (error) {
       if (isAbort(error) || isSignedOut(error)) return;
-      show(callout("bad", "The agent could not run", el("p", {}, error.message),
+      show(callout("bad", "The agent could not run", el("p", {}, messageOf(error)),
         el("div", {}, el("button", { class: "btn btn--sm", type: "button", onclick: run }, icon("refresh"), "Try again"))));
     } finally {
       if (controller === mine) { controller = null; setBusy(start, false); }

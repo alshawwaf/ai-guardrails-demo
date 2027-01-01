@@ -3,7 +3,7 @@
 import { api } from "../../core/api.js";
 
 export const loadLibrary = () => api.get("/api/scenarios");
-export const loadReadiness = () => api.get("/api/readiness");
+export const loadReadiness = (signal) => api.get("/api/readiness", { signal });
 export const loadProviders = () => api.get("/api/providers");
 export const loadSamples = async () => (await api.get("/api/samples")).samples;
 export const loadSample = (id) => api.get(`/api/samples/${encodeURIComponent(id)}`);

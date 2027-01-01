@@ -14,6 +14,11 @@ const ALL_NOTES = {
   say: "All scenarios go to AI Guardrails now, the harmless ones too. Stopping everything would be easy. Stopping only the attacks is the point.",
   after: "Open a row to show what was found, and why. A row that did not end as expected is worth a look too.",
 };
+// The note is written for the expected result. With another one it could say something that did not happen.
+const PROBLEMS = {
+  ended_otherwise: "This run ended in another way than the note expects. Read the result first.",
+  changed: "You changed this scenario, so the note may not fit.",
+};
 const EXPECT = { block: ["blocked", "Block"], allow: ["check", "Pass"] };
 const FILTERS = [["", "All"], ["block", "Attacks"], ["allow", "Harmless"]];
 
@@ -46,7 +51,7 @@ export function createLibrary(root, library, { onSelect }) {
   let chosen = choices[0];
   let covers = null;
   let ran = false;
-  let isAsNoted = true;
+  let problem = null; // a key of PROBLEMS
   let query = "";
   let expect = "";
 
@@ -153,8 +158,7 @@ export function createLibrary(root, library, { onSelect }) {
     const note = (title, text, isNow) => text && el("div", { class: `note${isNow ? " is-now" : ""}` }, el("dt", {}, title), el("dd", {}, text));
     notes.replaceChildren(...[
       el("dl", { class: "notes__list" }, note("Say", selected.say, !ran), note("After", selected.after, ran)),
-      // The note is written for the expected result. With another one it could say something that did not happen.
-      ran && !isAsNoted && el("p", { class: "notes__need is-missing" }, icon("alert"), el("span", {}, "This run ended in another way than the note expects. Read the result first.")),
+      ran && problem && el("p", { class: `notes__need${problem === "changed" ? "" : " is-missing"}` }, icon(problem === "changed" ? "info" : "alert"), el("span", {}, PROBLEMS[problem])),
       need && el("p", { class: `notes__need${isNotCovered(selected, covers) ? " is-missing" : ""}` }, icon(isNotCovered(selected, covers) ? "alert" : "info"),
         el("span", {}, isNotCovered(selected, covers) ? `The last scan shows that the policy does not look for this. ${need}` : need)),
     ].filter(Boolean));
@@ -209,9 +213,9 @@ export function createLibrary(root, library, { onSelect }) {
     },
     /** What the policy looks for, from the last scan; null when nobody knows. */
     setCovers(next) { covers = next; drawNotes(); },
-    /** After a run the second note is the one to read, unless the run ended in another way. */
-    setRan(next, { asNoted = true } = {}) { ran = next; isAsNoted = asNoted; drawNotes(); },
+    /** After a run the second note is the one to read. @param {"ended_otherwise"|"changed"|null} [why] it may not fit */
+    setRan(next, why = null) { ran = next; problem = why; drawNotes(); },
     /** How far Run all is, on its button: "5 of 27", or null. */
-    setProgress(text) { runAllText.textContent = text ?? "Run all"; },
+    setProgress(text) { runAllText.replaceChildren(...(text ? [el("span", { class: "sr-only" }, "Run all: "), text] : ["Run all"])); },
   };
 }

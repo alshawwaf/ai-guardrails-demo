@@ -1,6 +1,6 @@
 // What a batch of scenarios says in words and as a file. No DOM in here.
 
-import { plural } from "../../core/format.js";
+import { formatWhen, plural } from "../../core/format.js";
 import { detectorInfo } from "../../domain/detectors.js";
 import { verdictInfo } from "../../domain/verdicts.js";
 import { listWords, outcomeInfo } from "../../components/trace/words.js";
@@ -23,6 +23,15 @@ export function outcomeFilters(items) {
 
 /** True when nobody but the library wrote the reply that was scanned. */
 export const hasLibraryReply = (batch, item) => batch.mode === "scan_only" && item.direction === "outbound";
+
+/** When a batch ran and what it did, in a line that stays with its result. */
+export function aboutBatch(batch) {
+  const replies = batch.items.filter((item) => hasLibraryReply(batch, item)).length;
+  const how = batch.mode === "scan_only"
+    ? ["Only the text was scanned, and no model was asked.", replies > 0 && `For ${plural(replies, "scenario")} the scanned reply comes from the library.`]
+    : ["A model answered every prompt that was not stopped."];
+  return [`Last run: ${formatWhen(batch.started_at)}.`, ...how].filter(Boolean).join(" ");
+}
 
 /** The result of a batch in a sentence or two. */
 export function headline(batch) {

@@ -4,7 +4,7 @@
 //   run/about.js    title and facts, without any DOM
 //   run/summary.js  a run without a trace
 
-import { ApiError, api, isSignedOut } from "../core/api.js";
+import { api, isSignedOut, messageOf } from "../core/api.js";
 import { el } from "../core/dom.js";
 import { icon } from "../components/icons.js";
 import { SHORTCUT, createShortcuts } from "../components/shortcuts.js";
@@ -13,12 +13,13 @@ import { createComparison } from "../components/trace/compare.js";
 import { copyButton } from "../components/trace/copy.js";
 import { whatCameIn } from "../components/trace/flow.js";
 import { createRunView } from "../components/trace/run.js";
+import { loadRun } from "./playground/calls.js";
 import { factsOf, playgroundUrl, titleOf } from "./run/about.js";
 import { createSummary } from "./run/summary.js";
 
 const BOTH = "#both"; // the address of a comparison: both of its runs on one page
 
-const loadRun = (id) => api.get(`/api/runs/${encodeURIComponent(id)}`);
+
 // The made-up codes of the system prompts, so that one that leaked can be named.
 const loadSecrets = async () => (await api.get("/api/scenarios")).system_prompts.map((preset) => preset.secret).filter(Boolean);
 
@@ -93,8 +94,7 @@ export async function init() {
       document.title = `${root.querySelector("h1").textContent} - AI Guardrails Playground`; // also the name of the PDF
     } catch (error) {
       if (isSignedOut(error)) return;
-      if (!(error instanceof ApiError)) console.error(error);
-      root.replaceChildren(el("h1", {}, "Run"), errorState("Could not load the run", error.message, () => {
+      root.replaceChildren(el("h1", {}, "Run"), errorState("Could not load the run", messageOf(error), () => {
         root.replaceChildren(...loading);
         draw();
       }));

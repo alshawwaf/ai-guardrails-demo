@@ -1,6 +1,6 @@
 // The result area: what a run will do, a run that is going on, the finished trace, or why there is none.
 
-import { ApiError, isAbort, isSignedOut } from "../../core/api.js";
+import { ApiError, isAbort, isSignedOut, messageOf } from "../../core/api.js";
 import { announce, bringIntoView, el } from "../../core/dom.js";
 import { formatMs } from "../../core/format.js";
 import { icon } from "../../components/icons.js";
@@ -41,6 +41,13 @@ export function createResult(root, { secrets, onFinished, onSample }) {
     root.replaceChildren(...content.filter(Boolean));
   };
 
+  // For a control that is gone: the focus goes to what took its place.
+  const focusHead = () => {
+    const heading = root.querySelector("h2");
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  };
+
   const samples = createSamples({
     secrets,
     onChosen: onSample,
@@ -49,10 +56,8 @@ export function createResult(root, { secrets, onFinished, onSample }) {
     onOpen: (content, { title, back }) => {
       isIdle = false;
       show(head(title, el("button", { class: "btn btn--sm", type: "button", onclick: back }, icon("left"), "All samples")), content);
-      // The card that was clicked is gone, so the focus goes to what it opened.
-      const heading = root.querySelector("h2");
-      heading.tabIndex = -1;
-      heading.focus();
+      focusHead();
+      bringIntoView(root, "start");
     },
   });
 
@@ -99,7 +104,7 @@ export function createResult(root, { secrets, onFinished, onSample }) {
   const notStarted = (error, retry) => {
     const needsKey = error instanceof ApiError && Boolean(error.data?.guardrails_error);
     show(head("Result"), callout("bad", "There is no result for this run",
-      el("p", {}, error.message),
+      el("p", {}, messageOf(error)),
       needsKey ? el("p", {}, el("a", { href: "/settings#guardrails" }, "Add the key for AI Guardrails")) : null,
       el("div", {}, el("button", { class: "btn btn--sm", type: "button", onclick: retry }, icon("refresh"), "Try again"))));
   };
@@ -107,6 +112,7 @@ export function createResult(root, { secrets, onFinished, onSample }) {
   /** Send one run or one comparison and show it. Resolves when the result, or the reason for none, is on the page. */
   const run = async ({ body, setup, isComparison = false }, scenario) => {
     controller?.abort();
+    samples.cancel();
     const mine = new AbortController();
     controller = mine;
     isIdle = false;
@@ -120,7 +126,9 @@ export function createResult(root, { secrets, onFinished, onSample }) {
       if (isSignedOut(error)) return;
       if (isAbort(error) || mine.signal.aborted) {
         if (controller !== mine) return;
+        const hadFocus = root.contains(document.activeElement);
         show(head("Result"), callout("info", "You stopped waiting", el("p", {}, "The server may still finish this run. Then it is in Logs.")));
+        if (hadFocus) focusHead();
         announce("You stopped waiting");
         return;
       }
@@ -133,7 +141,7 @@ export function createResult(root, { secrets, onFinished, onSample }) {
   return {
     run,
     /** Forget the last run, for example because another scenario was chosen. */
-    reset(setup, scenario) { controller?.abort(); controller = null; idle(setup, scenario); },
+    reset(setup, scenario) { controller?.abort(); controller = null; samples.cancel(); idle(setup, scenario); },
     /** The path before a run follows the switches and the model. */
     plan(setup, scenario) { if (isIdle && hasKey !== false) idle(setup, scenario); },
     setReadiness(next, setup, scenario) {
