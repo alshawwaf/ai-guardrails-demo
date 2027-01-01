@@ -130,7 +130,7 @@ Signing in inside the frame works only when both are on the same site, for examp
 | `ai-guardrails-demo-instance` | `/app/instance` | database with Logs and saved settings, and the key files |
 | `ai-guardrails-demo-logs` | `/app/logs` | `application.log`, `security.log`, run logs and rollback points of Gateway Mode |
 | `ai-guardrails-demo-backups` | `/app/backups` | the backups |
-| `ai-guardrails-demo-models` | `/app/models_cache` | LLM Guard models, downloaded from the Benchmarking page |
+| `ai-guardrails-demo-models` | `/app/models_cache` | LLM Guard models, downloaded from the Benchmark page |
 
 Do not change the volume entries in `docker-compose.yml` on a running system. Compose may offer to create a volume again, and
 that deletes what is in it.

@@ -73,7 +73,7 @@ Ollama runs models on your own hardware and needs no key. The model has to be in
 
 ## Azure AI Content Safety
 
-Only for the comparison of vendors on the Benchmarking page.
+Only for the comparison of vendors on the Benchmark page.
 
 | Setting | Default | What it does |
 |---|---|---|

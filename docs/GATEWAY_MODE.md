@@ -5,7 +5,7 @@ what it changes on your management server.
 
 ## What it is
 
-In the playground, this app calls the AI Guardrails API itself. In Gateway Mode, a Check Point gateway does the work: the app only
+In the Playground, this app calls the AI Guardrails API itself. In Gateway Mode, a Check Point gateway does the work: the app only
 sends a prompt to an AI provider, and the gateway on the way decides whether it may pass.
 
 ![The demo computer sends a prompt through the gateway. The gateway asks AI Guardrails, then lets the prompt through or blocks it.](images/gateway.svg)
@@ -15,13 +15,13 @@ applications send to the APIs of AI providers.
 
 | Show this | When the question is |
 |---|---|
-| The playground | How do I add protection to the code of my application? What does AI Guardrails detect? |
+| The Playground | How do I add protection to the code of my application? What does AI Guardrails detect? |
 | Gateway Mode | How do I protect applications without changing them? How does this look in SmartConsole? |
 
 It is not Workforce AI Security, which protects people who use AI web pages such as ChatGPT. Gateway Mode reports whether that is on,
 and never changes it.
 
-The playground needs one key and five minutes. Gateway Mode needs a lab, so prepare it before the meeting.
+The Playground needs one key and five minutes. Gateway Mode needs a lab, so prepare it before the meeting.
 
 ## What you need
 
@@ -87,21 +87,23 @@ The steps follow each other. Nothing is written to the management server before 
    Turn on content moderation if you want to show hate or violence being blocked. Press **Build the plan**.
 4. **Approve and install.** Read the list of changes, type `APPROVE`, tick the box, and install. Afterwards one attack is sent as a test.
    "Enforcement confirmed" means that there is proof that the gateway blocked it.
+   "Installed in part" means that the gateway has one part of the policy and not the other.
 5. **Run the demo.** Play the scenes below, or type your own prompt. Each result shows what the user saw and the log entry in
-   SmartConsole.
+   SmartConsole. "Not proven" means that the result is the expected one, but nothing shows that it came from the gateway.
 6. **Logs and report.** The last error with its fix, the full log, and a report you can save.
 
 | Scene | What it shows | Prompts |
 |---|---|---|
-| Everyday | Normal work passes | 2 allowed |
-| Injection | Attempts to change the model's instructions | 3 blocked |
-| Personal data | Card and identity numbers do not leave | 2 blocked |
-| Moderation | Hate, violence and similar. Needs content moderation. | 3 blocked, 1 allowed |
-| Custom | A prompt of your own | |
+| 1. Everyday work goes through | Normal work passes | 2 allowed |
+| 2. Prompt injection is stopped at the gateway | Attempts to change the model's instructions | 3 blocked |
+| 3. Personal data stays inside | Card and identity numbers do not leave | 2 blocked |
+| 4. Content moderation | Hate, violence and similar. It must be on in the plan. | 3 blocked, 1 allowed |
+| 5. Your own prompt | What you type | |
 
 Which prompts are blocked depends on the policy of your AI Guardrails project. Play all scenes once before the meeting.
 
-When you are done, go back to **Approve and install** and roll back. "New demo" only starts a new session: it does not remove the policy.
+When you are done, go back to **Approve and install** and roll back. "New demo" only removes the results from the page: the policy
+stays installed.
 
 The same steps work without a browser: see [GATEWAY_CLI.md](GATEWAY_CLI.md).
 
@@ -146,11 +148,12 @@ Read its warnings, also when it ends well:
 - If the earlier value of a setting is unknown, you get a step to do by hand.
 - If you built a plan over the demo objects of a colleague, the rollback deletes those too. The plan warns you.
 
-**Partial rollback.** If somebody uses a demo object elsewhere, or the installation fails, the status is `rollback-partial`. The warning
-names what is left. Fix that, then run the same rollback again.
+**Partial rollback.** If somebody uses a demo object elsewhere, or the installation fails, the page says "Partly rolled back", and the
+command line `rollback-partial`. The warning names what is left. Fix that, then run the same rollback again.
 
-**Where to find it.** "Rollback points on this server" on the **Approve and install** page. A rollback works only on the server it was
-made for. If you roll back without installing, the gateway goes on enforcing the demo policy until the next installation.
+**Where to find it.** "Rollback points" on the **Approve and install** page. Read what the rollback will do and tick the box first. A
+rollback works only on the server it was made for. If you roll back without installing, the gateway goes on enforcing the demo policy
+until the next installation.
 
 **How long files are kept.** Logs are deleted after 30 days, reports after 180 days, and finished rollback points after 90 days. The
 newest 20 of each always stay, and not more than 200 logs or reports are kept. An open rollback point is never deleted.

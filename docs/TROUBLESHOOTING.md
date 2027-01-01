@@ -5,7 +5,8 @@ For anyone who sees an error. Look for what you see in the left column. The firs
 
 Two things solve many problems:
 
-- **The app says what it knows.** The checks on the Settings page show what is missing, and its test button tries a key.
+- **The app says what it knows.** The top of the Settings page shows what is missing, and **Test both** tries the AI Guardrails key and the
+  model.
 - **The log has the details.** With Docker: `docker compose logs web`. Gateway Mode keeps its own log: see "Logs and report" in the
   console, or run `aiguard logs --errors`.
 
@@ -80,14 +81,14 @@ into `OLLAMA_TIMEOUT`.
 
 ## LLM Guard
 
-LLM Guard is only for the comparison on the Benchmarking page. Everything else works without it.
+LLM Guard is only for the comparison on the Benchmark page. Everything else works without it.
 
 | What you see | Why | What to do |
 |---|---|---|
 | "LLM Guard is not installed on this server" | The app runs without Docker. | Use the Docker image, which includes it. `make install-ml` works only on Linux x86_64 with Python 3.12. |
-| "The LLM Guard models are not downloaded yet" | A scan never downloads a model. | Press the download button on the Benchmarking page. The three models are about 1.5 GB. |
+| "The LLM Guard models are not downloaded yet" | A scan never downloads a model. | Open **Manage models** on the Benchmark page and press **Download**. The three models are about 1.5 GB. |
 | The download failed | The server cannot reach `huggingface.co`, or the disk is full. | Fix that and press it again. |
-| "No LLM Guard scanner is switched on" | | Switch one on, on the same page. |
+| "No LLM Guard scanner is switched on" | | Switch one on in **Manage models**. |
 | "LLM Guard is busy with another scan" | It does one scan at a time. | Wait a moment. |
 | The first scan takes minutes | The models are loaded into memory. | Scan once before the meeting. |
 | The models are gone after a change | `HF_HOME` points to another folder. | Set it back, or download them again. |
@@ -108,15 +109,15 @@ screen first: it has the exact names. The tables below are for looking up a code
 
 | What you see | Most likely | What to do |
 |---|---|---|
-| Every attack is allowed, "not inspected" | The gateway does not decrypt the traffic. | Turn on HTTPS Inspection in Full mode. Look for a Bypass rule. Check that the traffic passes through this gateway. |
+| Every attack is allowed, and the gateway "did not decrypt it" | The gateway does not decrypt the traffic. | Turn on HTTPS Inspection in Full mode. Look for a Bypass rule. Check that the traffic passes through this gateway. |
 | Attacks are allowed, although the traffic is inspected | The policy is not on the gateway, or the rule does not cover this computer. | Run the preflight. Read "Last policy installation". Behind NAT or in Docker, set `AIGUARD_LOCAL_IP`. |
 | The same, and the gateway is in Autonomous mode | Threat profiles of your own do not work there. | Set it to Custom Threat Prevention in SmartConsole, and install. |
 | The log says Detect | The profile or the project only reports. | Set the project to Enforce. |
 | Only the moderation scene is allowed | Content moderation is off. | Build the plan again with content moderation. |
 | Harmless prompts are blocked | The project is strict, or something else closed the connection. | Look for the log in SmartConsole. Without one, it was probably not the gateway. |
-| "Enforcement not confirmed" | The prompt was stopped, but nothing proves that the gateway did it. | Read the reasons below the message. Compare the clocks of the gateway and the computer. |
+| "Enforcement not confirmed", or a result that is "Not proven" | The prompt was stopped, but nothing proves that the gateway did it. | Read the reasons below the message. Compare the clocks of the gateway and the computer. |
 | No log is found | It can take a while. The clocks may differ by more than 5 seconds. | Look again after a minute. |
-| The provider answers 401 | You have no key for it, so a dummy key was sent. | This is normal. It shows that the prompt went through. |
+| The provider answers 401 | You have no key for it, so a placeholder key was sent. | This is normal. It shows that the prompt went through. |
 
 ### No connection to the management server
 
@@ -200,7 +201,7 @@ screen first: it has the exact names. The tables below are for looking up a code
 | `plan.rollback_not_found` | The point was made with another home folder or is not there. | `aiguard status` lists them. Otherwise delete the objects by hand: their comment says "Created by AI Guard Demo Kit". |
 | `plan.rollback_wrong_server` | It belongs to another server or domain. | Connect to that one. |
 
-If a rollback ends as `rollback-partial`, remove what the warning names and run the same one again.
+If a rollback ends as "Partly rolled back" (`rollback-partial` on the command line), remove what the warning names and run the same one again.
 
 ### Sending prompts
 

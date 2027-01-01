@@ -111,9 +111,9 @@ wins. Colours are only in `static/css/tokens.css`, for the dark and the light th
 | Folder | Holds |
 |---|---|
 | `static/js/core/` | API calls, building elements, polling, theme, formats |
-| `static/js/domain/` | Names and colours of verdicts, detectors and providers |
-| `static/js/components/` | Dialog, table, chart, pipeline, toast and so on |
-| `static/js/pages/` | One module for each page, with an `init()` |
+| `static/js/domain/` | Names and colours of verdicts, detectors and providers; how a message of the server is read |
+| `static/js/components/` | Dialog, table, chart, toast and so on; `trace/` shows one run on the Playground and on its own page |
+| `static/js/pages/` | One module for each page, with an `init()`, and a folder of its name with its parts |
 
 **A page** is a route in `guardrails/web/pages.py`, a template that extends `templates/base.html` and names its module in the block `page`, and
 a line in `PAGES` in `static/js/main.js`.

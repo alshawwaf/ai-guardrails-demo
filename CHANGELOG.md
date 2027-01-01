@@ -45,7 +45,7 @@ Everybody has to sign in once after the update. Saved keys, settings and logs ar
 For everybody:
 
 - A scan that fails stops the run. Nothing goes to the model, and no reply is shown without its scan.
-- The Dashboard no longer counts benchmark runs. "Clear" on the Benchmarking page deletes only benchmark runs.
+- The Dashboard no longer counts benchmark runs. "Clear" on the Benchmark page deletes only benchmark runs.
 - A sign-in ends after 8 hours without use, and after 3 days at the latest.
 - Changing the address of an Azure service on the Settings page asks for its key again.
 - Keys are sent only to `https://` addresses, except on your own computer.
