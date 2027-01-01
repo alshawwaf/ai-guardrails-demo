@@ -1,5 +1,8 @@
 // What the Settings page says about a connection. No DOM here, so the sentences can be tested.
 
+import { splitDetail } from "../../domain/messages.js";
+import { findModel } from "../../domain/providers.js";
+
 const LOOK = {
   ready: { text: "Works", tone: "ok", icon: "check" },
   attention: { text: "Detect mode", tone: "warn", icon: "alert" },
@@ -16,14 +19,8 @@ export function lookOf(check) {
   return LOOK[check.state] ?? LOOK.unknown;
 }
 
-/** "It failed (ConnectionError: long text)." as {reason, detail}: the detail is for an administrator. */
-export function splitDetail(message) {
-  // The page already is Settings, so it does not send anybody there.
-  const text = String(message ?? "").replace(/\s*Check (?:the key|it) in Settings\.\s*$/, "").trim();
-  const [, reason, detail] = /^(.*?)\s*\((\w*(?:Error|Timeout|Exception)\b.*)\)\.?$/s.exec(text) ?? [];
-  const sentence = (reason ?? text).replace(/([^.?!])$/, "$1.");
-  return { reason: sentence, detail: detail ?? null };
-}
+/** A message of the server as {reason, detail}. This page is Settings, so it sends nobody there. */
+export const splitMessage = (message) => splitDetail(String(message ?? "").replace(/\s*Check (?:the key|it) in Settings\.\s*$/, ""));
 
 /** What the test sends, in one sentence. */
 export function testText(service, model) {
@@ -100,9 +97,6 @@ export function otherModel({ checks, providers }) {
 
 // ---- the default model
 
-/** Ollama lists "llama3:latest" for the model that settings call "llama3". */
-const offers = (models, name) => models.includes(name) || models.includes(`${name}:latest`);
-
 /**
  * The sentence under the model field.
  * @param {{name: string, standard: string, typed: string, list: object|null, error: string}} facts
@@ -114,8 +108,8 @@ export function modelHelp({ name, standard, typed, list, error = "" }) {
   if (error) return join("The list of models could not be read. Type a name.", empty);
   if (!list) return `Reading the models of ${name}.`;
   if (list.state === "not_configured") return join(`${name} is not set up yet, so these are only common names.`, empty);
-  if (list.state === "failed") return join(splitDetail(list.error?.message).reason, "Type a name, or try again later.", empty);
+  if (list.state === "failed") return join(splitMessage(list.error?.message).reason, "Type a name, or try again later.", empty);
   const used = typed || standard;
-  if (used && !offers(list.models, used)) return `${used} is not in the list of ${name}. Choose another model.`;
+  if (used && !findModel(list.models, used)) return `${used} is not in the list of ${name}. Choose another model.`;
   return typed ? `${name} offers this model.` : empty;
 }

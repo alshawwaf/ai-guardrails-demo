@@ -4,6 +4,8 @@
 //   documents  [{kind, name, segments: [{text, hidden}]}], what the assistant reads
 //   tools      tool definitions as JSON text, the way they are edited
 
+import { findModel } from "../../domain/providers.js";
+
 export const DOCUMENT_KINDS = Object.freeze([["email", "Email"], ["web_page", "Web page"], ["file", "File"], ["record", "Database record"]]);
 export const MAX_DOCUMENTS = 5;
 
@@ -113,22 +115,10 @@ export function isNotCovered(scenario, covers) {
   return Boolean(covers) && Boolean(scenario.threat_kind) && !NOT_SEEN_IN_TEXT.includes(scenario.threat_kind) && !covers.includes(scenario.threat_kind);
 }
 
-// ---- messages of the server -----------------------------------------------------------------
-
-/** "It failed (ConnectionError: long text)." as {reason, detail}: the detail is for an administrator. */
-export function splitDetail(message) {
-  const [, name, error, kind] = /^Error calling ([^:]+): (\w*(Timeout|ConnectionError)\b.*)$/s.exec(message) ?? [];
-  if (kind) return { reason: `${name} ${kind === "Timeout" ? "did not answer in time" : "could not be reached"}.`, detail: error };
-  const [, reason, detail] = /^(.*?)\s*\((\w*(?:Error|Timeout|Exception)\b.*)\)\.?\s*$/s.exec(message) ?? [];
-  return detail ? { reason: `${reason.replace(/\.$/, "")}.`, detail } : { reason: message, detail: null };
-}
-
 // ---- the model ----------------------------------------------------------------------------
 
 /** The model to start with: the saved one, then the server's default, then the first of the list. */
 export function chooseModel(models, saved, fallback) {
-  // Ollama lists "llama3:latest" for the model that settings call "llama3".
-  const offered = (name) => models.find((model) => model === name || model === `${name}:latest`);
   if (!models.length) return saved || fallback || "";
-  return (saved && offered(saved)) || (fallback && offered(fallback)) || models[0];
+  return findModel(models, saved) || findModel(models, fallback) || models[0];
 }

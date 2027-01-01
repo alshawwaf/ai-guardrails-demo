@@ -5,7 +5,7 @@ import { callout, detectorTag } from "../../components/status.js";
 import { el, setBusy } from "../../core/dom.js";
 import { formatMs } from "../../core/format.js";
 import { formatWhen } from "../../domain/runs.js";
-import { nextStep, splitDetail, testText } from "./words.js";
+import { nextStep, splitMessage, testText } from "./words.js";
 
 /**
  * @param {HTMLElement} root .settings-check
@@ -59,7 +59,7 @@ function answerOf({ service, check, result, problem, busy, configured }, name) {
   if (!configured) return null;
   if (result) {
     return result.ok
-      ? worked(splitDetail(result.message).reason, { at: result.tested_at, ms: result.ms, mode: result.mode, detectors: result.detectors })
+      ? worked(splitMessage(result.message).reason, { at: result.tested_at, ms: result.ms, mode: result.mode, detectors: result.detectors })
       : failed(result.message, nextStep(service, result.code), result.tested_at);
   }
   if (check?.state === "ready") return worked(check.message, { at: check.tested_at, mode: check.mode, detectors: check.detectors });
@@ -79,7 +79,7 @@ function worked(message, { at, ms, mode, detectors }) {
 }
 
 function failed(message, step, at) {
-  const { reason, detail } = splitDetail(message);
+  const { reason, detail } = splitMessage(message);
   return callout("bad", "Does not work", el("p", {}, reason), step && el("p", {}, step),
     detail && el("details", { class: "settings-check__detail" }, el("summary", {}, "Technical detail"), el("code", {}, detail)), stamp(at));
 }

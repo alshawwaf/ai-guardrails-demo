@@ -13,7 +13,7 @@ import { readPref, writePref } from "../core/store.js";
 import { createConnection } from "./settings/connection.js";
 import { createDefaultModel } from "./settings/default-model.js";
 import { createOverview } from "./settings/overview.js";
-import { lookOf, splitDetail } from "./settings/words.js";
+import { lookOf, splitMessage } from "./settings/words.js";
 
 const DEFAULT_MODEL = "default-model";
 // "Save and test": the test to run once the saved page is back.
@@ -172,7 +172,7 @@ function watchConnections(form) {
     busy.delete(service);
     draw();
     const result = results.get(service);
-    announce(problems.get(service) ?? `${nameOf(service)}: ${splitDetail(result.message).reason}`, { urgent: !result?.ok });
+    announce(problems.get(service) ?? `${nameOf(service)}: ${splitMessage(result.message).reason}`, { urgent: !result?.ok });
   }
 
   function saveAndTest(pane) {

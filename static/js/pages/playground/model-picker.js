@@ -7,8 +7,9 @@ import { readDefaultModel, writeDefaultModel } from "../../core/store.js";
 import { createCombobox } from "../../components/combobox.js";
 import { icon } from "../../components/icons.js";
 import { toast } from "../../components/toast.js";
+import { splitDetail } from "../../domain/messages.js";
 import { loadModels } from "./calls.js";
-import { chooseModel, splitDetail } from "./state.js";
+import { chooseModel } from "./state.js";
 
 /**
  * @param {{providers: object[], default: {provider: string, model: string}}} offer the answer of /api/providers

@@ -5,8 +5,8 @@ import { announce, el, setBusy } from "../../core/dom.js";
 import { icon } from "../../components/icons.js";
 import { pill } from "../../components/status.js";
 import { toast } from "../../components/toast.js";
+import { splitDetail } from "../../domain/messages.js";
 import { loadReadiness, testService } from "./calls.js";
-import { splitDetail } from "./state.js";
 
 const LOOK = {
   ready: ["Works", { tone: "ok", icon: "check" }],

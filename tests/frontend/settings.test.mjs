@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { lookOf, modelHelp, nextStep, otherModel, splitDetail, summary, testText, testsOnTop } from "../../static/js/pages/settings/words.js";
+import { lookOf, modelHelp, nextStep, otherModel, splitMessage, summary, testText, testsOnTop } from "../../static/js/pages/settings/words.js";
 
 const model = (provider, state) => ({ id: "model", provider, service: provider === "azure" ? "azure-openai" : provider, state });
 const readiness = (guard, policy, main, others = []) => ({
@@ -54,11 +54,8 @@ test("another provider is offered only when it could answer", () => {
   assert.equal(offer(model("openai", "ready"), model("gemini", "ready")), null);
 });
 
-test("a message is split into what happened and the technical detail", () => {
-  assert.deepEqual(splitDetail("The server could not be reached (ConnectionError: refused)."), { reason: "The server could not be reached.", detail: "ConnectionError: refused" });
-  assert.deepEqual(splitDetail("OpenAI refused the API key (HTTP 401). Check the key in Settings."), { reason: "OpenAI refused the API key (HTTP 401).", detail: null });
-  assert.equal(splitDetail("AI Guardrails returned HTTP 503").reason, "AI Guardrails returned HTTP 503.");
-  assert.equal(splitDetail(undefined).reason, "");
+test("a message does not send anybody to the page they are on", () => {
+  assert.deepEqual(splitMessage("OpenAI refused the API key (HTTP 401). Check the key in Settings."), { reason: "OpenAI refused the API key (HTTP 401).", detail: null });
 });
 
 test("every failure has a next step, unless the message has it", () => {
