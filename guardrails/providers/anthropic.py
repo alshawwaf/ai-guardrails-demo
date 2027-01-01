@@ -18,7 +18,8 @@ from guardrails.settings.store import setting_value
 NAME = "Anthropic Claude"
 API_URL = "https://api.anthropic.com/v1"
 VERSION_HEADER = {"anthropic-version": "2023-06-01"}
-MAX_TOKENS = 1024
+# Newer models think before they answer, and that counts too. The answer itself stays short.
+MAX_TOKENS = 16000
 # Offered without a key, or when the live list cannot be read. The most capable
 # model comes first, because the first one is selected by default.
 KNOWN_MODELS = (

@@ -169,6 +169,18 @@ def test_answers_in_an_unknown_format_are_errors(ask, provider, answer):
     assert failed.value.code in ("call_failed", "empty_reply")
 
 
+@pytest.mark.parametrize("content", [7, {"text": "x"}, [{"type": "text"}], ["x"]])
+def test_a_reply_of_an_unknown_type_is_an_error(ask, content):
+    with pytest.raises(ProviderError, match="unknown format"):
+        ask("openai", {"choices": [{"message": {"content": content}}]})
+
+
+def test_a_reply_in_parts_is_one_text(ask):
+    result, _sent = ask("openai", {"choices": [{"message": {"content": [
+        {"type": "text", "text": "one "}, {"type": "image"}, {"type": "text", "text": "two"}]}}]})
+    assert result.text == "one two"
+
+
 def test_a_page_of_another_server_is_not_quoted(save_settings, fake_http):
     fake_http.on("POST", OLLAMA_URL, text="<html>internal page</html>", status=404)
     with pytest.raises(ProviderError) as failed:
@@ -207,4 +219,13 @@ def test_gemini_offers_only_models_that_answer_prompts(save_settings, fake_http)
         {"name": "models/gemini-a", "supportedGenerationMethods": ["generateContent"]},
         {"name": "models/embedding", "supportedGenerationMethods": ["embedContent"]}]})
     assert MODEL_PROVIDERS["gemini"].list_models() == ["gemini-a"]
+
+
+def test_a_chat_model_of_gemini_comes_before_special_ones(save_settings, fake_http):
+    """The first one is chosen when the default model is no longer offered."""
+    save_settings(GEMINI_API_KEY="fake-gemini-key")
+    fake_http.on("GET", GEMINI_URL + "/models", {"models": [{"name": "models/" + name} for name in (
+        "gemini-8-flash", "gemini-9-flash", "gemini-9-flash-image", "gemini-9-pro", "robot-er", "zeta")]})
+    assert MODEL_PROVIDERS["gemini"].list_models() == [
+        "gemini-9-flash", "gemini-8-flash", "zeta", "robot-er", "gemini-9-pro", "gemini-9-flash-image"]
 

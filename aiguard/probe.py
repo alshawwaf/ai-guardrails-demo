@@ -113,7 +113,7 @@ PROVIDERS: Dict[str, Dict[str, Any]] = {
     "gemini": {
         "label": "Google Gemini", "host": "generativelanguage.googleapis.com",
         "path": "/v1beta/models/{model}:generateContent",
-        "env": "GEMINI_API_KEY", "model": "gemini-2.0-flash",
+        "env": "GEMINI_API_KEY", "model": "gemini-3.6-flash",
         "headers": lambda k: {"x-goog-api-key": k},
         "body": _gemini_body,
     },
