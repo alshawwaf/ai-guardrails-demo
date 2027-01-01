@@ -17,6 +17,7 @@ For the person who updates an installation. Read "Before you update" first. The 
 6. **If you run it without Docker**, use Python 3.10, 3.11 or 3.12, and install with `make install`.
 7. **If you used a preview of Gateway Mode**, add `GATEWAY_MODE_ENABLED=true`. It is off by default now. To use the Guard key saved on the
    Settings page there, also set `AIGUARD_MGMT_SERVER`.
+8. **If other computers open port 9000 of `docker compose up` directly**, set `APP_BIND=0.0.0.0`. The port is open to the same computer only now.
 
 Everybody has to sign in once after the update. Saved keys, settings and logs are kept.
 
