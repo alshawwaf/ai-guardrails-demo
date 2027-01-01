@@ -22,6 +22,8 @@ RECENT_RUNS = 10
 
 @dataclass(frozen=True)
 class TimeRange:
+    """One choice of the time menu of the Dashboard."""
+
     length: timedelta
     step: timedelta
     parts: tuple  # what a moment is grouped by

@@ -7,12 +7,15 @@ def _texts(messages, roles):
 
 
 def user_text(messages):
+    """Everything the user wrote, as one text."""
     return "\n\n".join(_texts(messages, ("user",)))
 
 
 def tool_results(messages):
+    """The texts that tools returned, one entry each."""
     return _texts(messages, ("tool",))
 
 
 def whole_text(messages):
+    """The conversation as one text, without the system prompt."""
     return "\n\n".join(_texts(messages, ("user", "assistant", "tool")))

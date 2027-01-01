@@ -14,9 +14,9 @@ def ensure_sqlite_parent_dir(uri):
     """Flask-SQLAlchemy only creates the folder for relative SQLite paths."""
     try:
         url = make_url(uri)
-        if url.get_backend_name() == "sqlite" and url.database not in (None, "", ":memory:"):
-            if os.path.isabs(url.database):
-                os.makedirs(os.path.dirname(url.database), exist_ok=True)
+        # Not for ":memory:" or an empty name, which are not absolute either.
+        if url.get_backend_name() == "sqlite" and os.path.isabs(url.database or ""):
+            os.makedirs(os.path.dirname(url.database), exist_ok=True)
     except Exception:
         pass
 
@@ -83,8 +83,7 @@ def restrict_sqlite_file_mode():
     try:
         engine = _sqlite_engine()
         path = engine.url.database if engine is not None else None
-        if path and path != ":memory:" and os.path.isfile(path):
-            if os.stat(path).st_mode & 0o077:
-                os.chmod(path, 0o600)
+        if path and os.path.isfile(path) and os.stat(path).st_mode & 0o077:
+            os.chmod(path, 0o600)
     except Exception:
         pass

@@ -3,7 +3,6 @@ reasons a provider gives when it does not answer."""
 
 import pytest
 import requests
-
 from fake_http import (
     GEMINI_URL,
     OLLAMA_URL,
@@ -13,9 +12,10 @@ from fake_http import (
     ollama_answer,
     openai_answer,
 )
+from test_providers import PROVIDER_SETTINGS, PROVIDER_URLS
+
 from guardrails.providers.base import ProviderError
 from guardrails.providers.registry import MODEL_PROVIDERS
-from test_providers import PROVIDER_SETTINGS, PROVIDER_URLS
 
 ANSWERS = {"openai": openai_answer, "azure": openai_answer, "gemini": gemini_answer,
            "anthropic": anthropic_answer, "ollama": ollama_answer}

@@ -5,8 +5,8 @@ import os
 import secrets
 
 import pytest
-
 from fake_http import GUARD_URL, OPENAI_CHAT_URL
+
 from guardrails.security.audit import configure_audit_log
 
 

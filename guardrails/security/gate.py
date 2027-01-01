@@ -24,6 +24,7 @@ STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def is_api_path(path):
+    """True for paths that answer JSON, also when they refuse."""
     path = path or ""
     return path in API_EXACT_PATHS or path.startswith(API_PATH_PREFIXES)
 

@@ -136,4 +136,5 @@ def set_setting(key, value):
 
 
 def delete_setting(key):
+    """Remove a saved value, so the environment or the default applies again."""
     save_settings({key: None})

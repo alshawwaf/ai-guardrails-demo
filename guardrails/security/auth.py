@@ -62,6 +62,7 @@ def _account():
 
 @login_manager.user_loader
 def load_user(user_id):
+    """The admin while the sign-in of this browser is valid, else None."""
     if user_id != ADMIN_ID:
         return None
     if sign_in_is_valid(_account()):
@@ -112,6 +113,7 @@ def admin_login_config():
 
 
 def password_matches(submitted, pw_hash, password):
+    """Compare with the hash when there is one, else with the plain password."""
     if pw_hash:
         try:
             return bool(check_password_hash(pw_hash, submitted))

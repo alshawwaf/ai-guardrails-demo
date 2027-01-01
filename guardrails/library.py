@@ -28,11 +28,13 @@ _KIND_OF_REQUIREMENT = {"tool_definitions": "tool_definition", "agent_actions": 
 
 
 def read_file(path):
+    """The content of a JSON file."""
     with open(path, encoding="utf-8") as file:
         return json.load(file)
 
 
 def load_system_prompts():
+    """The system prompt presets, as they are in the file."""
     return read_file(os.path.join(LIBRARY_FOLDER, "system_prompts.json"))
 
 

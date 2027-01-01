@@ -26,6 +26,7 @@ def content_security_policy(frame_ancestors=()):
 
 
 def add_security_headers(response):
+    """After a request: add the headers that the answer does not have yet."""
     headers = response.headers
     headers.setdefault("X-Content-Type-Options", "nosniff")
     headers.setdefault("Referrer-Policy", "same-origin")

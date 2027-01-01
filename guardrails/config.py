@@ -30,6 +30,7 @@ def env_int(name, default, minimum=None, maximum=None):
 
 
 def env_flag(name, default=False):
+    """True for 1, true, yes or on. The default when the variable is unset or empty."""
     raw = os.getenv(name)
     if raw is None or not raw.strip():
         return default

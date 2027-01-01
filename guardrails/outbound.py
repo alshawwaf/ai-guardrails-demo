@@ -11,7 +11,7 @@ import shlex
 import socket
 import time
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import urlsplit
 
 import requests
@@ -44,7 +44,7 @@ class Exchange:
     url: str
     headers: dict
     body: Any = None
-    status: Optional[int] = None
+    status: int | None = None
     response: Any = None
     ms: int = 0
 

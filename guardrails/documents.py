@@ -20,6 +20,7 @@ READERS = {
 
 
 def text_of(segments):
+    """The whole text of a document, the hidden parts included."""
     return "".join(segment["text"] for segment in segments)
 
 

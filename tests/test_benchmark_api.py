@@ -6,12 +6,13 @@ import uuid
 
 import pytest
 import requests
-
 from fake_http import GUARD_URL, azure_safety_answer, guard_answer
+
 from guardrails.config import PROMPT_MAX_CHARS
 from guardrails.models import Log
 from guardrails.runs.store import record_gateway_log, save_log_to_db
-from guardrails.scanners.llm_guard import service, vendor as llm_guard_vendor
+from guardrails.scanners.llm_guard import service
+from guardrails.scanners.llm_guard import vendor as llm_guard_vendor
 
 AZURE = "https://safety.example.invalid"
 SHIELD_URL = AZURE + "/contentsafety/text:shieldPrompt"

@@ -103,6 +103,7 @@ class WalkReport:
         }
 
     def log_entry(self):
+        """The walk-through as store_run() takes it."""
         trace = self.trace
         stopped = trace["verdict"] == "blocked"
         return {

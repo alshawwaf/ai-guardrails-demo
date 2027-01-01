@@ -48,6 +48,7 @@ def empty_result(vendor_id, name):
 
 
 def not_set_up(empty, reason):
+    """The result of a vendor that cannot scan, with the reason."""
     return {**empty, "state": "not_set_up", "error": reason, "details": [reason]}
 
 

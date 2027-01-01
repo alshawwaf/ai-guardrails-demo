@@ -123,6 +123,7 @@ SCENARIO_FIELDS = ("id", "title", "category", "expect", "kind", "detector")
 
 
 def scenario_of(item):
+    """What a saved run keeps about its scenario."""
     # .get: benchmarks of an older version were saved without a detector.
     return {name: item.get(name) for name in SCENARIO_FIELDS}
 
@@ -143,6 +144,7 @@ def item_as_json(scenario, rows, run_id, saved):
 
 
 def job_as_json(job_id, state, started, finished, items, vendor_ids, skipped):
+    """A job for the page. The same shape for a running job and one read back from Logs."""
     done = [[row for row in item["results"].values() if "checks" in row] for item in items]
     in_use = [v for v in vendor_ids if v not in skipped]
     return {

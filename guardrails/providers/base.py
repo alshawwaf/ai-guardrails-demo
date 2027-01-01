@@ -18,7 +18,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Any, List, Optional
+from typing import Any
 from urllib.parse import urlsplit
 
 from guardrails import outbound
@@ -35,13 +35,14 @@ class ChatResult:
     """A model's answer: text, tool calls, or both."""
 
     text: str
-    model: Optional[str] = None
-    tool_calls: List[dict] = field(default_factory=list)
-    finish_reason: Optional[str] = None
-    exchange: Optional[outbound.Exchange] = None
+    model: str | None = None
+    tool_calls: list[dict] = field(default_factory=list)
+    finish_reason: str | None = None
+    exchange: outbound.Exchange | None = None
 
     @property
     def truncated(self):
+        """True when the model stopped at its length limit."""
         return str(self.finish_reason or "").lower() in _CUT_OFF
 
     def as_message(self):
@@ -141,6 +142,7 @@ def _is_content_filter(answer):
 
 
 def refused_reply(name, reason, exchange):
+    """The error for a model that gave no answer on purpose."""
     return ProviderError("refused", "%s refused to answer (%s)." % (name, reason), exchange)
 
 
@@ -195,8 +197,8 @@ FAILED_LIST_SECONDS = 30
 @dataclass(frozen=True)
 class _CachedList:
     source: str  # a hash of the address and the key it was read with
-    models: Optional[list]
-    error: Optional[ProviderError]
+    models: list | None
+    error: ProviderError | None
     expires: float
 
 

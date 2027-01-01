@@ -7,7 +7,6 @@ it. Callers get ready-made pieces of text and never have to count.
 
 import re
 from dataclasses import dataclass
-from typing import List, Optional
 
 
 @dataclass(frozen=True)
@@ -49,9 +48,9 @@ def _readings(text, start, end):
             yield len(before), len(before) + len(inside)
 
 
-def merge(spans: List[Span]) -> List[Span]:
+def merge(spans: list[Span]) -> list[Span]:
     """Spans in order, overlapping ones joined. The longest one names the joined span."""
-    merged: List[Span] = []
+    merged: list[Span] = []
     longest = 0
     for span in sorted(spans, key=lambda s: (s.start, -s.end)):
         length = span.end - span.start
@@ -89,9 +88,10 @@ def segments(text, spans, mask=False):
     return pieces
 
 
-def _piece(text, kind: Optional[str] = None, replacement: Optional[str] = None):
+def _piece(text, kind: str | None = None, replacement: str | None = None):
     return {"text": text, "type": kind, "replacement": replacement}
 
 
 def masked_text(pieces):
+    """The text of segments() with every placeholder in place."""
     return "".join(p["text"] if p["replacement"] is None else p["replacement"] for p in pieces)

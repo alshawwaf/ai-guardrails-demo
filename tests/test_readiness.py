@@ -1,7 +1,6 @@
 """What is missing for a demo, and the test of each connection."""
 
 import pytest
-
 from fake_http import ANTHROPIC_MESSAGES_URL, anthropic_answer
 
 AZURE = "https://safety.example.invalid"

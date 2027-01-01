@@ -1,7 +1,6 @@
 """The LLM Guard scanners this app offers. One scanner has one model."""
 
 from dataclasses import dataclass
-from typing import Tuple
 
 # What the topic filter looks for, everywhere.
 BANNED_TOPICS = ("violence", "hate", "crime")
@@ -9,6 +8,8 @@ BANNED_TOPICS = ("violence", "hate", "crime")
 
 @dataclass(frozen=True)
 class Scanner:
+    """One scanner of LLM Guard with the model it needs."""
+
     key: str  # the class in llm_guard.input_scanners
     model_id: str  # its id in /api/models
     label: str  # the scanner, for people
@@ -20,7 +21,7 @@ class Scanner:
     revision: str  # one exact version, so the same model is loaded on every server
     weights: str
     weights_bytes: int
-    tokenizer: Tuple[str, ...]
+    tokenizer: tuple[str, ...]
     library_default: str  # module:name of the settings LLM Guard made for this model
     on_by_default: bool = False
 

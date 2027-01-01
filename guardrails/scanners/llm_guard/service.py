@@ -22,6 +22,7 @@ _loaded = {}
 
 
 def is_installed():
+    """True when the llm_guard package is there. Does not import it."""
     return importlib.util.find_spec("llm_guard") is not None
 
 
@@ -50,6 +51,7 @@ def switch_scanner(scanner, enabled):
 
 
 def is_loaded(scanner):
+    """True when the model of this scanner is in memory."""
     return scanner.key in _loaded
 
 

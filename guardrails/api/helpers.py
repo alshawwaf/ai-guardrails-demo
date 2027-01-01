@@ -60,6 +60,7 @@ def json_body():
 
 
 def read_prompt(data):
+    """The prompt of a request body. A 400 without one, a 413 when it is too long."""
     prompt = data.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
         raise ApiError("Prompt is required")
@@ -98,6 +99,7 @@ def choice_of_ids(wanted, known, name):
 
 
 def positive_int_arg(name, default):
+    """A whole number from the query string, 1 or higher."""
     raw = request.args.get(name, "").strip()
     if not raw:
         return default
@@ -108,6 +110,7 @@ def positive_int_arg(name, default):
 
 
 def date_arg(name):
+    """A day from the query string, or None."""
     raw = request.args.get(name, "").strip()
     if not raw:
         return None
@@ -126,6 +129,7 @@ def choice_list_arg(name, options):
 
 
 def text_arg(name, max_length=200):
+    """A text from the query string, '' without one."""
     value = request.args.get(name, "").strip()
     if len(value) > max_length:
         raise ApiError("%s must be at most %d characters" % (name, max_length))

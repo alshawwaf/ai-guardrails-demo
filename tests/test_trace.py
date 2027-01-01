@@ -4,7 +4,6 @@ import json
 
 import pytest
 import requests
-
 from fake_http import GUARD_URL, OPENAI_CHAT_URL, guard_answer, located, openai_answer
 
 MAIL = "jo@example.com"

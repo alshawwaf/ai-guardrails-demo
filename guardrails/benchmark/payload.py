@@ -45,30 +45,37 @@ def _read_result(item, where):
     for key in ("detections", "checks_failed"):
         if item.get(key) is not None:
             entry[key] = _read_names(item[key], "%s.%s" % (where, key))
-    for key in ("score", "execution_time", "ms", "load_ms"):
-        if item.get(key) is not None:
-            if not _is_number(item[key]):
-                raise BadBenchmark("%s.%s must be a number" % (where, key))
-            entry[key] = item[key]
-    if item.get("error") is not None:
-        if not isinstance(item["error"], str):
-            raise BadBenchmark("%s.error must be a string" % where)
-        entry["error"] = item["error"][:1000]
-    if item.get("state") is not None:
-        if item["state"] not in VENDOR_STATES:
-            raise BadBenchmark("%s.state must be one of: %s" % (where, ", ".join(VENDOR_STATES)))
-        entry["state"] = item["state"]
-    for key in ("vendor_id", "method", "model", "action"):
-        if isinstance(item.get(key), str):
-            entry[key] = item[key][:200]
     for key in _BENCHMARK_BLOB_KEYS:
         if item.get(key) is not None:
             entry[key] = _bounded_blob(item[key], "%s.%s" % (where, key))
-    return entry
+    return {**entry, **_read_numbers(item, where), **_read_texts(item, where)}
 
 
-def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+def _read_numbers(item, where):
+    numbers = {}
+    for key in ("score", "execution_time", "ms", "load_ms"):
+        value = item.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            raise BadBenchmark("%s.%s must be a number" % (where, key))
+        numbers[key] = value
+    return numbers
+
+
+def _read_texts(item, where):
+    texts = {key: item[key][:200] for key in ("vendor_id", "method", "model", "action")
+             if isinstance(item.get(key), str)}
+    error, state = item.get("error"), item.get("state")
+    if error is not None:
+        if not isinstance(error, str):
+            raise BadBenchmark("%s.error must be a string" % where)
+        texts["error"] = error[:1000]
+    if state is not None:
+        if state not in VENDOR_STATES:
+            raise BadBenchmark("%s.state must be one of: %s" % (where, ", ".join(VENDOR_STATES)))
+        texts["state"] = state
+    return texts
 
 
 def _read_details(item, where):

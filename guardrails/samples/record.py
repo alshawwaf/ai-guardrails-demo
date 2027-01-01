@@ -144,6 +144,7 @@ def _is_local(url):
 
 
 def main(arguments=None):
+    """Record all samples. Returns the exit code."""
     parser = argparse.ArgumentParser(description="Record the example runs again.")
     parser.add_argument("--out", default=samples.FOLDER, help="folder for the files")
     options = parser.parse_args(arguments)

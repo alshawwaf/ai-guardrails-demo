@@ -6,7 +6,6 @@ Reference: https://docs.lakera.ai/api-reference/lakera-api/guard/screen-content
 import logging
 import os
 from dataclasses import asdict, dataclass, field
-from typing import List, Optional
 
 from guardrails import outbound
 from guardrails.config import GUARD_TIMEOUT
@@ -39,12 +38,12 @@ class Detection:
 
     type: str  # such as "pii/email"
     detected: bool
-    level: Optional[str] = None  # l1_confident ... l5_unlikely, no_level
-    message_id: Optional[int] = None  # index in the messages of the request
-    tool_id: Optional[int] = None  # index in the tools of the request
-    label: Optional[str] = None
-    detector_id: Optional[str] = None
-    policy_id: Optional[str] = None
+    level: str | None = None  # l1_confident ... l5_unlikely, no_level
+    message_id: int | None = None  # index in the messages of the request
+    tool_id: int | None = None  # index in the tools of the request
+    label: str | None = None
+    detector_id: str | None = None
+    policy_id: str | None = None
 
     def as_dict(self):
         return asdict(self)
@@ -57,8 +56,8 @@ class Match:
     type: str
     start: int
     end: int
-    text: Optional[str] = None
-    message_id: Optional[int] = None
+    text: str | None = None
+    message_id: int | None = None
 
 
 @dataclass
@@ -70,15 +69,16 @@ class ScanResult:
     """
 
     flagged: bool
-    mode: Optional[str]
-    detectors: List[Detection] = field(default_factory=list)
-    matches: List[Match] = field(default_factory=list)
-    request_id: Optional[str] = None
+    mode: str | None
+    detectors: list[Detection] = field(default_factory=list)
+    matches: list[Match] = field(default_factory=list)
+    request_id: str | None = None
     raw: dict = field(default_factory=dict)
-    exchange: Optional[outbound.Exchange] = None
+    exchange: outbound.Exchange | None = None
 
     @property
     def hits(self):
+        """The detectors that found something."""
         return [detector for detector in self.detectors if detector.detected]
 
 

@@ -61,4 +61,5 @@ def benchmarking():
 
 @bp.route("/apidocs/")
 def apidocs():
+    """The API reference. Swagger UI comes from static/vendor."""
     return render_template("swagger.html")

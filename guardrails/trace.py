@@ -126,6 +126,7 @@ class RunReport:
         }
 
     def response(self):
+        """The answer of /api/analyze: the trace, and the older fields next to it."""
         run = self.run
         body = {
             "prompt": run.request.prompt,
@@ -141,6 +142,7 @@ class RunReport:
         return body
 
     def log_entry(self):
+        """The run as store_run() takes it."""
         run, request = self.run, self.run.request
         result = {
             **self.summary(),

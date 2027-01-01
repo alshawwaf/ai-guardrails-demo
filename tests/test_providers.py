@@ -7,7 +7,6 @@ import threading
 
 import pytest
 import requests
-
 from fake_http import (
     ANTHROPIC_MESSAGES_URL,
     ANTHROPIC_MODELS_URL,
@@ -22,6 +21,7 @@ from fake_http import (
     ollama_answer,
     openai_answer,
 )
+
 from guardrails.providers import anthropic, base, ollama
 
 AZURE = "https://aoai.example.invalid"
@@ -70,7 +70,7 @@ def test_azure_openai_call(signed_in, save_settings, fake_http):
     response = analyze(signed_in, model_provider="azure")
     assert response.status_code == 200
     data = response.get_json()
-    assert ANALYZE_KEYS <= set(data)
+    assert set(data) >= ANALYZE_KEYS
     assert data["openai_response"] == "azure says hi"
     assert data["prompt"] == "hello" and data["flagged"] is False
     call, = fake_http.calls

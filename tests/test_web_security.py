@@ -1,6 +1,5 @@
 """The headers, cookies and origin rules that protect the pages in a browser."""
 
-import logging
 
 import pytest
 

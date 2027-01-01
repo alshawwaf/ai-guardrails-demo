@@ -38,6 +38,7 @@ def setup_problem(config):
 
 
 def is_configured():
+    """True with a key and an https address."""
     return setup_problem(read_config()) is None
 
 
@@ -121,7 +122,8 @@ def _prompt_shield(messages, endpoint, key):
     analysis = answer.get("documentsAnalysis") if documents else []
     if not isinstance(analysis, list) or len(analysis) != len(documents):
         raise _CheckFailed("no usable answer")
-    in_documents = any([_attack_detected(item) for item in analysis])
+    # A list, so that every entry is read: one without an answer is a failed check.
+    in_documents = any([_attack_detected(item) for item in analysis])  # noqa: C419
     attack = by_user or in_documents
     place = "in the prompt" if by_user else "in a tool result"
     check = make_check("Prompt Shield", "prompt_attack", "detected" if attack else "clear",

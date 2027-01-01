@@ -19,9 +19,11 @@ import sys
 import time
 import types
 import uuid
+from pathlib import Path
 
 import pytest
 import requests
+from fake_http import make_response
 from flask import Flask
 from werkzeug.security import generate_password_hash
 
@@ -34,7 +36,6 @@ from guardrails.config import (
     secret_key_problem,
 )
 from guardrails.guard_client import guard_api_url
-from fake_http import make_response
 from guardrails.providers.ollama import ollama_timeout_seconds
 from guardrails.runs.export import csv_safe_cell
 from guardrails.scanners import azure_content_safety
@@ -97,7 +98,7 @@ def pre_upgrade_install(monkeypatch, tmp_path):
 def no_model_lists(monkeypatch):
     """Settings/playground pages must not try to reach model providers."""
     for provider in ("openai", "gemini", "ollama", "anthropic"):
-        monkeypatch.setattr("guardrails.providers.%s.list_models" % provider, lambda: [])
+        monkeypatch.setattr("guardrails.providers.%s.list_models" % provider, list)
 
 
 def _url_for_rule(rule):
@@ -543,7 +544,7 @@ def test_settings_page_never_renders_secrets(app_module, logged_in_client, clean
         assert 'name="clear_%s"' % name in page
 
     # Blank submit keeps every secret.
-    blank = {field: "" for field in SECRET_FIELDS}
+    blank = dict.fromkeys(SECRET_FIELDS, "")
     assert logged_in_client.post("/settings", data=blank).status_code == 302
     with app_module.app.app_context():
         for field, key in SECRET_FIELDS.items():
@@ -1457,7 +1458,7 @@ def test_migration_leaves_no_plaintext_in_the_database_file(app_module, clean_se
             assert app_module.get_setting(key) == value
         assert app_module.db.session.execute(text("PRAGMA secure_delete")).scalar() == 1
         path = app_module.db.engine.url.database
-    data = open(path, "rb").read()
+    data = Path(path).read_bytes()
     for value in markers.values():
         assert value.encode("utf-8") not in data
     assert any("Rotate those keys" in r.getMessage() for r in caplog.records)
@@ -1565,8 +1566,7 @@ def test_unchanged_invalid_value_does_not_block_saving(app_module, logged_in_cli
 
 
 def test_settings_page_shows_hidden_invalid_fields():
-    source = open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "js", "pages",
-                               "settings.js"), encoding="utf-8").read()
+    source = _js("pages/settings.js")
     assert 'addEventListener("invalid"' in source and "closest(\".sp-pane\")" in source
 
 
@@ -1652,8 +1652,7 @@ def test_playground_page_data_is_a_json_block(logged_in_client, no_model_lists, 
 
 
 def _js(relative):
-    path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "js", relative)
-    return open(path, encoding="utf-8").read()
+    return (Path(__file__).parent.parent / "static" / "js" / relative).read_text(encoding="utf-8")
 
 
 def _js_function(source, signature):

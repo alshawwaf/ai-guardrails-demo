@@ -4,11 +4,10 @@ import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from typing import Any, List, Optional
+from typing import Any
 
 from guardrails.guard_client import Detection, ScanError, ScanResult, screen, short_names
-from guardrails.outbound import Exchange
-from guardrails.outbound import log_reason
+from guardrails.outbound import Exchange, log_reason
 from guardrails.providers.base import ChatResult, ProviderError
 from guardrails.providers.registry import ask
 from guardrails.spans import Span, locate, masked_text, merge, segments
@@ -30,12 +29,12 @@ class RunRequest:
     """What a caller of /api/analyze asked for."""
 
     prompt: str  # the last user text; the title of the run
-    messages: List[dict]
+    messages: list[dict]
     provider: str
-    model: Optional[str] = None
-    tools: List[dict] = field(default_factory=list)
-    documents: List[dict] = field(default_factory=list)  # documents.py; their text is in messages
-    scenario: Optional[dict] = None  # the entry of the library this run shows
+    model: str | None = None
+    tools: list[dict] = field(default_factory=list)
+    documents: list[dict] = field(default_factory=list)  # documents.py; their text is in messages
+    scenario: dict | None = None  # the entry of the library this run shows
     scan_inbound: bool = False
     scan_outbound: bool = False
     scan_only: bool = False
@@ -48,16 +47,17 @@ class GuardStage:
 
     id: str
     status: str = "off"
-    messages: List[dict] = field(default_factory=list)  # as they go on: masked if need be
-    scan: Optional[ScanResult] = None
-    error: Optional[dict] = None
-    exchange: Optional[Exchange] = None
-    spans: List[tuple] = field(default_factory=list)  # (message index, Span)
-    texts: List[dict] = field(default_factory=list)
+    messages: list[dict] = field(default_factory=list)  # as they go on: masked if need be
+    scan: ScanResult | None = None
+    error: dict | None = None
+    exchange: Exchange | None = None
+    spans: list[tuple] = field(default_factory=list)  # (message index, Span)
+    texts: list[dict] = field(default_factory=list)
     kind = "guard"
 
     @property
     def stops(self):
+        """True when the run ends at this stage."""
         return self.status in ("block", "error")
 
     def target_of(self, detection):
@@ -67,6 +67,7 @@ class GuardStage:
         return self.target_at(self.message_index(detection))
 
     def target_at(self, index):
+        """Whose text a message is: prompt, reply, tool_result, history or system."""
         role = self.messages[index]["role"]
         if role == "assistant" and index == len(self.messages) - 1:
             return "reply"
@@ -80,6 +81,7 @@ class GuardStage:
 
     @property
     def types(self):
+        """The types of everything this scan found."""
         return [hit.type for hit in self.scan.hits] if self.scan else []
 
 
@@ -89,9 +91,9 @@ class ModelStage:
 
     provider: str
     status: str = "skip"
-    result: Optional[ChatResult] = None
-    error: Optional[dict] = None
-    exchange: Optional[Exchange] = None
+    result: ChatResult | None = None
+    error: dict | None = None
+    exchange: Exchange | None = None
     id = "model"
     kind = "llm"
 
@@ -104,12 +106,13 @@ class GuardedRun:
     inbound: GuardStage
     model: ModelStage
     outbound: GuardStage
-    error: Optional[str] = None
+    error: str | None = None
     total_ms: int = 0
-    compare: Optional[dict] = None  # which side of a comparison this is
+    compare: dict | None = None  # which side of a comparison this is
 
     @property
     def http_status(self):
+        """502 when a requested scan failed, else 200."""
         return 502 if "error" in (self.inbound.status, self.outbound.status) else 200
 
 
@@ -240,6 +243,7 @@ def _decide(run, stage, all_located):
 
 
 def is_personal_data(detector_type):
+    """True for the detector types that Mask can hide."""
     return detector_type == "pii" or detector_type.startswith("pii/")
 
 
@@ -262,7 +266,7 @@ def _cut_texts(stage):
     masked = stage.status == "mask"
     messages = list(stage.messages)
     for index in sorted({index for index, _span in stage.spans}):
-        found: List[Span] = [
+        found: list[Span] = [
             span for at, span in stage.spans
             if at == index and (not masked or is_personal_data(span.type))
         ]
@@ -281,6 +285,7 @@ def attack_vectors(run):
 
 
 def detection_view(stage, detection: Detection):
+    """One entry of 'detectors' in the trace."""
     return {
         **detection.as_dict(),
         "name": short_names([detection.type])[0],

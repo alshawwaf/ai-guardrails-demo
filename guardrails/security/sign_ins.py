@@ -25,7 +25,7 @@ SAVE_LAST_SEEN_SECONDS = 60
 
 
 def start_sign_in(account):
-    """Remember this browser. ``account`` is what sign_in_ended() compares later."""
+    """Remember this browser. ``account`` is what sign_in_is_valid() compares later."""
     _delete_old_ones()
     token = secrets.token_urlsafe(32)
     now = int(time.time())

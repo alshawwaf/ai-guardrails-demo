@@ -3,7 +3,6 @@
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Optional, Tuple
 
 from sqlalchemy import Text, cast, or_
 
@@ -27,11 +26,11 @@ SORT_COLUMNS = {
 class RunFilter:
     """Which runs, and in which order. An empty field does not filter."""
 
-    start: Optional[datetime] = None  # first day
-    end: Optional[datetime] = None  # last day, included
+    start: datetime | None = None  # first day
+    end: datetime | None = None  # last day, included
     text: str = ""
-    kinds: Tuple[str, ...] = ()
-    verdicts: Tuple[str, ...] = ()
+    kinds: tuple[str, ...] = ()
+    verdicts: tuple[str, ...] = ()
     provider: str = ""
     model: str = ""
     attack_vector: str = ""

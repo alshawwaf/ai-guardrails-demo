@@ -156,13 +156,10 @@ def no_patience(monkeypatch):
 
 def test_turns_are_limited_and_come_back(no_patience):
     turns = Turns(1)
-    with turns.take():
-        with pytest.raises(ModelIsBusy):
-            with turns.take():
-                pass
-    with pytest.raises(RuntimeError):
-        with turns.take():
-            raise RuntimeError("a crash gives the turn back too")
+    with turns.take(), pytest.raises(ModelIsBusy), turns.take():
+        pass
+    with pytest.raises(RuntimeError), turns.take():
+        raise RuntimeError("a crash gives the turn back too")
     with turns.take():
         pass
 
@@ -196,8 +193,9 @@ def test_a_busy_llm_guard_is_a_failed_scan(app, no_patience, monkeypatch):
 
 
 def test_a_large_export_is_read_in_parts_and_keeps_its_order(app, signed_in, monkeypatch):
-    from test_logs_api import add_run
     from datetime import datetime
+
+    from test_logs_api import add_run
 
     monkeypatch.setattr("guardrails.runs.search.RUNS_IN_A_PART", 2)
     for day in range(1, 8):

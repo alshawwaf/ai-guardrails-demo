@@ -7,15 +7,16 @@ key or the address nobody knows yet whether the service works.
 import hashlib
 import time
 from dataclasses import dataclass, field
-from typing import Optional
 
 
 @dataclass(frozen=True)
 class Contact:
+    """How the last request to a service went."""
+
     ok: bool
     message: str
-    code: Optional[object] = None  # an HTTP status or a ProviderError code
-    ms: Optional[int] = None
+    code: object | None = None  # an HTTP status or a ProviderError code
+    ms: int | None = None
     details: dict = field(default_factory=dict)
     at: float = field(default_factory=time.time)
 
@@ -24,6 +25,7 @@ _contacts = {}  # service -> (fingerprint of the settings, Contact)
 
 
 def remember(service, settings, contact):
+    """Keep the contact for exactly these settings. It replaces the one before."""
     _contacts[service] = (_fingerprint(settings), contact)
 
 
@@ -34,6 +36,7 @@ def last_contact(service, settings):
 
 
 def forget_all():
+    """Every service counts as not tested again."""
     _contacts.clear()
 
 

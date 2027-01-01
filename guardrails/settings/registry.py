@@ -5,7 +5,6 @@ A saved value wins over the environment, and the environment over the default.
 """
 
 from dataclasses import dataclass
-from typing import Tuple
 
 # What a value may be; form.py has the check for each kind.
 SECRET, TEXT, HTTPS_URL, HTTP_URL, SECONDS, PROVIDER = (
@@ -26,11 +25,13 @@ PROVIDER_IDS = tuple(PROVIDER_SETTINGS)
 
 @dataclass(frozen=True)
 class Setting:
+    """One row of the table below."""
+
     key: str  # its name in the settings table
     field: str  # its name in the Settings form
     label: str
     kind: str = TEXT
-    environment: Tuple[str, ...] = ()  # the first one that is set wins; empty means (key,)
+    environment: tuple[str, ...] = ()  # the first one that is set wins; empty means (key,)
     default: str = ""
     max_length: int = 2048
     sends_key: str = ""  # an address: the key of the secret that is sent there

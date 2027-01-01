@@ -5,8 +5,8 @@ import shlex
 
 import pytest
 import requests
-
 from fake_http import make_response
+
 from guardrails import outbound
 from guardrails.outbound import ApiKey, OutboundError, as_curl, send
 

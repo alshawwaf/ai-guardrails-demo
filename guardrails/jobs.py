@@ -35,10 +35,12 @@ class JobList:
         return job
 
     def find(self, job_id):
+        """The job with this id, or None."""
         with self._lock:
             return self._jobs.get(job_id)
 
     def newest(self):
+        """The job that was started last, or None."""
         with self._lock:
             return next(reversed(self._jobs.values()), None)
 

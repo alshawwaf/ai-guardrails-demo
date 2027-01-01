@@ -3,8 +3,8 @@
 import json
 
 import pytest
-
 from fake_http import GUARD_URL
+
 from guardrails.agent import load_walkthroughs
 
 TICKET = "/api/agent/walkthroughs/poisoned-ticket/run"

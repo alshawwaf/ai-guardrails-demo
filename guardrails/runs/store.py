@@ -157,6 +157,7 @@ def record_gateway_log(entry):
 
 
 def benchmark_runs():
+    """Query for the benchmark runs."""
     return Log.query.filter(Log.kind == "benchmark")
 
 
@@ -175,6 +176,7 @@ def runs_of_job(kind, part, job_id):
 
 
 def find_run(run_id):
+    """The run with this id, or None."""
     return Log.query.filter_by(uuid=run_id).first()
 
 

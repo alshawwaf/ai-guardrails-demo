@@ -6,8 +6,8 @@ import time
 from types import SimpleNamespace
 
 import pytest
-
 from fake_http import GUARD_URL, guard_answer
+
 from guardrails import library
 from guardrails.benchmark.jobs import EXTENSION, BenchmarkJobs
 from guardrails.benchmark.outcome import outcome_of, state_for

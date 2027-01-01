@@ -30,6 +30,7 @@ class Log(db.Model):
     trace_json = db.deferred(db.Column(db.JSON(none_as_null=True), nullable=True))
 
     def to_dict(self):
+        """The run as the API returns it, without its trace."""
         return {
             "id": self.uuid,
             "timestamp": self.timestamp.strftime("%Y-%m-%d %H:%M:%S"),
@@ -52,6 +53,8 @@ ADDED_LOG_COLUMNS = ("kind", "verdict", "provider", "model", "total_ms", "trace_
 
 
 class Settings(db.Model):
+    """A saved setting. secure_settings.py describes how a secret is stored."""
+
     __tablename__ = "settings"
     key = db.Column(db.String(50), primary_key=True)
     value = db.Column(db.Text, nullable=True)

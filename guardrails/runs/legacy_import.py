@@ -61,7 +61,7 @@ def migrate_logs_from_file():
     )
     try:
         if os.path.exists(log_file):
-            with open(log_file, "r", encoding="utf-8", errors="replace") as f:
+            with open(log_file, encoding="utf-8", errors="replace") as f:
                 rows = [row for row in map(_parse_legacy_log_line, f) if row is not None]
             db.session.add_all(rows)
             db.session.commit()
