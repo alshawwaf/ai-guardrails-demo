@@ -1,23 +1,26 @@
 """Which web pages may call this app: its own pages, and origins listed by the operator."""
 
 import logging
+import re
 from urllib.parse import urlsplit
 
 from flask import current_app, request
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+# Host and port, nothing that could end a header value early (FRAME_ANCESTORS).
+_ORIGIN_NETLOC = re.compile(r"(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?")
 
 
-def parse_cors_origins(raw):
-    """Explicit http(s) origins from a comma-separated CORS_ORIGINS value.
+def parse_origins(raw):
+    """The explicit http(s) origins in a comma-separated list.
 
-    "*" and malformed entries are dropped: a wildcard would let any web page
-    drive the API from a signed-in browser.
+    "*" and malformed entries are dropped: every list here grants something to the
+    origins in it, so a wildcard would grant it to any web page.
     """
     origins = []
     for item in (raw or "").split(","):
         candidate = item.strip().rstrip("/")
-        if not candidate or candidate == "*":
+        if not candidate or "*" in candidate:
             continue
         try:
             parts = urlsplit(candidate)
@@ -27,14 +30,30 @@ def parse_cors_origins(raw):
         if (
             parts.scheme.lower() in ("http", "https")
             and parts.hostname
+            and _ORIGIN_NETLOC.fullmatch(parts.netloc)
             and not parts.path
             and not parts.query
             and not parts.fragment
-            and "*" not in parts.netloc
         ):
             origin = "%s://%s" % (parts.scheme.lower(), parts.netloc.lower())
             if origin not in origins:
                 origins.append(origin)
+    return origins
+
+
+def read_origins(name, raw):
+    """parse_origins() for the setting ``name``, with a warning about entries not used."""
+    entries = [entry.strip() for entry in (raw or "").split(",") if entry.strip()]
+    origins = parse_origins(raw)
+    if "*" in entries:
+        logging.warning(
+            "%s contains '*', which is not allowed and was ignored. List explicit origins, "
+            "for example https://devhub.example.com.", name)
+    dropped = [e for e in entries if e != "*" and e.rstrip("/").lower() not in origins]
+    if dropped:
+        logging.warning(
+            "%s: %d entries ignored. An entry is scheme, host and port only, for example "
+            "https://devhub.example.com.", name, len(dropped))
     return origins
 
 
@@ -47,19 +66,7 @@ def configure_cors(flask_app, raw):
     (another subdomain of the same site, another port of the same host), never
     from a cross-site origin, so CORS_ORIGINS cannot open the API to other sites.
     """
-    raw = (raw or "").strip()
-    entries = [e.strip() for e in raw.split(",") if e.strip()]
-    origins = parse_cors_origins(raw)
-    if "*" in entries:
-        logging.warning(
-            "CORS_ORIGINS contains '*', which is not allowed and was ignored. "
-            "List explicit origins (for example https://devhub.example.com) to enable CORS for /api/*."
-        )
-    dropped = [e for e in entries if e != "*" and e.rstrip("/").lower() not in origins]
-    if dropped:
-        logging.warning(
-            "CORS_ORIGINS entries ignored (not an http(s) origin): %d" % len(dropped)
-        )
+    origins = read_origins("CORS_ORIGINS", raw)
     if origins:
         from flask_cors import CORS  # optional dependency, only needed when enabled
 
@@ -131,21 +138,41 @@ def request_origin():
     return scheme, host, port
 
 
-def origin_is_same(value):
-    """True if an Origin/Referer URL is exactly this app's origin (or a listed one).
+def browser_uses_https():
+    """True when the browser is known to have used an https address for this request."""
+    scheme, host, port = request_origin()
+    if scheme == "https":
+        return True
+    # A tunnel that forwards plain http does not say that the browser used https.
+    # APP_ORIGIN does, for its own host name.
+    return port == _DEFAULT_PORTS[scheme] and ("https", host, 443) in _app_origins()
+
+
+def _app_origins():
+    return [_origin_tuple(origin) for origin in current_app.config["APP_ORIGINS"]]
+
+
+def origin_is_same(value, allow_cors=False):
+    """True if an Origin/Referer URL is exactly this app's origin.
 
     Scheme, host name and port must all match the request's own origin (see
-    request_origin), an APP_ORIGIN entry or a CORS_ORIGINS entry. A page on
-    another port or scheme of the same host is another origin and is refused.
+    request_origin) or an APP_ORIGIN entry. A page on another port or scheme of the
+    same host is another origin. ``allow_cors`` also accepts the origins in
+    CORS_ORIGINS, which are trusted for /api/* only.
     """
     origin = _origin_tuple(value)
     if origin is None:
         return False
-    listed = current_app.config["CORS_ALLOWED_ORIGINS"] + current_app.config["APP_ORIGINS"]
-    for allowed in listed:
-        if origin == _origin_tuple(allowed):
-            return True
-    return origin == request_origin()
+    accepted = [request_origin(), *_app_origins()]
+    if allow_cors:
+        accepted += map(_origin_tuple, current_app.config["CORS_ALLOWED_ORIGINS"])
+    return origin in accepted
+
+
+def differs_only_in_scheme_or_port(value):
+    """True for this app's own host name under another scheme or port."""
+    origin = _origin_tuple(value)
+    return origin is not None and origin[1] == request_origin()[1]
 
 
 def origin_label(value):

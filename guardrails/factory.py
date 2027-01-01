@@ -37,10 +37,11 @@ from guardrails.logging_setup import configure_logging
 from guardrails.runs.legacy_import import migrate_logs_from_file
 from guardrails.runs.store import record_gateway_log
 from guardrails.runs.upgrade import upgrade_log_rows, upgrade_logs_table
+from guardrails.security.cookies import SessionCookie
 from guardrails.security.gate import enforce_same_origin_and_login
-from guardrails.security.headers import add_security_headers, chartjs_src
+from guardrails.security.headers import add_security_headers
 from guardrails.security.keys import prepare_settings_key, session_key
-from guardrails.security.origin import configure_cors, parse_cors_origins
+from guardrails.security.origin import configure_cors, read_origins
 from guardrails.security.proxy import apply_proxy_fix
 from guardrails.settings.store import get_setting
 from guardrails.settings.upgrade import migrate_plaintext_secrets
@@ -65,6 +66,7 @@ def create_app(config=None):
     app.config.update(config or {})
     apply_proxy_fix(app, app.config["TRUSTED_PROXY_HOPS"])
     app.secret_key = session_key()
+    app.session_interface = SessionCookie()
     prepare_settings_key()
 
     _add_gate_and_headers(app)
@@ -98,7 +100,9 @@ def _config_from_environment():
         # The browser-facing origin(s) of this app, e.g. https://demo.example.com, for a
         # reverse proxy that sends neither the original Host port nor X-Forwarded-*.
         # Optional: by default the origin is worked out from each request.
-        "APP_ORIGINS": parse_cors_origins(os.getenv("APP_ORIGIN", "")),
+        "APP_ORIGINS": read_origins("APP_ORIGIN", os.getenv("APP_ORIGIN", "")),
+        # Other sites that may show the app in a frame.
+        "FRAME_ANCESTORS": read_origins("FRAME_ANCESTORS", os.getenv("FRAME_ANCESTORS", "")),
         # Off by default: the console can sign in to any management server the user
         # names, which a shared or public site must not offer.
         "GATEWAY_MODE_ENABLED": env_flag("GATEWAY_MODE_ENABLED", False),
@@ -108,16 +112,14 @@ def _config_from_environment():
 def _add_gate_and_headers(app):
     login_manager.init_app(app)
     # Off unless CORS_ORIGINS lists explicit origins.
-    app.config["CORS_ALLOWED_ORIGINS"] = configure_cors(app, os.getenv("CORS_ORIGINS", ""))
+    app.config.setdefault(
+        "CORS_ALLOWED_ORIGINS", configure_cors(app, os.getenv("CORS_ORIGINS", "")))
     app.before_request(enforce_same_origin_and_login)
     app.after_request(add_security_headers)
 
     @app.context_processor
     def template_helpers():
-        return {
-            "chartjs_src": chartjs_src,
-            "gateway_mode_enabled": app.config["GATEWAY_MODE_ENABLED"],
-        }
+        return {"gateway_mode_enabled": app.config["GATEWAY_MODE_ENABLED"]}
 
 
 def _add_routes(app):

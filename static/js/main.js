@@ -61,6 +61,10 @@ document.addEventListener("DOMContentLoaded", () => {
     import('./pages/settings.js').then(module => {
       module.initSettings();
     });
+  } else if (document.getElementById("swagger-ui")) {
+    import('./pages/apidocs.js').then(module => {
+      module.init();
+    });
   } else {
     console.log("No specific page detected.");
   }

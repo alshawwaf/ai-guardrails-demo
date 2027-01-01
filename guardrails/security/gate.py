@@ -2,11 +2,16 @@
 
 import logging
 
-from flask import current_app, jsonify, redirect, request, url_for
+from flask import Response, current_app, jsonify, redirect, request, url_for
 from flask_login import current_user
 
 from guardrails.extensions import login_manager
-from guardrails.security.origin import origin_is_same, origin_label, request_origin
+from guardrails.security.origin import (
+    differs_only_in_scheme_or_port,
+    origin_is_same,
+    origin_label,
+    request_origin,
+)
 from guardrails.textsafe import clean_log_text
 
 # Paths that answer JSON (401 instead of a redirect to the login page).
@@ -30,35 +35,39 @@ def unauthorized():
     return redirect(url_for("auth.login"))
 
 
-def _cross_origin_refused():
+def _cross_origin_refused(sent):
     scheme, host, port = request_origin()
-    sent = request.headers.get("Origin") or request.headers.get("Referer") or ""
+    page = clean_log_text(origin_label(sent), 120)
     logging.warning(
-        "Refused cross-origin %s %s (from %s, this app is %s://%s:%s). If this is the "
-        "app's own page behind a reverse proxy, set TRUSTED_PROXY_HOPS or APP_ORIGIN.",
-        request.method,
-        clean_log_text(request.path, 120),
-        clean_log_text(origin_label(sent), 120),
-        scheme,
-        clean_log_text(host, 120),
-        port,
+        "Refused cross-origin %s %s (from %s, this app is %s://%s:%s). If this is the app's "
+        "own page behind a proxy or tunnel, set APP_ORIGIN=%s and restart the app.",
+        request.method, clean_log_text(request.path, 120), page,
+        scheme, clean_log_text(host, 120), port, page,
     )
+    message = "Cross-origin request refused"
+    if differs_only_in_scheme_or_port(sent):
+        # Most often a proxy or tunnel that ends https and does not say so.
+        message += (
+            ". This page was opened at %s, but the request reached the app as %s://%s:%s. If "
+            "this is your own app behind a proxy or tunnel, set APP_ORIGIN=%s and restart it"
+            % (page, scheme, host, port, page))
     if is_api_path(request.path):
-        return jsonify({"error": "Cross-origin request refused"}), 403
-    return "Cross-origin request refused", 403
+        return jsonify({"error": message}), 403
+    # Plain text: the addresses in it come from the request.
+    return Response(message, 403, mimetype="text/plain")
 
 
 def enforce_same_origin_and_login():
     """Global gate: same-origin for state-changing methods, then sign-in."""
     if request.method in STATE_CHANGING_METHODS:
-        origin = request.headers.get("Origin")
-        if origin is not None:
-            if not origin_is_same(origin):
-                return _cross_origin_refused()
-        else:
-            referer = request.headers.get("Referer")
-            if referer and not origin_is_same(referer):
-                return _cross_origin_refused()
+        # Browsers send Origin with every such request; Referer is for old ones.
+        sent = request.headers.get("Origin")
+        if sent is None:
+            sent = request.headers.get("Referer") or None
+        # The origins in CORS_ORIGINS may use the API, not the pages or Gateway Mode.
+        allow_cors = request.path.startswith("/api/")
+        if sent is not None and not origin_is_same(sent, allow_cors):
+            return _cross_origin_refused(sent)
 
     if request.method == "OPTIONS" and request.headers.get(
         "Access-Control-Request-Method"

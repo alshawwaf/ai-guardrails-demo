@@ -40,8 +40,7 @@ from guardrails.runs.export import csv_safe_cell
 from guardrails.scanners import azure_content_safety
 from guardrails.security.auth import admin_login_config, password_matches
 from guardrails.security.gate import is_api_path
-from guardrails.security.headers import CHARTJS_CDN_URL, chartjs_vendored
-from guardrails.security.origin import configure_cors, origin_is_same, parse_cors_origins
+from guardrails.security.origin import configure_cors, origin_is_same, parse_origins
 from guardrails.security.proxy import apply_proxy_fix
 from guardrails.settings.upgrade import migrate_plaintext_secrets
 from guardrails.textsafe import clean_log_text, prompt_fingerprint
@@ -401,8 +400,8 @@ def test_forwarded_headers_not_trusted_by_default(app_module):
         assert request.remote_addr == "10.9.9.9"
 
 
-def test_parse_cors_origins():
-    parse = parse_cors_origins
+def test_parse_origins():
+    parse = parse_origins
     assert parse("*") == []
     assert parse("") == []
     assert parse(" * , https://devhub.example.com/ ,http://LAB.test:8080") == [
@@ -1303,7 +1302,7 @@ def test_forwarded_headers_left_to_proxy_fix_when_hops_are_set(app_module, monke
 
 
 def test_app_origin_is_matched_exactly(app_module, monkeypatch):
-    listed = parse_cors_origins("https://demo.example.com, *")
+    listed = parse_origins("https://demo.example.com, *")
     assert listed == ["https://demo.example.com"]
     monkeypatch.setitem(app_module.app.config, "APP_ORIGINS", listed)
     internal = {"Host": "web:9000"}
@@ -1622,25 +1621,14 @@ def test_login_page_loads_no_third_party_script(client):
     _assert_first_party_scripts_only(client.get("/login"), "/login")
 
 
-def test_chart_pages_allow_only_the_pinned_chartjs(app_module, logged_in_client, no_model_lists):
-    url = CHARTJS_CDN_URL
-    assert re.fullmatch(r"https://cdn\.jsdelivr\.net/npm/chart\.js@\d+\.\d+\.\d+/dist/[\w.]+\.js", url)
-    with app_module.app.app_context():
-        vendored = chartjs_vendored()
+def test_chartjs_is_served_by_the_app_itself(logged_in_client, no_model_lists):
     for path in ("/", "/playground", "/dashboard", "/benchmarking"):
-        response = logged_in_client.get(path)
-        assert response.status_code == 200, path
-        page = response.get_data(as_text=True)
-        csp = _csp(response)
-        if vendored:
-            assert "/static/vendor/chart.umd.js" in page and csp["script-src"] == "'self'"
-        else:
-            assert 'src="%s"' % url in page, path
-            assert csp["script-src"] == "'self' " + url, path
+        _assert_first_party_scripts_only(logged_in_client.get(path), path)
+    assert "/static/vendor/chart.umd.js" in logged_in_client.get("/dashboard").get_data(as_text=True)
 
 
 @pytest.mark.parametrize("path", ["/", "/playground", "/dashboard", "/logs", "/benchmarking", "/settings",
-                                  "/gateway/connect", "/gateway/configure", "/gateway/demo"])
+                                  "/apidocs/", "/gateway/connect", "/gateway/configure", "/gateway/demo"])
 def test_pages_have_no_inline_scripts(logged_in_client, no_model_lists, gateway_store, path):
     response = logged_in_client.get(path)
     assert response.status_code == 200, path
