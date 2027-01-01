@@ -42,6 +42,7 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
   let isGone = false; // the batch in view is not on the server any more
   let lookError = null; // why the server did not say whether there is a batch
   let closeError = null; // closes the message of the last click that failed
+  let isLost = false; // the last question about the progress got no answer
 
   // ---- head
   const button = (name, iconName, onclick, look = "") => el("button", { class: `btn ${look}`, type: "button", onclick }, iconName && icon(iconName), name);
@@ -190,6 +191,7 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
     const wasActive = isActive(batch);
     batch = next;
     isGone = false;
+    lookError = null;
     draw();
     if (isActive(batch)) {
       stopPolling ??= poll(refresh, POLL_MS);
@@ -212,13 +214,16 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
     try {
       const next = await loadBatch(batch.id);
       if (stopPolling) take(next);
+      if (isLost) worked(); // the connection is back, so the message about it is old
+      isLost = false;
     } catch (error) {
       if (isSignedOut(error) || !stopPolling) return;
+      isLost = true;
       if (error.status === 404) leave();
       else progressText.textContent = `The progress could not be read. ${messageOf(error)} Trying again.`;
     }
   };
-  // An error stays until somebody closes it, and that is not needed once the same click worked.
+  // An error stays until somebody closes it, and that is not needed once a click works again.
   const say = (error) => {
     closeError?.();
     closeError = toast(messageOf(error), "error");

@@ -147,3 +147,34 @@ def test_run_all_recovers_from_failures(playground):  # noqa: F811
     page.wait_for_selector("text=The last run of all scenarios is gone")
     assert button(page, "Start").is_visible() and not page.locator(".batch__result").is_visible()
     page.unroute("**/api/scenarios/runs/*")
+
+
+def test_a_start_that_works_removes_the_older_error(playground):  # noqa: F811
+    page = playground("override")
+    page.watch.expected = ["ERR_FAILED"]
+    page.route("**/api/scenarios/runs", lambda route: route.abort())
+    page.goto(page.url.split("#")[0] + "?again#run-all")
+    page.wait_for_selector("text=Could not load the last results")
+    page.unroute("**/api/scenarios/runs")
+    start_all(page)
+    page.wait_for_selector("#batch progress:visible, .batch__result:visible")
+    assert page.locator("text=Could not load the last results").count() == 0
+
+
+def test_an_error_leaves_when_the_connection_is_back(playground):  # noqa: F811
+    none = {"runs": 0, "failed": 0, "as_expected": 0}
+    batch = {"id": "made-up", "state": "running", "mode": "scan_only", "started_at": "2026-01-02T03:04:05Z", "problem": None, "items": [],
+             "progress": {"done": 1, "total": 2}, "summary": {"attacks": none, "harmless": none, "median_scan_ms": None}}
+    page = playground("override")
+    page.watch.expected = ["ERR_FAILED"]
+    page.route("**/api/scenarios/runs", lambda route: route.fulfill(json={"batches": [{"id": batch["id"]}]}))
+    page.route("**/api/scenarios/runs/made-up", lambda route: route.fulfill(json=batch))
+    page.goto(page.url.split("#")[0] + "?again#run-all")
+    pause = button(page, "Pause")
+    pause.wait_for()
+    page.route("**/api/scenarios/runs/**", lambda route: route.abort())
+    pause.click()
+    page.wait_for_selector(".toast[role=alert]")
+    page.wait_for_selector("text=The progress could not be read")
+    page.unroute("**/api/scenarios/runs/**")
+    page.wait_for_selector(".toast[role=alert]", state="detached")
