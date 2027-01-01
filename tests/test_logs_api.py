@@ -158,3 +158,49 @@ def test_triggers_have_a_category_and_a_prompt(logged_in_client):
     assert len(triggers) >= 10
     for trigger in triggers:
         assert trigger["category"].strip() and trigger["prompt"].strip()
+
+
+# ---------------------------------------------------------------------------
+# Bad parameters and database errors are errors, never "no logs"
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("query", [
+    "page=abc", "page=0", "page=-1", "page=1.5", "page=%C2%B2", "page=99999999999999999999",
+    "per_page=abc", "per_page=0", "per_page=-1", "start_date=yesterday", "end_date=2026-13-01",
+])
+def test_bad_log_parameters_are_refused(logged_in_client, no_runs, query):
+    response = logged_in_client.get("/api/logs?" + query)
+    assert response.status_code == 400
+    assert query.split("=")[0] in response.get_json()["error"]
+
+
+def test_page_size_is_bounded(app_module, logged_in_client, no_runs):
+    data = logged_in_client.get("/api/logs?per_page=100000").get_json()
+    assert data["pagination"]["per_page"] == app_module.LOGS_PER_PAGE_MAX
+
+
+@pytest.mark.parametrize("path", ["/api/logs/export/json", "/api/logs/export/csv"])
+def test_exports_refuse_a_bad_date(logged_in_client, no_runs, path):
+    assert logged_in_client.get(path + "?start_date=nope").status_code == 400
+
+
+@pytest.mark.parametrize("path", ["/api/logs", "/api/logs/export/json", "/api/logs/export/csv"])
+def test_unreadable_database_is_an_error(app_module, logged_in_client, no_runs, path):
+    with app_module.app.app_context():
+        app_module.Log.__table__.drop(app_module.db.engine)
+    try:
+        response = logged_in_client.get(path)
+        assert response.status_code == 500
+        assert response.get_json() == {"error": "The logs could not be read from the database"}
+    finally:
+        with app_module.app.app_context():
+            app_module.db.create_all()
+
+
+def test_runs_of_the_same_second_keep_their_order(app_module, logged_in_client, no_runs):
+    for i in range(4):
+        add_run(app_module, "run %d" % i, datetime(2026, 3, 1))
+    pages = [logged_in_client.get("/api/logs?per_page=2&page=%d" % page).get_json()["logs"]
+             for page in (1, 2)]
+    assert [log["prompt"] for page in pages for log in page] == ["run 3", "run 2", "run 1", "run 0"]

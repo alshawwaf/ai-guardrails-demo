@@ -4,12 +4,15 @@ from flask import (
     request,
     jsonify,
     has_app_context,
+    make_response,
     flash,
     redirect,
     session,
     url_for,
 )
 import requests
+import csv
+import io
 import os
 import sys
 import json
@@ -20,6 +23,7 @@ import secrets
 import threading
 import time
 from datetime import datetime, timedelta
+from functools import wraps
 from typing import Optional
 from urllib.parse import quote, urlsplit
 from dotenv import load_dotenv
@@ -42,6 +46,7 @@ import logging
 from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy.exc import SQLAlchemyError
 from google import genai
 import warnings
 from flasgger import Swagger
@@ -3412,7 +3417,63 @@ def analyze():
     return jsonify(run.response()), status
 
 
+LOGS_PER_PAGE_MAX = 200
+
+
+class BadQuery(ValueError):
+    """A query parameter the caller has to correct (the message says how)."""
+
+
+def _positive_int_arg(name, default):
+    raw = request.args.get(name, "").strip()
+    if not raw:
+        return default
+    # The length cap keeps the number inside what SQLite can hold.
+    if not raw.isascii() or not raw.isdigit() or len(raw) > 9 or int(raw) < 1:
+        raise BadQuery("%s must be a whole number, 1 or higher" % name)
+    return int(raw)
+
+
+def _date_arg(name):
+    raw = request.args.get(name, "").strip()
+    if not raw:
+        return None
+    try:
+        return datetime.strptime(raw, "%Y-%m-%d")
+    except ValueError:
+        raise BadQuery("%s must be a date like 2026-01-31" % name) from None
+
+
+def _logs_between_dates():
+    """Logs from start_date to end_date (both optional, both included), newest first."""
+    start, end = _date_arg("start_date"), _date_arg("end_date")
+    query = Log.query
+    if start:
+        query = query.filter(Log.timestamp >= start)
+    if end:
+        query = query.filter(Log.timestamp < end + timedelta(days=1))
+    return query.order_by(Log.timestamp.desc(), Log.id.desc())
+
+
+def _log_query_errors(view):
+    """400 for a bad parameter and 500 for a database error, never an empty list."""
+
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        try:
+            return view(*args, **kwargs)
+        except BadQuery as exc:
+            return jsonify({"error": str(exc)}), 400
+        except SQLAlchemyError as exc:
+            db.session.rollback()
+            logging.error("Could not read the logs: %s", _clean_log_text(exc))
+            return jsonify({"error": "The logs could not be read from the database"}), 500
+
+    return wrapper
+
+
 @app.route("/api/logs", methods=["GET"])
+@_log_query_errors
 def get_logs():
     """
     Get paginated logs.
@@ -3438,67 +3499,32 @@ def get_logs():
         in: query
         type: integer
         default: 20
+        description: Larger values than 200 are treated as 200
     responses:
       200:
         description: List of logs and pagination info
+      400:
+        description: A parameter is not a valid number or date
     """
-    start_date = request.args.get("start_date")
-    end_date = request.args.get("end_date")
-    page = int(request.args.get("page", 1))
-    per_page = int(request.args.get("per_page", 20))
-
-    query = Log.query
-    try:
-        if start_date:
-            query = query.filter(
-                Log.timestamp >= datetime.strptime(start_date, "%Y-%m-%d")
-            )
-        if end_date:
-            query = query.filter(
-                Log.timestamp
-                <= datetime.strptime(end_date + " 23:59:59", "%Y-%m-%d %H:%M:%S")
-            )
-
-        # Get total count before pagination
-        total_logs = query.count()
-        total_pages = (total_logs + per_page - 1) // per_page  # Ceiling division
-
-        # Apply pagination
-        logs = (
-            query.order_by(Log.timestamp.desc())
-            .offset((page - 1) * per_page)
-            .limit(per_page)
-            .all()
-        )
-
-        return jsonify(
-            {
-                "logs": [log.to_dict() for log in logs],
-                "pagination": {
-                    "current_page": page,
-                    "per_page": per_page,
-                    "total_logs": total_logs,
-                    "total_pages": total_pages,
-                    "has_next": page < total_pages,
-                    "has_prev": page > 1,
-                },
-            }
-        )
-    except Exception as e:
-        logging.error(f"Failed to fetch logs from DB: {e}")
-        return jsonify(
-            {
-                "logs": [],
-                "pagination": {
-                    "current_page": 1,
-                    "per_page": per_page,
-                    "total_logs": 0,
-                    "total_pages": 0,
-                    "has_next": False,
-                    "has_prev": False,
-                },
-            }
-        )
+    page = _positive_int_arg("page", 1)
+    per_page = min(_positive_int_arg("per_page", 20), LOGS_PER_PAGE_MAX)
+    query = _logs_between_dates()
+    total_logs = query.count()
+    total_pages = (total_logs + per_page - 1) // per_page  # Ceiling division
+    logs = query.offset((page - 1) * per_page).limit(per_page).all()
+    return jsonify(
+        {
+            "logs": [log.to_dict() for log in logs],
+            "pagination": {
+                "current_page": page,
+                "per_page": per_page,
+                "total_logs": total_logs,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1,
+            },
+        }
+    )
 
 
 @app.route("/api/logs/<log_id>", methods=["DELETE"])
@@ -3519,8 +3545,8 @@ def delete_log(log_id):
     """
     Log.query.filter_by(uuid=log_id).delete()
     db.session.commit()
-    global analysis_logs
-    analysis_logs = [log for log in analysis_logs if log["id"] != log_id]
+    with _ANALYSIS_LOGS_LOCK:
+        analysis_logs[:] = [log for log in analysis_logs if log["id"] != log_id]
     return jsonify({"success": True})
 
 
@@ -3537,12 +3563,13 @@ def clear_logs():
     """
     db.session.query(Log).delete()
     db.session.commit()
-    global analysis_logs
-    analysis_logs = []
+    with _ANALYSIS_LOGS_LOCK:
+        analysis_logs.clear()
     return jsonify({"success": True})
 
 
 @app.route("/api/logs/export/json", methods=["GET"])
+@_log_query_errors
 def export_logs_json():
     """
     Export logs as JSON.
@@ -3562,26 +3589,7 @@ def export_logs_json():
       200:
         description: JSON file download
     """
-    from flask import make_response
-
-    start_date = request.args.get("start_date")
-    end_date = request.args.get("end_date")
-    query = Log.query
-    try:
-        if start_date:
-            query = query.filter(
-                Log.timestamp >= datetime.strptime(start_date, "%Y-%m-%d")
-            )
-        if end_date:
-            query = query.filter(
-                Log.timestamp
-                <= datetime.strptime(end_date + " 23:59:59", "%Y-%m-%d %H:%M:%S")
-            )
-        logs = [log.to_dict() for log in query.order_by(Log.timestamp.desc()).all()]
-    except Exception as e:
-        logging.error(f"Export JSON failed: {e}")
-        logs = []
-
+    logs = [log.to_dict() for log in _logs_between_dates()]
     json_data = json.dumps(logs, indent=2)
     filename = f"guardrails_logs_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
 
@@ -3605,6 +3613,7 @@ def csv_safe_cell(value):
 
 
 @app.route("/api/logs/export/csv", methods=["GET"])
+@_log_query_errors
 def export_logs_csv():
     """
     Export logs as CSV.
@@ -3624,27 +3633,7 @@ def export_logs_csv():
       200:
         description: CSV file download
     """
-    from flask import make_response
-    import csv, io
-
-    start_date = request.args.get("start_date")
-    end_date = request.args.get("end_date")
-    query = Log.query
-    try:
-        if start_date:
-            query = query.filter(
-                Log.timestamp >= datetime.strptime(start_date, "%Y-%m-%d")
-            )
-        if end_date:
-            query = query.filter(
-                Log.timestamp
-                <= datetime.strptime(end_date + " 23:59:59", "%Y-%m-%d %H:%M:%S")
-            )
-        logs = query.order_by(Log.timestamp.desc()).all()
-    except Exception as e:
-        logging.error(f"Export CSV failed: {e}")
-        logs = []
-
+    logs = _logs_between_dates().all()
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(
@@ -3726,10 +3715,11 @@ def get_analytics():
         cutoff = now - timedelta(days=7)
     else:
         cutoff = now - timedelta(hours=24)
-    # Use in‑memory logs for timeline calculations
+    with _ANALYSIS_LOGS_LOCK:
+        recent_logs = list(analysis_logs)
     filtered_logs = [
         log
-        for log in analysis_logs
+        for log in recent_logs
         if datetime.strptime(log["timestamp"], "%Y-%m-%d %H:%M:%S") > cutoff
     ]
     total_scans = len(filtered_logs)
@@ -3776,7 +3766,7 @@ def get_analytics():
             "threat_distribution": threat_categories,
             "attack_vector_distribution": attack_vector_distribution,
             "timeline": timeline,
-            "recent_logs": analysis_logs[:10],
+            "recent_logs": recent_logs[:10],
         }
     )
 
