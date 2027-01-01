@@ -22,6 +22,7 @@ import time
 from datetime import datetime, timedelta
 from urllib.parse import quote, urlsplit
 from dotenv import load_dotenv
+from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash
 import transformers
 
@@ -562,6 +563,17 @@ def chartjs_src():
 @app.context_processor
 def _template_helpers():
     return {"chartjs_src": chartjs_src, "gateway_mode_enabled": "gateway" in app.blueprints}
+
+
+@app.errorhandler(HTTPException)
+def error_page(error):
+    """A page with the app's header for a page that failed. API answers stay as they are."""
+    if is_api_path(request.path) or request.endpoint == "static":
+        return error
+    response = error.get_response()  # keeps the status and headers such as Allow
+    response.set_data(render_template("error.html", code=error.code))
+    response.mimetype = "text/html"
+    return response
 
 
 def content_security_policy(endpoint):

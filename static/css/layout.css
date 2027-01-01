@@ -140,6 +140,7 @@
   }
   .brand__name { overflow: hidden; text-overflow: ellipsis; }
   @container site-header (max-width: 30rem) {
+    .brand:has(~ .site-nav) .brand__more { display: none; }
     #present-toggle { display: none; } /* larger type for a projector: no use on a phone */
   }
 
@@ -202,6 +203,10 @@
     margin-top: var(--sp-1);
     color: var(--text-muted);
   }
+
+  /* An HTTP error instead of a page */
+  .error-page { min-height: 60vh; justify-content: center; }
+  .error-page h1 { color: var(--text); }
 
   /* Children under each other, next to each other, and in columns */
   .stack { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }

@@ -35,7 +35,7 @@
       <div class="site-header__bar">
         <a class="brand" href="{{ url_for('playground') }}">
           {{ icon("guard", "brand__mark") }}
-          <span class="brand__name">AI Guardrails Playground</span>
+          <span class="brand__name">AI Guardrails <span class="brand__more">Playground</span></span>
         </a>
         {% if current_user.is_authenticated %}
         <nav class="site-nav" id="site-nav" aria-label="Main">

@@ -5,6 +5,9 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css') }}" />
 {% endblock %}
 
+{#- After a failed sign-in only the password has to be entered again. -#}
+{% set email = request.form.get("email", "") %}
+
 {% block content %}
 <div class="login">
   <section class="card card--accent login__card stack stack--loose" aria-labelledby="login-title">
@@ -25,11 +28,12 @@
     <form class="stack" method="POST" action="{{ url_for('login') }}">
       <div class="field">
         <label class="field__label" for="email">Email</label>
-        <input class="input" type="email" id="email" name="email" required maxlength="320" autocomplete="username" autofocus>
+        <input class="input" type="email" id="email" name="email" required maxlength="320" autocomplete="username"
+               value="{{ email }}"{% if not email %} autofocus{% endif %}>
       </div>
       <div class="field">
         <label class="field__label" for="password">Password</label>
-        <input class="input" type="password" id="password" name="password" required maxlength="1024" autocomplete="current-password">
+        <input class="input" type="password" id="password" name="password" required maxlength="1024" autocomplete="current-password"{% if email %} autofocus{% endif %}>
       </div>
       <button type="submit" class="btn btn--primary btn--lg btn--block">Sign in</button>
     </form>
