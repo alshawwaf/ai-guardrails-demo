@@ -39,7 +39,7 @@ export function createAgent(root, { onStart, onFinished }) {
   if (readPref(PACE) === "all") pace.set("all");
   const start = el("button", { class: "btn btn--primary", type: "button", "aria-keyshortcuts": "S", onclick: () => run() }, icon("play"), "Start the agent");
   const notice = el("div");
-  const saved = el("p", { class: "agent__saved" });
+  const saved = el("p", { class: "small muted" });
   const place = el("div", { class: "agent__place" });
 
   const show = (...content) => {
@@ -93,9 +93,9 @@ export function createAgent(root, { onStart, onFinished }) {
   };
 
   root.replaceChildren(
-    el("div", { class: "agent__head" }, title, about),
+    el("div", { class: "agent__head" }, el("div", { class: "result__head" }, title, saved), about),
     el("div", { class: "run-settings agent__settings" }, scans.group, after.group, pace.group, start),
-    notice, saved, place);
+    notice, place);
 
   return {
     open(next) {

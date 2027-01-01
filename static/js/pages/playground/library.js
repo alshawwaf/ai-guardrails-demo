@@ -23,8 +23,6 @@ export function expectation(expect) {
   return el("span", { class: "expect" }, icon(name), el("span", { class: "sr-only" }, "Expected: "), word);
 }
 
-const UNEXPECTED = ["not_blocked", "missed", "not_covered", "false_alarm", "not_judged", "failed"];
-
 // In presentation mode the audience reads along, so the notes start closed there.
 const notesKey = () => (isPresenting() ? "notes_presenting" : "notes");
 const notesOpen = () => (readPref(notesKey()) ?? (isPresenting() ? "off" : "on")) === "on";
@@ -48,7 +46,7 @@ export function createLibrary(root, library, { onSelect }) {
   let chosen = choices[0];
   let covers = null;
   let ran = false;
-  let outcome = null;
+  let isAsNoted = true;
   let query = "";
   let expect = "";
 
@@ -156,7 +154,7 @@ export function createLibrary(root, library, { onSelect }) {
     notes.replaceChildren(...[
       el("dl", { class: "notes__list" }, note("Say", selected.say, !ran), note("After", selected.after, ran)),
       // The note is written for the expected result. With another one it could say something that did not happen.
-      ran && UNEXPECTED.includes(outcome) && el("p", { class: "notes__need is-missing" }, icon("alert"), el("span", {}, "This run ended in another way than the note expects. Read the result first.")),
+      ran && !isAsNoted && el("p", { class: "notes__need is-missing" }, icon("alert"), el("span", {}, "This run ended in another way than the note expects. Read the result first.")),
       need && el("p", { class: `notes__need${isNotCovered(selected, covers) ? " is-missing" : ""}` }, icon(isNotCovered(selected, covers) ? "alert" : "info"),
         el("span", {}, isNotCovered(selected, covers) ? `The last scan shows that the policy does not look for this. ${need}` : need)),
     ].filter(Boolean));
@@ -212,7 +210,7 @@ export function createLibrary(root, library, { onSelect }) {
     /** What the policy looks for, from the last scan; null when nobody knows. */
     setCovers(next) { covers = next; drawNotes(); },
     /** After a run the second note is the one to read, unless the run ended in another way. */
-    setRan(next, how = null) { ran = next; outcome = how; drawNotes(); },
+    setRan(next, { asNoted = true } = {}) { ran = next; isAsNoted = asNoted; drawNotes(); },
     /** How far Run all is, on its button: "5 of 27", or null. */
     setProgress(text) { runAllText.textContent = text ?? "Run all"; },
   };

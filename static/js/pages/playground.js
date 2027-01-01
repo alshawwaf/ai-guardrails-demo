@@ -67,7 +67,8 @@ function build(library, offer) {
     secrets: library.system_prompts.map((preset) => preset.secret).filter(Boolean),
     onSample: (id) => { if (id !== scenario?.id) scenarios.select(id); },
     onFinished: (data) => {
-      scenarios.setRan(true, (data.protected ?? data).trace.scenario?.outcome);
+      // A scenario that was changed or not scanned has no outcome, and the note does not fit it either.
+      scenarios.setRan(true, { asNoted: (data.protected ?? data).trace.scenario?.outcome === "as_expected" });
       readiness.load(); // the run has shown whether the key and the model work
     },
   });

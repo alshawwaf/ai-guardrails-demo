@@ -49,6 +49,8 @@ def test_a_failed_run_says_what_to_do(browser, extra, scans, verdict, link, chec
         page.wait_for_selector(".trace .verdict")
         assert page.inner_text(".trace .verdict__word") == verdict
         assert page.locator('.trace a[href="%s"]' % link).count() == 1
+        if verdict == "Model error":  # only what was sent is known, not what the model read
+            assert "Not known." in page.inner_text(".flow__step[data-step=model]")
         failed = page.wait_for_selector("[data-check=%s][data-state=failed]" % check)
         # The reason used to be squeezed into a column of single letters.
         assert failed.bounding_box()["height"] < 200
@@ -85,6 +87,23 @@ def test_run_all_when_the_project_does_not_stop_attacks(browser, project, words,
         assert sentence in page.inner_text(".difference__text")
         page.wait_for_selector("text=This run ended in another way than the note expects.")
         context.close()
+
+
+def test_nothing_is_sent_unscanned_while_the_connections_are_not_known(open_page):
+    page = open_page("/login")
+    page.watch.expected = ["503"]
+    page.route("**/api/readiness", lambda route: route.fulfill(status=503, json={"error": "Busy."}))
+    sent = []
+    page.on("request", lambda request: sent.append(request.url) if request.url.endswith("/api/analyze") else None)
+    page.goto(page.url.split("/login")[0] + "/#override")
+    page.wait_for_selector("text=The state of the connections could not be read.")
+    assert page.locator("text=needs a key").count() == 0  # nobody knows that
+    page.get_by_role("button", name="Send", exact=True).click()
+    page.wait_for_selector("text=The state of the connections is not known yet.")
+    assert sent == []
+    page.unroute("**/api/readiness")
+    page.get_by_role("button", name="Try again").click()
+    page.wait_for_selector("[data-check=guard]")
 
 
 def test_the_new_views_without_a_key(open_page):

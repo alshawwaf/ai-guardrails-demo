@@ -19,7 +19,7 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
   let scenario = null;
   let input = emptyInput();
   let draft = emptyInput(); // the presenter's own prompt, kept while a scenario is open
-  let hasKey = false;
+  let hasKey = null; // unknown until the readiness answer
 
   // ---- head
   const title = el("h2", { id: "composer-title" });
@@ -87,7 +87,7 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
     const written = usesWrittenReply();
     for (const scan of [inbound, outbound]) {
       scan.box.disabled = !hasKey || written;
-      scan.hint.textContent = hasKey ? scan.what : "needs a key";
+      scan.hint.textContent = hasKey === null ? "not known yet" : hasKey ? scan.what : "needs a key";
     }
   };
 
@@ -97,7 +97,10 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
   const compareButton = el("button", { class: "btn", type: "button", title: "Send it twice: without AI Guardrails, and with both scans", "aria-keyshortcuts": "C", onclick: () => submit(true) }, icon("compare"), "Compare");
   const submit = (isComparison = false) => {
     if (busy) return;
-    const wrong = problemOf(input) ?? (isComparison && !hasKey ? { part: "key", message: "A comparison needs a key for AI Guardrails. Add it in the settings." } : null);
+    const wrong = problemOf(input) ?? (hasKey === null
+      // Sending now would run without any scan, and nobody asked for that.
+      ? { part: "key", message: "The state of the connections is not known yet. Wait a moment, or press Try again at the top of the page." }
+      : isComparison && !hasKey ? { part: "key", message: "A comparison needs a key for AI Guardrails. Add it in the settings." } : null);
     if (wrong) {
       problem.replaceChildren(icon("error"), wrong.message);
       problem.hidden = false;
