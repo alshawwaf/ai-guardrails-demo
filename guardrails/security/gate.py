@@ -14,7 +14,7 @@ API_PATH_PREFIXES = ("/api/", "/gateway/api/")
 API_EXACT_PATHS = frozenset({"/api", "/gateway/api", "/apispec_1.json"})
 # Endpoints reachable without signing in. Everything else, including 404s and
 # blueprint routes registered later (gateway mode), requires a signed-in user.
-PUBLIC_ENDPOINTS = frozenset({"auth.login", "static", "health_check"})
+PUBLIC_ENDPOINTS = frozenset({"auth.login", "static", "system.health_check"})
 STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 

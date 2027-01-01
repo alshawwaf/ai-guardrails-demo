@@ -6,6 +6,7 @@ import pytest
 import requests
 
 from fake_http import GUARD_URL, azure_safety_answer, guard_answer
+from guardrails.config import PROMPT_MAX_CHARS
 
 AZURE = "https://safety.example.invalid"
 SHIELD_URL = AZURE + "/contentsafety/text:shieldPrompt"
@@ -156,7 +157,7 @@ def test_llm_guard_scan_reports_a_crashed_scanner(logged_in_client, vendors, llm
 def test_scans_validate_the_prompt(app_module, logged_in_client, vendors, path):
     assert logged_in_client.post(path, json={}).status_code == 400
     assert logged_in_client.post(path, json={"prompt": "  "}).status_code == 400
-    too_long = "x" * (app_module.PROMPT_MAX_CHARS + 1)
+    too_long = "x" * (PROMPT_MAX_CHARS + 1)
     assert logged_in_client.post(path, json={"prompt": too_long}).status_code == 413
     assert vendors.calls == []
 

@@ -8,6 +8,8 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from guardrails.api.logs import LOGS_PER_PAGE_MAX
+
 
 def add_run(app_module, prompt, timestamp=None, flagged=False, vectors=(), error=None, **result):
     """Store one playground run the way /api/analyze does. Returns its id."""
@@ -178,7 +180,7 @@ def test_bad_log_parameters_are_refused(logged_in_client, no_runs, query):
 
 def test_page_size_is_bounded(app_module, logged_in_client, no_runs):
     data = logged_in_client.get("/api/logs?per_page=100000").get_json()
-    assert data["pagination"]["per_page"] == app_module.LOGS_PER_PAGE_MAX
+    assert data["pagination"]["per_page"] == LOGS_PER_PAGE_MAX
 
 
 @pytest.mark.parametrize("path", ["/api/logs/export/json", "/api/logs/export/csv"])
