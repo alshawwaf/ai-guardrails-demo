@@ -44,7 +44,8 @@ function installStep(status) {
   if (job && job.may_change) return { state: "running", note: job.kind === "rollback" ? "Rolling back" : "Installing" };
   const points = (status.rollbacks || []).filter((point) => point.gateway === status.gateway.name);
   const open = points.filter((point) => UNFINISHED.includes(point.status)).pop();
-  if (open) return { state: "attention", note: rollbackState(open.status).label };
+  if (open) return { state: "attention", note: rollbackState(open).label };
+  if (planOutdated) return { state: "blocked", note: "Build the plan again first" };
   if (isDemoPlan(status.plan) && !status.web.plan_applied) return { state: "", note: "Waits for your approval" };
   const policy = (status.demo_policy || {}).state;
   if (policy === "installed") return { state: "done", note: `Installed on ${status.gateway.name}` };

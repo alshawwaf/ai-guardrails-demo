@@ -104,8 +104,8 @@ test("a rollback that left something is partly done", () => {
   assert.equal(words.rollbackOutcome({ ok: true }).title, "Rolled back");
   assert.equal(words.rollbackOutcome({ ok: true, complete: false }).title, "Partly rolled back");
   assert.equal(words.rollbackOutcome({ ok: false }).tone, "bad");
-  assert.equal(words.rollbackState("rollback-partial").label, "Partly rolled back");
-  assert.equal(words.rollbackState("something-new").canRollBack, true);
+  assert.equal(words.rollbackState({ status: "rollback-partial" }).label, "Partly rolled back");
+  assert.equal(words.rollbackState({ status: "something-new" }).canRollBack, true);
 });
 
 test("published is not the same as installed", () => {
@@ -173,7 +173,12 @@ test("a plan is grouped by where each step happens", () => {
 });
 
 test("a failed installation says if the changes were published", () => {
-  assert.match(words.failedOutcome({ published: true }).text, /The gateway does not have them/);
+  const end = (install_status) => words.failedOutcome({ published: true, install_status });
+  assert.match(end({ threat_prevention: "not installed" }).text, /The gateway does not have them/);
+  assert.equal(end({ access: "not installed", threat_prevention: "installed" }).title, "Installed in part");
+  for (const unknown of [{ threat_prevention: "unknown" }, { access: "installed", threat_prevention: "unknown" }, null]) {
+    assert.equal(end(unknown).title, "It is not known if the policy was installed");
+  }
   assert.doesNotMatch(words.failedOutcome({}).text, /published/);
   assert.equal(words.failedOutcome({ published: true, installed: true }).title, "Installed, then something failed");
 });

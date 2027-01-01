@@ -121,9 +121,12 @@ def _install_outcome(client: Any, gateway: str, step: PlanStep, err: AiguardErro
                     "the gateway may still enforce its previous policy for the part that failed. "
                     "%s." % (gateway, _INSTALL_DETAILS_HINT))
         else:
+            if not done:
+                status = dict.fromkeys(parts, "not installed")
             text = ("The policy was not installed on %s: the gateway keeps enforcing its previous "
                     "policy until an install succeeds." % gateway)
     else:
+        status = dict.fromkeys(parts, "not installed")
         text = "The policy was not installed on %s." % gateway
     return status, text
 

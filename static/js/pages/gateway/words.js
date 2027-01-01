@@ -90,7 +90,19 @@ const POINT_STATES = {
   discarded: { label: "Nothing to undo", tone: "neutral", canRollBack: false },
 };
 
-export function rollbackState(status) {
+const INSTALL_NOT_KNOWN = { label: "Not known if it was installed", tone: "warn", canRollBack: true, text: "The installation did not report how it ended. Look in SmartConsole > Tasks." };
+const INSTALLED_IN_PART = { label: "Partly installed", tone: "warn", canRollBack: true, text: "The gateway has one part of the policy and not the other." };
+
+/** How an installation that did not succeed ended: "none", "part" or "unknown". */
+function installEnd(parts) {
+  const states = Object.values(parts || {});
+  if (states.length && states.every((state) => state === "not installed")) return "none";
+  return states.includes("installed") && states.includes("not installed") ? "part" : "unknown";
+}
+
+/** What the page says about a rollback point of the status. */
+export function rollbackState({ status, install_status: parts }) {
+  if (status === "published" && parts) return { none: POINT_STATES.published, part: INSTALLED_IN_PART, unknown: INSTALL_NOT_KNOWN }[installEnd(parts)];
   return POINT_STATES[status] || { label: status ? `Unknown state (${status})` : "Unknown state", tone: "warn", canRollBack: true };
 }
 
@@ -127,7 +139,13 @@ export function applyOutcome(result, plan) {
 /** A failed apply job. What was done before it stopped decides what the title says. */
 export function failedOutcome(result) {
   if (result.installed) return { tone: "warn", title: "Installed, then something failed", text: "The gateway has the new policy. Read what failed after that." };
-  if (result.published) return { tone: "bad", title: "The installation stopped", text: "The changes are published on the management server. The gateway does not have them." };
+  if (result.published) {
+    return {
+      none: { tone: "bad", title: "The installation stopped", text: "The changes are published on the management server. The gateway does not have them." },
+      part: { tone: "bad", title: "Installed in part", text: "The changes are published on the management server. The gateway has one part of the policy and not the other." },
+      unknown: { tone: "warn", title: "It is not known if the policy was installed", text: "The changes are published on the management server. Look in SmartConsole > Tasks to see what the gateway has." },
+    }[installEnd(result.install_status)];
+  }
   return { tone: "bad", title: "The installation stopped", text: "Read below what was changed before it stopped." };
 }
 

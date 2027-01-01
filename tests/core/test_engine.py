@@ -1402,6 +1402,18 @@ def test_demo_policy_state_reads_the_rollback_points(statuses, state):
     assert found["state"] == state and found["text"]
 
 
+@pytest.mark.parametrize("parts,state", [
+    ({"threat_prevention": "not installed"}, "not_installed"),
+    ({"threat_prevention": "unknown"}, "unknown"),
+    ({"access": "not installed", "threat_prevention": "installed"}, "unknown"),
+])
+def test_an_installation_with_an_unknown_end_is_not_called_not_installed(parts, state):
+    from aiguard.state import demo_policy_state
+
+    found = demo_policy_state([{"id": "a", "status": "published", "install_status": parts}])
+    assert found["state"] == state
+
+
 # --------------------------------------------------------------------------- review
 
 

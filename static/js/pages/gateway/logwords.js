@@ -30,7 +30,7 @@ export function errorText(detail) {
 export function sessionFacts(status) {
   const connection = status.connection || {};
   const gateway = status.gateway || {};
-  const open = (status.rollbacks || []).filter((point) => rollbackState(point.status).canRollBack);
+  const open = (status.rollbacks || []).filter((point) => rollbackState(point).canRollBack);
   return [
     ["Management server", status.connected ? `${connection.server}:${connection.port}` : "Not connected"],
     ["Domain", connection.domain],
@@ -40,7 +40,7 @@ export function sessionFacts(status) {
     ["Address of this server", status.local_ip],
     ["Preflight", status.preflight ? `${preflightVerdict(status.preflight).title}, checked at ${clockTime(status.preflight.created_at)}` : status.connected && "Not run"],
     ["Demo policy", (status.demo_policy || {}).text],
-    ["Open rollback points", status.connected && (open.map((point) => `${point.id} (${planName(point.template)}: ${rollbackState(point.status).label})`).join(", ") || "None")],
+    ["Open rollback points", status.connected && (open.map((point) => `${point.id} (${planName(point.template)}: ${rollbackState(point).label})`).join(", ") || "None")],
     ["AI Guard version", status.version],
   ].filter(([, value]) => value);
 }

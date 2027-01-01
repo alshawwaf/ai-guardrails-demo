@@ -236,6 +236,20 @@ def test_a_failed_installation_says_what_was_changed(gateway_page, lab):
     see(page, "Not read again since the last change")
 
 
+def test_an_installation_with_an_unknown_end_says_so(gateway_page, lab):
+    page = gateway_page(task_poll=1.5)
+    gateway_lab.build_plan(page, lab)
+    page.click("#gw-plan-review")
+    gateway_lab.approve(page)
+    page.locator(".gw-step[data-status=running]", has_text="Install the Threat").wait_for()
+    lab.mgmt.stop()
+    page.locator(RESULT + " .verdict").wait_for(timeout=60000)  # AI Guard asks the server a few times more
+    see(page, "It is not known if the policy was installed", RESULT + " .verdict")
+    see(page, "Not known if it was installed", "[data-gw=rb-list]")
+    see(page, "Not known if it was installed", "[data-step-link=install]")
+    assert page.get_by_text(re.compile("not installed$|does not have them")).count() == 0
+
+
 def test_enforcement_without_proof_is_not_confirmed(gateway_page, lab):
     page = gateway_page(rules=[])
     gateway_lab.install(page, lab)

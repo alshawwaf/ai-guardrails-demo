@@ -1816,7 +1816,8 @@ class Session(object):
                     for p in ours[-10:]:
                         item = {k: p.get(k) for k in ("id", "created_at", "status", "summary",
                                                       "gateway", "plan_id", "install_pending",
-                                                      "template", "package", "install")}
+                                                      "template", "package", "install",
+                                                      "install_status")}
                         item["undo"] = ([] if p.get("status") in DONE_STATUSES
                                         else _plan.undo_preview(p))
                         points.append(item)

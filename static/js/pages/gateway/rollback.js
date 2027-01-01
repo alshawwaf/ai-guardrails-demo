@@ -36,7 +36,7 @@ function outcome(rollbackId, { job, error }) {
   (result.warnings || []).forEach((warning) => parts.push(callout("warn", null, el("p", {}, warning))));
   const byHand = (job.steps || []).filter((step) => step.status === "manual");
   if (byHand.length) parts.push(callout("warn", "You do this by hand", textList(byHand.map((step) => step.title))));
-  if (left && rollbackState(left.status).canRollBack && (left.undo || []).length) {
+  if (left && rollbackState(left).canRollBack && (left.undo || []).length) {
     parts.push(el("div", { class: "stack stack--tight" }, el("h3", {}, "Still to undo"), undoList(left.undo)));
   }
   parts.push(stepList(job.steps));
@@ -55,7 +55,7 @@ export async function resumeRollback(container, job) {
 // ------------------------------------------------------------------ the question before
 
 function questionBody(point, choice) {
-  const state = rollbackState(point.status);
+  const state = rollbackState(point);
   const installs = Boolean(point.consent && point.consent.installs);
   const install = installs && el("input", { type: "checkbox", checked: true });
   const agree = el("input", { type: "checkbox" });
@@ -125,7 +125,7 @@ export function openRollback(rollbackId) {
 // ------------------------------------------------------------------ the list
 
 function pointItem(point, disabled) {
-  const state = rollbackState(point.status);
+  const state = rollbackState(point);
   return el("li", { class: `gw-point tone-${state.tone}`, dataset: { rollback: point.id, status: point.status } },
     el("div", { class: "gw-point__head" },
       el("h3", {}, planName(point.template)), pill(state.label, { tone: state.tone }),
@@ -140,8 +140,8 @@ const pointList = (points, disabled) => el("ul", { class: "gw-points" }, points.
 /** The rollback points of this management server, the newest first. Finished ones are folded away. */
 export function rollbackList(points, { disabled = false } = {}) {
   const newest = [...points].reverse();
-  const open = newest.filter((point) => rollbackState(point.status).canRollBack);
-  const finished = newest.filter((point) => !rollbackState(point.status).canRollBack);
+  const open = newest.filter((point) => rollbackState(point).canRollBack);
+  const finished = newest.filter((point) => !rollbackState(point).canRollBack);
   return el("div", { class: "stack" },
     open.length ? pointList(open, disabled) : el("p", {}, "Nothing is left to roll back."),
     finished.length > 0 && el("details", { class: "gw-more" }, el("summary", {}, `Show ${plural(finished.length, "finished rollback point")}`), pointList(finished, disabled)));
