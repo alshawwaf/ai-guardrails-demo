@@ -2088,8 +2088,17 @@ def test_a_second_process_keeps_the_first_ones_files(tmp_path, monkeypatch, capl
         assert "more than one process" in caplog.text
     finally:
         first.shutdown(wait=0)
+    assert second.other_process is True
+    second.start_reaper(interval=0.01)      # an update: the old process ended after the start
+    try:
+        deadline = time.monotonic() + 10
+        while second.other_process and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert second.other_process is False
+    finally:
+        second.shutdown(wait=0)
     third = context()
-    third.claim_instance()                  # the lock ended with the first process
+    third.claim_instance()                  # the lock ended with the process that held it
     assert third.other_process is False
     third.shutdown(wait=0)
 

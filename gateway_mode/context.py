@@ -297,6 +297,15 @@ class GatewayContext(object):
             return
         self.store.purge_ca_dir()
 
+    def retry_claim(self) -> None:
+        """Take the lock once the other process has ended. During an update the new process
+        often starts before the old one stops, and the warning must not outlive that. The
+        CA files stay: a request may be saving one right now."""
+        if self.other_process and self._lock.acquire():
+            self.other_process = False
+            _LOG.warning("The other process on %s has ended. Gateway Mode runs in one process "
+                         "now.", self.ca_dir.parent)
+
     def start_reaper(self, interval: float = 60.0) -> None:
         if self._reaper is not None:
             return
@@ -304,6 +313,7 @@ class GatewayContext(object):
         def loop() -> None:
             while not self._stop.wait(interval):
                 try:
+                    self.retry_claim()
                     self.store.sweep()
                     # The Management API ends idle sessions after its timeout (10 minutes
                     # by default); the console keeps them for its own idle time instead.
