@@ -77,7 +77,8 @@ def test_colours_only_in_the_tokens(path):
     if path.name == "tokens.css":
         return
     css = without_comments(text(path))
-    assert re.findall(r"#[0-9a-fA-F]{3,8}\b(?=[^{}]*[;}])|\b(?:rgba?|hsla?|oklch)\([^)]*\)", css) == []
+    assert re.findall(r"#[0-9a-fA-F]{3,8}\b(?=[^{}]*[;}])|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\([^)]*\)", css) == []
+    assert re.findall(r":[^;{}]*\b(?:white|black|red|green|blue|gray|grey|orange|yellow|purple|pink)\b[^;{}]*;", css) == []
 
 
 @pytest.mark.parametrize("path", new_css(), ids=ids)
@@ -92,13 +93,27 @@ def test_important_only_where_it_must_win(path):
 @pytest.mark.parametrize("path", own_files(STATIC / "css", "*.css"), ids=ids)
 def test_every_rule_is_in_a_cascade_layer(path):
     """One file without a layer would beat every component."""
-    css = re.sub(r"\{[^{}]*\}", "", without_comments(text(path)))
-    while re.search(r"\{[^{}]*\}", css):
-        css = re.sub(r"\{[^{}]*\}", "", css)
-    css = re.sub(r"@import[^;]*layer[^;]*;|@layer[^;{}]*;?", "", css)
     if path.parent.name == "legacy" and path.name not in ("legacy.css", "page-benchmarking.css"):
         return  # legacy.css imports these into the legacy layer
-    assert re.sub(r"@font-face", "", css).strip() == ""
+    assert outside_of_layers(without_comments(text(path))) == []
+
+
+def outside_of_layers(css):
+    """The top-level statements that are neither in a layer nor a font or a layer statement."""
+    found, start, depth = [], 0, 0
+    for end, char in enumerate(css):
+        depth += {"{": 1, "}": -1}.get(char, 0)
+        if depth == 0 and char in ";}":
+            found.append(css[start : end + 1].strip())
+            start = end + 1
+    found.append(css[start:].strip())
+    allowed = re.compile(r"@layer\b|@font-face\b|@import\b[^;]*\blayer\(")
+    return [statement for statement in found if statement and not allowed.match(statement)]
+
+
+def test_a_rule_after_a_layer_is_noticed():
+    assert outside_of_layers("@layer base; @layer base { a { top: 0 } } b { top: 0 }") == ["b { top: 0 }"]
+    assert outside_of_layers('@import url("x.css");') == ['@import url("x.css");']
 
 
 def test_tokens_that_are_used_exist():
