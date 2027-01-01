@@ -1,0 +1,263 @@
+"""The documents name only what exists: links, settings, make targets and files.
+
+A reader copies commands from them. These tests read the Markdown files of the repository
+and compare them with the files, the Makefile and .env.example.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from urllib.parse import unquote
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Documents that are still to be written for the rebuilt pages. Remove a line with its document.
+NOT_YET = {
+    "README.md": "it is written when the rebuilt pages exist",
+    "docs/DEMO.md": "it is written when the rebuilt pages exist",
+    "docs/guides/": "the guides are written when the rebuilt pages exist",
+    "demo_guides/": "these old guides are replaced by docs/guides",
+}
+# Names in capitals that are not settings of the app.
+NOT_SETTINGS = {
+    "RUN_E2E": "a switch of the browser tests",
+    "OLLAMA_HOST": "a setting of Ollama itself",
+    "REQUESTS_CA_BUNDLE": "read by the Python package requests",
+    "SSL_CERT_FILE": "read by OpenSSL",
+    "NO_COLOR": "a convention of command lines",
+    "NODE_EXTRA_CA_CERTS": "read by Node.js",
+    "YOUR_PASSWORD": "the reader puts a value here",
+    "PLAN_ID": "the reader puts a value here",
+    "AIGUARD_GUARD_KEY": "an example: the reader chooses the name",
+    "AIGUARD_MGMT_KEY": "an example: the reader chooses the name",
+}
+# Files a document may name although they are not in the repository.
+NOT_FILES = {
+    "guardrails/providers/yours.py": "the reader writes it",
+    "static/js/pages/NAME.js": "the reader writes it",
+    "certs/*.crt": "the reader puts it there",
+    "certs/outbound-ca.crt": "the reader puts it there",
+    "results.json": "the reader names it",
+    "state.json": "the aiguard command line writes it",
+    "dist/chart.umd.min.js": "the path in the npm package",
+}
+# Folders that the running app or the reader fills: their files are not in the repository.
+FILLED_LATER = ("instance/", "logs/", "backups/", "models_cache/", "nginx/ssl/", "guardrails-backups/", ".venv/")
+FILE_TYPES = ("py", "md", "yml", "yaml", "toml", "json", "js", "mjs", "css", "html", "sh", "conf", "txt", "in", "svg", "png")
+
+
+def tracked_files():
+    """Every file of the repository, also one that is not committed yet."""
+    if shutil.which("git") and (ROOT / ".git").exists():
+        listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+                                cwd=str(ROOT), capture_output=True, text=True, check=True).stdout.splitlines()
+        return [name for name in listed if (ROOT / name).is_file()]
+    skipped = {".venv", "node_modules", ".git", "__pycache__"}
+    return [path.relative_to(ROOT).as_posix() for path in ROOT.rglob("*")
+            if path.is_file() and not skipped & set(path.relative_to(ROOT).parts)]
+
+
+FILES = tracked_files()
+
+
+def documents():
+    for name in sorted(FILES):
+        if name.endswith(".md"):
+            reason = next((why for start, why in NOT_YET.items() if name.startswith(start)), None)
+            yield pytest.param(name, marks=pytest.mark.skip(reason=reason) if reason else ())
+
+
+each_document = pytest.mark.parametrize("name", list(documents()))
+
+
+def read(name):
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Taking a document apart
+# ---------------------------------------------------------------------------
+
+FENCE = re.compile(r"^[ \t]*(```+|~~~+)[^\n]*\n(.*?)^[ \t]*\1[ \t]*$", re.M | re.S)
+INLINE = re.compile(r"(`+)(.+?)\1", re.S)
+
+
+def without_code(text):
+    return INLINE.sub("", FENCE.sub("", text))
+
+
+def code(text):
+    """The content of every code block and every piece of inline code."""
+    blocks = [match.group(2) for match in FENCE.finditer(text)]
+    return blocks + [match.group(2) for match in INLINE.finditer(FENCE.sub("", text))]
+
+
+def links(text):
+    """The targets of links and images, in Markdown and in HTML."""
+    text = without_code(text)
+    yield from re.findall(r"\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)", text)
+    yield from re.findall(r"^\[[^\]]+\]:\s*(\S+)", text, re.M)
+    yield from re.findall(r"<(?:a|img|source)\b[^>]*?\b(?:href|src|srcset)=\"([^\"\s]+)", text)
+
+
+def anchors(text):
+    """The ids GitHub gives the headings, and those written in HTML."""
+    seen = {}
+    for line in re.findall(r"^#{1,6}[ \t]+(.+?)[ \t]*#*$", FENCE.sub("", text), re.M):
+        title = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", line).replace("`", "").lower()
+        slug = re.sub(r"[^\w\- ]", "", title).replace(" ", "-")
+        number = seen.get(slug, 0)
+        seen[slug] = number + 1
+        yield "%s-%d" % (slug, number) if number else slug
+    yield from re.findall(r"<a\s[^>]*?\b(?:id|name)=\"([^\"]+)\"", text)
+
+
+def link_problem(name, target):
+    """Why a link of a document does not work, or None. Other sites are not asked."""
+    if re.match(r"[a-z][a-z0-9+.-]*:", target, re.I):
+        return None
+    path, _, anchor = unquote(target).partition("#")
+    page = (ROOT / name).parent / path if path else ROOT / name
+    if path.startswith("/") or not page.exists():
+        return "there is no %s" % path
+    if anchor and page.suffix == ".md" and anchor not in set(anchors(page.read_text(encoding="utf-8"))):
+        return "%s has no heading #%s" % (path or name, anchor)
+    return None
+
+
+def named_paths(text):
+    """Pieces of code that look like a file or a folder of this repository."""
+    top = {name.split("/")[0] for name in FILES if "/" in name}
+    for piece in code(text):
+        for token in re.split(r"[\s\"'()=,;]+", piece):
+            token = re.sub(r"^\./", "", token).rstrip(".:")
+            if not re.fullmatch(r"[\w.*-]+(/[\w.*-]+)*/?", token) or token.startswith(FILLED_LATER):
+                continue
+            is_file = re.search(r"[\w*]\.(%s)$" % "|".join(FILE_TYPES), token)
+            is_folder = token.endswith("/") or ("/" in token and token.split("/")[0] in top)
+            if is_file or is_folder:
+                yield token
+
+
+def exists(token, name):
+    """True for a path from the root, from the document, or the end of a path (runs/store.py)."""
+    if any((folder / token).exists() for folder in (ROOT, (ROOT / name).parent)):
+        return True
+    if token.endswith("/"):
+        return any(("/" + path).find("/" + token) >= 0 for path in FILES)
+    return any(fnmatch.fnmatchcase(path, pattern) for path in FILES for pattern in (token, "*/" + token))
+
+
+# ---------------------------------------------------------------------------
+# Every document
+# ---------------------------------------------------------------------------
+
+
+@each_document
+def test_links_and_images_work(name):
+    found = {target: link_problem(name, target) for target in links(read(name))}
+    assert {target: problem for target, problem in found.items() if problem} == {}
+
+
+@each_document
+def test_named_files_exist(name):
+    missing = sorted({token for token in named_paths(read(name)) if not exists(token, name)} - set(NOT_FILES))
+    assert missing == []
+
+
+@each_document
+def test_make_targets_exist(name):
+    targets = set(re.findall(r"^([a-z][a-z-]*):", read("Makefile"), re.M))
+    used = {target for piece in code(read(name)) for target in re.findall(r"(?:^|[\s;&|])make ([a-z][a-z-]*)", piece)}
+    assert used - targets == set()
+
+
+def template_settings():
+    """{name: default} from .env.example."""
+    return dict(re.findall(r"^#?([A-Z][A-Z0-9_]+)=(.*)$", read(".env.example"), re.M))
+
+
+def names_in_the_code():
+    """Constants such as MODEL_PROVIDERS, and the variables the shell scripts read."""
+    sources = [name for name in FILES if name.endswith((".py", ".js")) and not name.startswith(("tests/", "static/vendor/"))]
+    constant = re.compile(r"^(?:const |export const )?([A-Z][A-Z0-9_]+)\s*(?::[^=\n]+)?=", re.M)
+    scripts = [name for name in FILES if name.startswith("scripts/") and name.endswith(".sh")]
+    return ({found for name in sources for found in constant.findall(read(name))}
+            | {found for name in scripts for found in re.findall(r"\$\{([A-Z][A-Z0-9_]+):-", read(name))})
+
+
+def settings_named_in(text):
+    """Names with an underscore in code. One that ends with it stands for a group (AIGUARD_MGMT_)."""
+    return {found for piece in code(text) for found in re.findall(r"(?<![\w$./-])([A-Z][A-Z0-9]*(?:_[A-Z0-9]*)+)(?![\w-]|\.\w)", piece)}
+
+
+@each_document
+def test_named_settings_exist(name):
+    known = set(template_settings())
+    unknown = {
+        found for found in settings_named_in(read(name)) - known - set(NOT_SETTINGS)
+        if not (found.endswith("_") and any(setting.startswith(found) for setting in known))
+    }
+    if unknown:
+        unknown -= names_in_the_code()
+    assert unknown == set()
+
+
+# ---------------------------------------------------------------------------
+# docs/CONFIGURATION.md
+# ---------------------------------------------------------------------------
+
+
+def configuration_rows():
+    """{name: text of the Default column} from the tables."""
+    rows = {}
+    for names, default in re.findall(r"^\| (`[A-Z][^|]*?) \| ([^|]*?) \|", read("docs/CONFIGURATION.md"), re.M):
+        for name in re.findall(r"`([A-Z][A-Z0-9_]+)`", names):
+            assert name not in rows, "%s is described twice" % name
+            rows[name] = default
+    return rows
+
+
+def test_the_configuration_describes_every_setting_once():
+    described, listed = set(configuration_rows()), set(template_settings())
+    assert described == listed, "missing: %s, unknown: %s" % (sorted(listed - described), sorted(described - listed))
+
+
+def test_the_configuration_shows_the_real_defaults():
+    template = template_settings()
+    wrong = {name: (shown, template[name]) for name, shown in configuration_rows().items()
+             if not (shown.startswith("`%s`" % template[name]) if template[name] else shown.startswith("empty"))}
+    assert not wrong, "(document, .env.example): %s" % wrong
+
+
+# ---------------------------------------------------------------------------
+# The checks find the mistakes they are for
+# ---------------------------------------------------------------------------
+
+
+def test_a_broken_link_is_found():
+    text = "[a](gone.md) [b](CONFIGURATION.md#gone) ![c](images/run.svg) `[d](not-a-link.md)` [e](https://example.com/x)"
+    assert [link_problem("docs/ARCHITECTURE.md", target) for target in links(text)] == [
+        "there is no gone.md", "CONFIGURATION.md has no heading #gone", None, None]
+
+
+def test_a_removed_file_is_found():
+    text = "Run `python scripts/backup_db.py`, read `data/triggers.json`.\n\n```bash\nbash scripts/gone.sh\n```\n`runs/store.py` `/health`"
+    assert [token for token in named_paths(text) if not exists(token, "README.md")] == [
+        "scripts/gone.sh", "scripts/backup_db.py", "data/triggers.json"]
+
+
+def test_headings_get_the_ids_of_github():
+    text = "# Redis (optional)\n## `make` and more\n## Same\n## Same\n```\n# not a heading\n```\n"
+    assert list(anchors(text)) == ["redis-optional", "make-and-more", "same", "same-1"]
+
+
+def test_an_unknown_setting_is_found():
+    assert settings_named_in("`GUNICORN_BIND=x` and `$GONE_NAME` but not NOT_CODE, `AIGUARD_MGMT_`, `docs/GATEWAY_MODE.md`") == {
+        "GUNICORN_BIND", "AIGUARD_MGMT_"}
