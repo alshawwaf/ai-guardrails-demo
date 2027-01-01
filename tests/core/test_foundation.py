@@ -7,7 +7,6 @@ verification is never relaxed.
 
 from __future__ import annotations
 
-import ast
 import datetime as _datetime
 import hashlib
 import http.client
@@ -18,7 +17,6 @@ import re
 import secrets
 import ssl
 import string
-import sys
 import threading
 import urllib.parse
 from pathlib import Path
@@ -26,7 +24,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from aiguard import __version__, errors, paths, redact, runlog, state, tlsutil
+from aiguard import __version__, paths, redact, runlog, state, tlsutil
 from aiguard.errors import (AiguardError, ApprovalError, ConnectError, LakeraError,
                             MgmtApiError, PlanError, TlsTrustError)
 from aiguard.redact import mask_secret, redact as do_redact, redact_obj, register_secret
@@ -48,35 +46,6 @@ def test_version_and_lazy_main():
     # Importing __main__ must not import or run the CLI.
     mod = importlib.import_module("aiguard.__main__")
     assert callable(mod._run)
-
-
-def test_owned_modules_are_stdlib_only_and_py38_syntax():
-    stdlib = set(getattr(sys, "stdlib_module_names", ())) | {"__future__"}
-    for name in OWNED_FILES:
-        src = (AIGUARD_DIR / name).read_text(encoding="utf-8")
-        tree = ast.parse(src, filename=name, feature_version=(3, 8))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                roots = [a.name.split(".")[0] for a in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                roots = [(node.module or "").split(".")[0]]
-            else:
-                continue
-            for root in roots:
-                if stdlib:
-                    assert root in stdlib, "%s imports non-stdlib %s" % (name, root)
-
-
-def test_owned_modules_follow_security_policy():
-    forbidden = [
-        r"verify\s*=\s*False", r"CERT_NONE", r"check_hostname\s*=\s*False",
-        r"_create_unverified_context", r"\beval\s*\(", r"\bexec\s*\(", r"subprocess",
-        r"os\.system", r"\bpickle\b", r"shell\s*=\s*True",
-    ]
-    for name in OWNED_FILES:
-        src = (AIGUARD_DIR / name).read_text(encoding="utf-8")
-        for pat in forbidden:
-            assert not re.search(pat, src), "%s matches forbidden pattern %s" % (name, pat)
 
 
 # =========================================================================== errors

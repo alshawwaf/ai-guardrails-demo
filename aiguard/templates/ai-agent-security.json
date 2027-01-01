@@ -66,9 +66,7 @@
                  "targets": "{script_targets}", "timeout": 120},
                   "setting": "content moderation on {gateway}",
                   "describe": "Set content moderation on {gateway} back to what it was before (off if that cannot be read)",
-                  "manual_steps": ["On each gateway member in Expert mode run: confp_cli set -p firewall.ipv4.prompt_injection.prompt_injection_moderated_content_enable -v false",
-                                   "and: confp_cli set -p firewall.ipv6.prompt_injection.prompt_injection_moderated_content_enable -v false"]},
-     "manual_steps": ["On each gateway member in Expert mode run: confp_cli set -p firewall.ipv4.prompt_injection.prompt_injection_moderated_content_enable -v true",
-                      "and: confp_cli set -p firewall.ipv6.prompt_injection.prompt_injection_moderated_content_enable -v true"]}
+                  "manual_steps": ["On each gateway member in Expert mode run: confp_cli set -p firewall.ipv4.prompt_injection.prompt_injection_moderated_content_enable -v false && confp_cli set -p firewall.ipv6.prompt_injection.prompt_injection_moderated_content_enable -v false"]},
+     "manual_steps": ["On each gateway member in Expert mode run: confp_cli set -p firewall.ipv4.prompt_injection.prompt_injection_moderated_content_enable -v true && confp_cli set -p firewall.ipv6.prompt_injection.prompt_injection_moderated_content_enable -v true"]}
   ]
 }

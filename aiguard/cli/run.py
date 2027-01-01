@@ -107,6 +107,7 @@ class _Run(_Output, _Prompts, _Failures, _Connection, _Gateways, _Checks, _Plans
             kwargs["local_ip"] = self.arg("local_ip")
         factory = self.factory or Session
         self.session = factory(**kwargs)
+        self.session.used_by = "the command line"
         given = sorted(k for k, v in vars(self.args).items()
                        if k != "func" and v not in (None, False, ""))
         self.log.info("cli", "aiguard %s" % self.args.command, options=given, version=__version__,

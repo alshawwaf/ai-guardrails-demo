@@ -80,8 +80,9 @@ from .plan import ApplyResult, Plan, PlanOptions
 from .preflight import PreflightReport
 from .probe import ProbeResult
 from .runlog import RunLog
-from .state import (DEMO_TEMPLATE, DONE_STATUSES, State, demo_policy_state,
-                    moderation_in_place)
+from .state import (DEMO_TEMPLATE, DONE_STATUSES, FINISHED_POINTS_SHOWN, UNSETTLED_STATUSES, State,
+                    demo_policy_state, made_here, moderation_in_place, open_and_recent,
+                    same_domain, same_server, shown_status)
 from .steps import HTTPS_ON, OUTBOUND_CA, Step
 
 __all__ = ["Session", "GUARD_KEY_RE", "GUARD_KEY_WARNING", "PORTAL_FIX"]
@@ -234,6 +235,10 @@ class Session(object):
         self._direct: Optional[Dict[str, Any]] = None   # {"key", "project_id", "url", "ca_file"}
         self._secrets: List[str] = []
         self._secret_owner = object()   # holds this session's secrets in aiguard.redact
+
+        #: Who works in this session, in words: shown to someone who wants to roll back a point
+        #: that an apply of this session still works on.
+        self.used_by = ""
 
         self._lock = threading.RLock()
         self._busy: Optional[str] = None
@@ -1004,7 +1009,8 @@ class Session(object):
                                        secrets=self._plan_secrets(client),
                                        progress_cb=progress_cb, log=self.log, state=self.state,
                                        on_rollback_point=self._note_point,
-                                       should_stop=self._stop_apply.is_set)
+                                       should_stop=self._stop_apply.is_set,
+                                       used_by=self.used_by)
             finally:
                 self._applying = False
                 self._apply_rid = None
@@ -1052,6 +1058,25 @@ class Session(object):
             self.log.warn("engine", "saved AI key was not validated", profile=profile,
                           server_said=msg)
 
+    def latest_rollback(self, *, install: bool = True) -> Optional[dict]:
+        """The point a rollback without an id takes: the latest one made on this server and in
+        this domain that still has something to undo."""
+        client = self._need_client()
+
+        def find() -> Optional[dict]:
+            return self.state.latest_rollback(server=client.server, domain=client.domain,
+                                              install=install, gateway_uids=client.gateway_uids)
+
+        point = find()
+        if point is None and not client.gateway_uids:
+            # Perhaps made through another address of this server: its gateways tell.
+            try:
+                _gateways.discover(client, log=self.log)
+            except AiguardError as exc:
+                self.log.info("engine", "could not list the gateways", error=exc.what)
+            point = find()
+        return point
+
     def rollback(self, rollback_id: Optional[str] = None,
                  progress_cb: Optional[ProgressCb] = None, *, install: bool = True) -> ApplyResult:
         """Undo a rollback point (default: the latest one for this server)."""
@@ -1059,8 +1084,7 @@ class Session(object):
             client = self._need_client()
             rid = (rollback_id or "").strip() or None
             if rid is None:
-                point = self.state.latest_rollback(server=client.server, domain=client.domain,
-                                                   install=install)
+                point = self.latest_rollback(install=install)
                 if point is None:
                     raise PlanError(
                         "There is nothing to roll back on %s" % client.server,
@@ -1076,7 +1100,7 @@ class Session(object):
                 rid = str(point.get("id"))
             point = self.state.get_rollback(rid) or {}
             res = _plan.rollback(client, rid, install=install, progress_cb=progress_cb,
-                                 log=self.log, state=self.state)
+                                 log=self.log, state=self.state, used_by=self.used_by)
             if res.moderation_enabled is not None:
                 self.moderation_enabled = res.moderation_enabled
             if res.ok and res.steps:
@@ -1221,7 +1245,7 @@ class Session(object):
         except Exception:  # noqa: BLE001 - informational only
             return False
         for p in reversed(points):
-            if client is not None and p.get("server") != client.server:
+            if client is not None and not made_here(p, client):
                 continue
             if gw is not None and p.get("gateway") != gw.name:
                 continue
@@ -1288,8 +1312,7 @@ class Session(object):
                     "rollback_id": None}
         try:
             points = [p for p in self.state.list_rollbacks()
-                      if p.get("server") == client.server and p.get("gateway") == gw.name
-                      and (p.get("domain") or "").lower() == (client.domain or "").lower()]
+                      if p.get("gateway") == gw.name and made_here(p, client)]
         except Exception:  # noqa: BLE001 - informational only
             return {"state": "unknown", "text": "The rollback points could not be read.",
                     "installed_at": None, "rollback_id": None}
@@ -1393,10 +1416,9 @@ class Session(object):
     def _interrupt_apply(self, why: str, *, stop: bool = True) -> None:
         """An apply is running while the session is discarded (``stop``: the apply stops
         before its next change or its publish) or closed (the close waits for it) from
-        another thread, e.g. at shutdown. Its rollback point, while still "recorded", is
+        another thread, e.g. at shutdown. Its rollback point, while not published yet, is
         marked "publish-unknown" (still undoable); the apply overwrites that with its final
-        status if it gets to finish, and a process that dies first leaves an honest status
-        instead of "recorded"."""
+        status if it gets to finish, and a process that dies first leaves an honest status."""
         if not self._applying:
             return
         if stop:
@@ -1406,7 +1428,7 @@ class Session(object):
             return
         try:
             marked = self.state.mark_rollback_if(
-                rid, "recorded", status="publish-unknown",
+                rid, UNSETTLED_STATUSES, status="publish-unknown",
                 note="%s while the plan was being applied; the publish may not have "
                      "completed" % why)
             if marked is not None:
@@ -1810,6 +1832,34 @@ class Session(object):
             return "demo"       # also while a newer plan waits for its approval
         return "configure" if self.plan is None else "install"
 
+    def _rollback_points(self) -> Tuple[List[dict], int]:
+        """The rollback points of this server for :meth:`status`: every open one and the newest
+        finished ones, and how many finished ones were left out. Never raises."""
+        client = self.client
+        if client is None:
+            return [], 0
+        try:
+            shown, hidden = open_and_recent(
+                (p for p in self.state.list_rollbacks()
+                 if same_server(p, client.server, client.gateway_uids)), FINISHED_POINTS_SHOWN)
+            return [self._point_view(p, client) for p in shown], hidden
+        except Exception:  # noqa: BLE001 - informational only
+            return [], 0
+
+    def _point_view(self, point: dict, client: MgmtClient) -> dict:
+        item = {k: point.get(k) for k in (
+            "id", "created_at", "summary", "gateway", "plan_id", "install_pending", "template",
+            "package", "install", "install_status", "domain")}
+        user = self.state.user_of(point)
+        item["status"] = shown_status(point, user is not None)
+        item["in_use"] = user
+        item["other_domain"] = not same_domain(point, client.domain)
+        item["blocked"] = (_plan.in_use_text(user) if user else
+                           "Made in domain %s. Connect to that domain to roll it back."
+                           % point.get("domain") if item["other_domain"] else None)
+        item["undo"] = [] if point.get("status") in DONE_STATUSES else _plan.undo_preview(point)
+        return item
+
     def status(self) -> dict:
         """Display-safe snapshot for the UIs (no secrets). Never raises, never blocks."""
         try:
@@ -1817,21 +1867,7 @@ class Session(object):
             gw = self.gateway
             results = list(self.results)
             direct = self._direct
-            points = []
-            if client is not None:
-                try:
-                    ours = [p for p in self.state.list_rollbacks()
-                            if p.get("server") == client.server]
-                    for p in ours[-10:]:
-                        item = {k: p.get(k) for k in ("id", "created_at", "status", "summary",
-                                                      "gateway", "plan_id", "install_pending",
-                                                      "template", "package", "install",
-                                                      "install_status")}
-                        item["undo"] = ([] if p.get("status") in DONE_STATUSES
-                                        else _plan.undo_preview(p))
-                        points.append(item)
-                except Exception:  # noqa: BLE001 - informational only
-                    points = []
+            points, hidden = self._rollback_points()
             out = {
                 "version": __version__,
                 "connected": bool(client is not None and client.logged_in),
@@ -1867,6 +1903,7 @@ class Session(object):
                 "results": [r.to_dict() for r in results],
                 "summary": self.summary(),
                 "rollbacks": points,
+                "rollbacks_hidden": hidden,
                 "busy": self._busy,
                 "step": self._step(),
                 "log_path": str(self.log.path),

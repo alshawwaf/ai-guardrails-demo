@@ -45,17 +45,11 @@ __all__ = [
     "CLUSTER_INTERFACE_LIMIT",
 ]
 
-# Keys every GatewayInfo.blades dict has ...
+# Keys every GatewayInfo.blades dict has; more when the API reports them.
 BLADE_KEYS: Tuple[str, ...] = (
     "firewall", "application_control", "url_filtering", "content_awareness", "ips",
     "anti_bot", "anti_virus", "threat_emulation", "https_inspection", "ai_security",
 )
-# ... plus these, when the API reports them.
-EXTRA_BLADE_KEYS: Tuple[str, ...] = (
-    "threat_extraction", "zero_phishing", "identity_awareness", "data_loss_prevention",
-    "workforce_ai",
-)
-
 # API field name (show-simple-gateway / network-security-blades) -> normalized key
 _API_BLADES: Dict[str, str] = {
     "firewall": "firewall",
@@ -208,27 +202,6 @@ class GatewayInfo:
         except ValueError:
             return None
         return any(addr in n for n in nets)
-
-    @property
-    def access_policy_name(self) -> Optional[str]:
-        return self.access_policy
-
-    @property
-    def threat_policy_name(self) -> Optional[str]:
-        return self.threat_policy
-
-    def policy_dict(self) -> Dict[str, Any]:
-        """The installed-policy facts as the API names them (display-safe)."""
-        return {
-            "access-policy-name": self.access_policy,
-            "access-policy-installed": self.access_policy_installed,
-            "access-policy-installation-date": self.access_policy_installation_date,
-            "access-policy-revision": self.access_policy_revision,
-            "threat-policy-name": self.threat_policy,
-            "threat-policy-installed": self.threat_policy_installed,
-            "threat-policy-installation-date": self.threat_policy_installation_date,
-            "threat-policy-revision": self.threat_policy_revision,
-        }
 
     def apply_policy(self, pol: Optional[Dict[str, Any]]) -> None:
         """Take the policy facts of a ``show-gateways-and-servers`` ``policy`` object."""
@@ -441,6 +414,8 @@ def discover(client: Any, *, log: Any = None) -> List[GatewayInfo]:
             continue
         out.append(gw)
     out.sort(key=lambda g: g.name.lower())
+    client.gateway_uids = (frozenset(getattr(client, "gateway_uids", ()))
+                           | {g.uid for g in out if g.uid})
     if skipped:
         _log(log, "DEBUG", "skipped objects that are not gateways", types=skipped)
     _log(log, "INFO", "found %d gateway(s)" % len(out),

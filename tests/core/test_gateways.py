@@ -15,7 +15,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from fakes import FakeMgmtServer, make_cluster, make_gateway, make_test_pki  # noqa: E402
+from fakes import FakeMgmtServer, make_gateway, make_test_pki  # noqa: E402
 
 from aiguard import gateways  # noqa: E402
 from aiguard.errors import MgmtApiError  # noqa: E402
@@ -226,16 +226,11 @@ def test_listing_exposes_installed_policy_facts(connect):
     import datetime as _dt
     srv, client = connect()
     gw = discover(client)[0]
-    assert gw.access_policy_name == "Standard" and gw.threat_policy_name == "Standard"
+    assert gw.access_policy == "Standard" and gw.threat_policy == "Standard"
     assert gw.access_policy_installed is True and gw.threat_policy_installed is True
     assert gw.access_policy_installation_date and gw.threat_policy_installation_date
     assert isinstance(gw.access_policy_installed_at, int)
     assert gw.access_policy_revision and gw.threat_policy_revision
-    pol = gw.policy_dict()
-    assert set(pol) == {"access-policy-name", "access-policy-installed",
-                        "access-policy-installation-date", "access-policy-revision",
-                        "threat-policy-name", "threat-policy-installed",
-                        "threat-policy-installation-date", "threat-policy-revision"}
     srv.state.policies["HQ-GW"]["threat"]["at"] = _dt.datetime.now(_dt.timezone.utc)
     fresh = gateways.policy_state(client, "hq-gw")
     gw.apply_policy(fresh)

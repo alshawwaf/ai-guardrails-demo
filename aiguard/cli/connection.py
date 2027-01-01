@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .. import envdefaults as _envdefaults
 from ..errors import AiguardError
@@ -17,39 +17,73 @@ class _Connection(object):
     def connect(self, *, wizard: bool = False, quiet: bool = False,
                 optional: bool = False) -> Optional[dict]:
         """Log in (``optional``: an empty hidden answer skips and returns None)."""
-        s = self.open()
+        session = self.open()
         last = self.state.last()
-        env = self.env
         self.env_problems()
         used_env: List[str] = []
+        server, stype = self._ask_server(last, used_env, wizard=wizard)
+        # What was remembered belongs to one server.
+        last_here = last if server == str(last.get("server") or "") else {}
+        options = self._server_options(server, last_here, used_env, wizard=wizard)
+        options["ca_file"] = self._ca_file_to_use(last_here, used_env, quiet=quiet)
+        credentials = self._credentials(last_here, wizard=wizard, quiet=quiet, optional=optional)
+        if optional and not (credentials.get("api_key") or credentials.get("password")):
+            return None
+
+        self.stage = "connect to %s:%s" % (server, options["port"])
+        info = session.connect(server, **options, **credentials)
+        credentials.clear()     # drop the references early
+        self.connected = True
+        self.conn_info = info
+        try:
+            self.state.set_last(server_type=info.get("server_type"))
+        except (ValueError, TypeError, OSError):
+            pass
+        self._show_connection(info, quiet=quiet)
+        self._compare_certificate(server, info)
+        if info.get("server_type") == "MDS" and not options["domain"]:
+            info = self._pick_domain(info, wizard=wizard, quiet=quiet)
+        if wizard and stype and info.get("server_type") in ("SMS", "MDS") and \
+                stype != info.get("server_type"):
+            self.line("warn", "Server type", "the server reports %s" % info.get("server_type"))
+        return info
+
+    def _ask_server(self, last: dict, used_env: List[str], *,
+                    wizard: bool) -> Tuple[str, Optional[str]]:
+        """The address and, when it was given or asked for, the type of the server."""
+        env = self.env
         server = self.arg("server")
         stype = (self.arg("server_type") or "").upper() or None
         if wizard:
-            last_type = str(last.get("server_type") or "").upper()
-            type_default = (env.server_type if env.server_type and env.applies_to(server or
-                                                                                  env.server)
-                            else last_type if last_type in ("SMS", "MDS") else "SMS")
-            stype = self.ask_choice("Server type", ["SMS", "MDS"], default=type_default,
-                                    given=stype)
+            stype = self.ask_choice("Server type", ["SMS", "MDS"],
+                                    default=self._default_type(server, last), given=stype)
             server = self.ask_text("Management address", default=env.server or last.get("server"),
                                    given=server)
         if not server and env.server:
             server = env.server
             used_env.append(_envdefaults.ENV_SERVER)
-        if not server:
-            server = last.get("server")
+        server = server or last.get("server")
         if not server:
             raise AiguardError(
                 "No management server was given", code="cli.no_server",
                 fix=["Pass --server <address> (and --port if the API is not on 443)",
                      "Or run aiguard setup once: it remembers the server (never the key)"],
                 state="Nothing was changed.")
-        server = str(server).strip()
-        same = server == str(last.get("server") or "")
-        # port, domain and certificate name from the environment describe its server only
-        env_on = env.applies_to(server)
+        return str(server).strip(), stype
 
-        def pick(name: str, value: Any, var: str, remembered: Any) -> Any:
+    def _default_type(self, server: Optional[str], last: dict) -> str:
+        env, last_type = self.env, str(last.get("server_type") or "").upper()
+        if env.server_type and env.applies_to(server or env.server):
+            return env.server_type
+        return last_type if last_type in ("SMS", "MDS") else "SMS"
+
+    def _server_options(self, server: str, last_here: dict, used_env: List[str], *,
+                        wizard: bool) -> Dict[str, Any]:
+        """Port, domain and certificate name."""
+        env = self.env
+        env_on = env.applies_to(server)     # the environment describes its own server only
+
+        def pick(name: str, value: Any, var: str) -> Any:
             """The flag (given empty: none), else the environment's value (for its server),
             else the value remembered for this server."""
             given = getattr(self.args, name, None)
@@ -58,112 +92,92 @@ class _Connection(object):
             if env_on and value:
                 used_env.append(var)
                 return value
-            return remembered
+            return last_here.get(name)
 
-        port = pick("port", env.port, _envdefaults.ENV_PORT,
-                    last.get("port") if same else None) or 443
+        port = pick("port", env.port, _envdefaults.ENV_PORT) or 443
         if wizard:
-            port = int(self.ask_text("Port", default=str(port), given=self.arg("port"),
-                                     validate=lambda v: None if v.isdigit() and 0 < int(v) < 65536
-                                     else "A port is a number from 1 to 65535."))
-        domain = pick("domain", env.domain, _envdefaults.ENV_DOMAIN,
-                      last.get("domain") if same else None)
+            port = self.ask_text("Port", default=str(port), given=self.arg("port"),
+                                 validate=lambda v: None if v.isdigit() and 0 < int(v) < 65536
+                                 else "A port is a number from 1 to 65535.")
+        domain = pick("domain", env.domain, _envdefaults.ENV_DOMAIN)
         if str(domain or "").strip().lower() == "system data":
             domain = None
-        server_name = pick("server_name", env.server_name, _envdefaults.ENV_SERVER_NAME,
-                           last.get("server_name") if same else None)
-        ca_from_env = False
-        given_ca = getattr(self.args, "ca_file", None)
-        if given_ca is not None:
-            ca_file = given_ca if str(given_ca).strip() else None
-        elif env.ca_file:
+        return {"port": int(port), "domain": domain,
+                "server_name": pick("server_name", env.server_name, _envdefaults.ENV_SERVER_NAME)}
+
+    def _ca_file_to_use(self, last_here: dict, used_env: List[str], *, quiet: bool) -> Optional[str]:
+        given = getattr(self.args, "ca_file", None)
+        remembered = None
+        if given is not None:
+            ca_file = given if str(given).strip() else None
+        elif self.env.ca_file:
             # for the management connection only; any server (it only adds trust)
             ca_file = self.env_ca_file()       # checked like --ca-file; stops when unusable
-            ca_from_env = True
             used_env.append(_envdefaults.ENV_CA_FILE)
             if not quiet:
                 self.line("info", "CA file", ca_file, "from %s" % _envdefaults.ENV_CA_FILE)
         else:
-            ca_file = last.get("ca_file") if same else None
+            ca_file = remembered = last_here.get("ca_file")
         if used_env and self.log is not None:
             self.log.info("cli", "defaults from the environment", variables=sorted(set(used_env)))
-        if ca_file and not self.arg("ca_file") and not ca_from_env and \
-                not Path(str(ca_file)).expanduser().is_file():
-            # Remembered from an earlier run (or a web console upload) and gone since:
-            # connect without it rather than stop; a CA that is really needed is asked
-            # for by the certificate error.
-            self.line("warn", "CA file", "%s no longer exists" % ca_file,
-                      "ignored; pass --ca-file to use another")
-            if self.log is not None:
-                self.log.warn("cli", "the remembered CA file no longer exists; ignored",
-                              ca_file=str(ca_file))
-            ca_file = None
-        if ca_file and not self.arg("ca_file") and not ca_from_env and not quiet:
-            self.line("info", "CA file", str(ca_file), "from the last run")
+        return self._remembered_ca(str(remembered), quiet=quiet) if remembered else ca_file
 
-        api_key: Optional[str] = None
-        user: Optional[str] = None
-        password: Optional[str] = None
+    def _remembered_ca(self, ca_file: str, *, quiet: bool) -> Optional[str]:
+        if Path(ca_file).expanduser().is_file():
+            if not quiet:
+                self.line("info", "CA file", ca_file, "from the last run")
+            return ca_file
+        # Remembered from an earlier run (or a web console upload) and gone since: connect
+        # without it rather than stop; a CA that is really needed is asked for by the
+        # certificate error.
+        self.line("warn", "CA file", "%s no longer exists" % ca_file,
+                  "ignored; pass --ca-file to use another")
+        if self.log is not None:
+            self.log.warn("cli", "the remembered CA file no longer exists; ignored", ca_file=ca_file)
+        return None
+
+    def _credentials(self, last_here: dict, *, wizard: bool, quiet: bool,
+                     optional: bool) -> Dict[str, Optional[str]]:
+        """``api_key``, or ``user`` and ``password``: from the variables that were named, else
+        asked for."""
+        skip = {"allow_empty": optional, "note": "Enter to skip" if optional else ""}
         if self.arg("api_key_env"):
-            api_key = self.env_secret("--api-key-env", self.args.api_key_env,
-                                      "the Management API key")
+            key = self.env_secret("--api-key-env", self.args.api_key_env, "the Management API key")
             if not quiet:
                 self.line("ok", "API key", "from $%s" % self.args.api_key_env,
                           "kept in memory, never written")
-        elif self.arg("user"):
+            return {"api_key": key}
+        if self.arg("user"):
             user = self.args.user
-            if self.arg("password_env"):
-                password = self.env_secret("--password-env", self.args.password_env,
-                                           "the password", keep_tail=False)
-            else:
-                password = self.ask_secret("Password for %s" % user, allow_empty=optional,
-                                           note="Enter to skip" if optional else "",
-                                           keep_tail=False)
-        else:
-            by_password = bool(same and last.get("auth") == "password" and last.get("user"))
-            if wizard:
-                how = self.ask_choice("Authenticate with", ["API key", "username + password"],
-                                      default="username + password" if by_password else "API key")
-            else:
-                how = "username + password" if by_password else "API key"
-            if how == "API key":
-                api_key = self.ask_secret("API key" if not optional else "API key for log matching",
-                                          allow_empty=optional,
-                                          note="Enter to skip" if optional else "")
-            else:
-                user = (self.ask_text("Username", default=last.get("user") if same else None)
-                        if wizard or not last.get("user") else str(last.get("user")))
-                password = self.ask_secret("Password", allow_empty=optional,
-                                           note="Enter to skip" if optional else "",
-                                           keep_tail=False)
-        if optional and not (api_key or password):
-            return None
+            password = (self.env_secret("--password-env", self.args.password_env, "the password",
+                                        keep_tail=False) if self.arg("password_env") else
+                        self.ask_secret("Password for %s" % user, keep_tail=False, **skip))
+            return {"user": user, "password": password}
 
-        self.stage = "connect to %s:%s" % (server, port)
-        info = s.connect(server, port=int(port), api_key=api_key, user=user, password=password,
-                         domain=domain, ca_file=ca_file, server_name=server_name)
-        api_key = password = None   # noqa: F841 - drop the references early
-        self.connected = True
-        self.conn_info = info
-        try:
-            self.state.set_last(server_type=info.get("server_type"))
-        except (ValueError, TypeError, OSError):
-            pass
-        self._show_connection(info, quiet=quiet)
+        last_user = last_here.get("user")
+        by_password = last_here.get("auth") == "password" and bool(last_user)
+        if wizard:
+            by_password = self.ask_choice(
+                "Authenticate with", ["API key", "username + password"],
+                default="username + password" if by_password else "API key") != "API key"
+        if not by_password:
+            return {"api_key": self.ask_secret("API key for log matching" if optional else "API key",
+                                               **skip)}
+        user = self.ask_text("Username", default=last_user) if wizard else str(last_user)
+        return {"user": user, "password": self.ask_secret("Password", keep_tail=False, **skip)}
+
+    def _compare_certificate(self, server: str, info: dict) -> None:
+        """Warn when the certificate is not the one the lab installer wrote down."""
+        env = self.env
         seen = str(info.get("fingerprint_sha1") or "").upper()
-        if env_on and env.fingerprint_sha1 and seen and seen != env.fingerprint_sha1:
-            self.line("warn", "Certificate", "differs from what the installer saw",
-                      "%s %s; compare with: api fingerprint" % (
-                          _envdefaults.ENV_FINGERPRINT_SHA1, env.fingerprint_sha1))
-            if self.log is not None:
-                self.log.warn("cli", "the certificate differs from the one the installer saw",
-                              fingerprint_sha1=seen, installer=env.fingerprint_sha1)
-        if info.get("server_type") == "MDS" and not domain:
-            info = self._pick_domain(info, wizard=wizard, quiet=quiet)
-        if wizard and stype and info.get("server_type") in ("SMS", "MDS") and \
-                stype != info.get("server_type"):
-            self.line("warn", "Server type", "the server reports %s" % info.get("server_type"))
-        return info
+        if not (env.applies_to(server) and env.fingerprint_sha1 and seen) or seen == env.fingerprint_sha1:
+            return
+        self.line("warn", "Certificate", "differs from what the installer saw",
+                  "%s %s; compare with: api fingerprint" % (
+                      _envdefaults.ENV_FINGERPRINT_SHA1, env.fingerprint_sha1))
+        if self.log is not None:
+            self.log.warn("cli", "the certificate differs from the one the installer saw",
+                          fingerprint_sha1=seen, installer=env.fingerprint_sha1)
 
     def _show_connection(self, info: dict, *, quiet: bool) -> None:
         kind = _SERVER_KIND.get(str(info.get("server_type")), "Management server")

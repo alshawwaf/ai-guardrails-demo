@@ -40,6 +40,11 @@ def _parse_settings(payload: dict, texts: Iterable[str]) -> Dict[str, str]:
     return out
 
 
+def _script_values(step: PlanStep) -> Dict[str, str]:
+    """What the script sets: ``{parameter: value}``."""
+    return dict(_CONFP_SET_RE.findall(str(step.payload.get("script") or "")))
+
+
 def _with_settings(text: str, values: Dict[str, str]) -> str:
     return _CONFP_SET_RE.sub(lambda m: "confp_cli set -p %s -v %s" % (
         m.group(1), values.get(m.group(1), m.group(2))), text)

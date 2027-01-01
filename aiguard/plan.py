@@ -45,7 +45,7 @@ from .planning.build import build_plan
 from .planning.model import (THREAT_TRACKS, ApplyResult, Plan, PlanOptions, PlanStep,
                              client_host_name, compute_plan_id)
 from .planning.render import render_value
-from .planning.undo import rollback, undo_preview
+from .planning.undo import in_use_text, rollback, undo_preview
 from .templates import MARKER
 
 __all__ = [
@@ -57,6 +57,7 @@ __all__ = [
     "apply_plan",
     "rollback",
     "undo_preview",
+    "in_use_text",
     "compute_plan_id",
     "client_host_name",
     "render_value",

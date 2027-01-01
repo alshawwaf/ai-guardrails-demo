@@ -9,9 +9,9 @@ fixed: the CLI and the web console key on them):
  3. ``ai_support``    the server has the AI Agent Security key test command
  4. ``gw_version``    the gateway runs R82.20 or later
  5. ``tp_mode``       Custom (not Autonomous) Threat Prevention
- 6. ``https_gw``      HTTPS Inspection is on, in Full mode (fixable by
-                      ``aiguard fix https-inspection``)
- 7. ``outbound_ca``   an outbound inspection CA exists
+ 6. ``outbound_ca``   an outbound inspection CA exists (HTTPS Inspection needs it first)
+ 7. ``https_gw``      HTTPS Inspection is on, in Full mode (fixable by
+                      ``aiguard fix https-inspection`` once there is an outbound CA)
  8. ``tls_path``      provider hosts are re-signed by the gateway (TLS handshake only)
  9. ``client_path``   this computer is on a network attached to the gateway
 10. ``package``       policy package and threat layer resolved
@@ -74,8 +74,8 @@ __all__ = [
 ]
 
 CHECK_IDS: Tuple[str, ...] = (
-    "api_write", "api_version", "ai_support", "gw_version", "tp_mode", "https_gw",
-    "outbound_ca", "tls_path", "client_path", "package", "last_install", "workforce_ai",
+    "api_write", "api_version", "ai_support", "gw_version", "tp_mode", "outbound_ca",
+    "https_gw", "tls_path", "client_path", "package", "last_install", "workforce_ai",
 )
 
 TITLES: Dict[str, str] = {
@@ -315,7 +315,7 @@ def _commands(client: Any) -> set:
         return set()
 
 
-def _has(client: Any, cmds: set, command: str) -> Optional[bool]:
+def _has(cmds: set, command: str) -> Optional[bool]:
     """True / False when the command list is known, None when it is not."""
     if not cmds:
         return None
@@ -381,7 +381,7 @@ def _check_api_write(client: Any, cmds: set) -> CheckResult:
                        blocking=True, evidence=_evidence(read_only=True,
                                                          standby=True if standby else None),
                        fix=fix)
-    missing = [c for c in ("add-threat-rule", "install-policy") if _has(client, cmds, c) is False]
+    missing = [c for c in ("add-threat-rule", "install-policy") if _has(cmds, c) is False]
     if missing:
         return _result("api_write", "fail",
                        "This login cannot use %s." % " and ".join(missing),
@@ -436,6 +436,15 @@ def _check_ai_support(client: Any, cmds: set) -> CheckResult:
         return _result("ai_support", "pass", "The server has %s." % found[0],
                        evidence=_evidence(command=found[0]))
     version = getattr(client, "api_version", None)
+    if api_version_tuple(version) >= (2, 2):
+        return _result("ai_support", "fail",
+                       "This management server reports API %s, but it does not offer the command "
+                       "that tests an AI Agent Security key (%s). AI Agent Security is probably "
+                       "not complete on it yet." % (_api_text(version), " or ".join(AI_TEST_COMMANDS)),
+                       blocking=True, evidence=_evidence(api_version=version),
+                       fix=["Install the latest Jumbo Hotfix Accumulator on the management server",
+                            "Then run preflight again. If the command is still missing, ask Check "
+                            "Point support"])
     return _result("ai_support", "fail",
                    "This management server has no AI Agent Security support (no %s). "
                    "AI Agent Security needs R82.20 management (Management API 2.2). This "
@@ -481,17 +490,28 @@ def _check_tp_mode(gw: Any) -> CheckResult:
            "Threat Prevention tab: select Custom Threat Prevention" % gw.name,
            "Publish and install the policy, then run preflight again"]
     if mode == "autonomous":
-        return _result("tp_mode", "warn",
-                       "Custom threat profiles apply only when the gateway uses Custom Threat "
-                       "Prevention. %s uses Autonomous Threat Prevention." % gw.name,
-                       evidence=_evidence(mode=mode), fix=fix)
+        return _result("tp_mode", "fail",
+                       "%s uses Autonomous Threat Prevention. It ignores the demo profile, so "
+                       "the gateway would not stop any prompt. Custom threat profiles apply "
+                       "only when the gateway uses Custom Threat Prevention." % gw.name,
+                       blocking=True, evidence=_evidence(mode=mode), fix=fix)
     return _result("tp_mode", "warn",
                    "%s reports Threat Prevention mode '%s'. Custom threat profiles apply only "
                    "when the gateway uses Custom Threat Prevention." % (gw.name, mode),
                    evidence=_evidence(mode=mode), fix=fix)
 
 
-def _check_https_gw(gw: Any) -> CheckResult:
+def _https_needs_ca(gw: Any) -> CheckResult:
+    return _result("https_gw", "fail",
+                   "HTTPS Inspection is off on %s: the gateway cannot read prompts inside TLS. It "
+                   "cannot be turned on before there is an outbound CA." % gw.name,
+                   blocking=True, evidence=_evidence(enable_https_inspection=False),
+                   fix=["Create the outbound CA first (see the check \"%s\")"
+                        % TITLES["outbound_ca"],
+                        "Then run preflight again: it offers to turn HTTPS Inspection on"])
+
+
+def _check_https_gw(gw: Any, ca_missing: bool = False) -> CheckResult:
     on = getattr(gw, "https_inspection", None)
     if on is None:
         why = getattr(gw, "detail_error", None)
@@ -513,6 +533,8 @@ def _check_https_gw(gw: Any) -> CheckResult:
                             "Or SmartConsole > %s > HTTPS Inspection > Deployment Mode: Full "
                             "inspection, then install the Access Control policy" % gw.name],
                        fixable="https-inspection", action=_https_action(gw.name))
+    if not on and ca_missing:
+        return _https_needs_ca(gw)
     if on:
         return _result("https_gw", "pass", "HTTPS Inspection is on for %s%s." % (
             gw.name, " (Full mode)" if str(mode or "").lower() == "full" else ""),
@@ -531,22 +553,25 @@ def _show_outbound(client: Any) -> Optional[dict]:
     return _mgmt.show_outbound_certificate(client)
 
 
+_NO_CA = "No outbound inspection certificate"
+
+
 def _check_outbound_ca(client: Any, gw: Any, cmds: set) -> CheckResult:
     command = "show-outbound-inspection-certificate"
-    if _has(client, cmds, command) is False:
+    if _has(cmds, command) is False:
         return _result("outbound_ca", "skip",
                        "This management server has no %s command." % command)
     cert = _show_outbound(client)
     if cert is None:
-        return _result("outbound_ca", "warn",
-                       "No outbound inspection certificate. It is needed before HTTPS "
-                       "Inspection can be enabled.",
+        blocking = getattr(gw, "https_inspection", None) is False
+        return _result("outbound_ca", "fail" if blocking else "warn",
+                       "%s. It is needed before HTTPS Inspection can be enabled." % _NO_CA, blocking=blocking,
                        fix=["SmartConsole > %s > HTTPS Inspection > Step 1: create or import "
                             "the outbound CA" % gw.name,
                             Step("Step 2: deploy it to the demo computers (aiguard trust-ca "
                                  "shows how)",
                                  web="Step 2: deploy it to the demo computers (the outbound CA "
-                                     "panel on Preflight shows how)", action=OUTBOUND_CA),
+                                     "panel on Preflight shows how)"),
                             "Publish, then run preflight again"])
     issued = cert.get("issued-by") or cert.get("subject")
     return _result("outbound_ca", "pass",
@@ -941,7 +966,7 @@ def _check_last_install(client: Any, gw: Any, cmds: set, *,
     def skip(text: str) -> CheckResult:
         return not_installed or _result("last_install", "skip", text, evidence=evidence)
 
-    if _has(client, cmds, "show-tasks") is False:
+    if _has(cmds, "show-tasks") is False:
         return skip("This management server has no show-tasks command, so the last policy "
                     "installation on %s could not be checked." % name)
     try:
@@ -1159,8 +1184,9 @@ def run_preflight(client: Any, gw: Any, *, probe_hosts: Sequence[str] = DEFAULT_
     run("ai_support", lambda: _check_ai_support(client, cmds))
     run("gw_version", lambda: _check_gw_version(gw))
     run("tp_mode", lambda: _check_tp_mode(gw))
-    run("https_gw", lambda: _check_https_gw(gw))
     run("outbound_ca", lambda: _check_outbound_ca(client, gw, cmds))
+    ca_missing = checks[-1].detail.startswith(_NO_CA)
+    run("https_gw", lambda: _check_https_gw(gw, ca_missing))
     https_on = any(c.id == "https_gw" and c.status == "pass" for c in checks)
     run("tls_path", lambda: _check_tls_path(hosts, ca_file=ca_file, timeout=timeout,
                                             overrides=probe_endpoints, https_on=https_on,

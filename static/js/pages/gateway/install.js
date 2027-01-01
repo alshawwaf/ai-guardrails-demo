@@ -63,7 +63,7 @@ export function startInstall() {
   const drawRollbacks = (latest) => {
     const points = latest.rollbacks || [];
     show(hook("rb-card"), Boolean(latest.connected) && points.length > 0);
-    hook("rb-list").replaceChildren(rollbackList(points, { disabled: isBusy }));
+    hook("rb-list").replaceChildren(rollbackList(points, { disabled: isBusy, hidden: latest.rollbacks_hidden || 0 }));
   };
 
   if (!status.connected || !status.gateway) {
@@ -165,7 +165,7 @@ export function startInstall() {
   }
 
   // A rollback from its dialog changes what this page says about the plan.
-  const pointStates = (latest) => (latest.rollbacks || []).map((point) => `${point.id} ${point.status}`).join();
+  const pointStates = (latest) => (latest.rollbacks || []).map((point) => `${point.id} ${point.status} ${point.blocked}`).join();
   let known = pointStates(status);
   onStatus((latest) => {
     drawRollbacks(latest);

@@ -379,7 +379,8 @@ def test_run_script_and_moderation_state(mgmt):
                                         "script-type": "one time", "script": script,
                                         "targets": ["LAB-CL-m1", "LAB-CL-m2"], "timeout": 120})
     assert status == 200 and [t["target"] for t in d["tasks"]] == ["LAB-CL-m1", "LAB-CL-m2"]
-    task, _ = api.wait(d["task-id"])
+    assert "task-id" not in d     # the reference lists only "tasks"
+    task, _ = api.wait(d["tasks"][0]["task-id"])
     assert task["status"] == "succeeded"
     assert [base64.b64decode(x["responseMessage"]) for x in task["task-details"]] == [b"ok", b"ok"]
     assert task["task-details"][0]["target"] == "LAB-CL-m1" and task["task-details"][0]["statusDescription"]
@@ -545,12 +546,12 @@ def test_extra_scenarios(mgmt):
     assert ok[0] == 200
     assert api.call("add-threat-profile", {"name": "Q", "ai-agent-security": True})[0] == 400
 
-    srv, api = mgmt(scenario="ai_key_param_rejected script_tasks_only publish_fails")
+    srv, api = mgmt(scenario="ai_key_param_rejected script_task_id publish_fails")
     api.login()
     status, err = api.call("test-ai-agent-security-api-key", {"api-key": AI_KEY, "project-id": "p"})
     assert status == 400 and err["message"] == "Unrecognized parameter [api-key]"
     status, d = api.call("run-script", {"script-name": "s", "script": "true", "targets": "HQ-GW"})
-    assert set(d) == {"tasks"} and d["tasks"][0]["target"] == "HQ-GW"
+    assert set(d) == {"tasks", "task-id"} and d["tasks"][0]["target"] == "HQ-GW"
     task, _ = api.wait(d["tasks"][0]["task-id"])
     assert task["status"] == "succeeded"
     task, _ = api.wait(api.call("publish")[1]["task-id"])
@@ -673,3 +674,55 @@ def test_lakera_guard_and_health(pki):
             401, {"error": "Unauthorized", "code": 401, "request_id": "r1"})
         assert srv.requests[-1]["headers"]["Authorization"] == "Bearer wrong-key"
         assert srv.errors == []
+
+
+def test_a_closed_client_connection_keeps_no_local_port(mgmt):
+    srv, _api = mgmt()
+    with socket.create_connection(("127.0.0.1", srv.port), timeout=5) as sock:
+        linger = sock.getsockopt(socket.SOL_SOCKET, socket.SO_LINGER, 4 if os.name == "nt" else 8)
+    assert linger[0] == 1 and not any(linger[2 if os.name == "nt" else 4:])
+
+
+def test_changes_belong_to_their_session_until_the_publish_ends(mgmt, pki):
+    srv, first = mgmt(task_polls=2)
+    second = Api(srv, pki)
+    first.login()
+    second.login()
+    first.call("add-host", {"name": "h1", "ip-address": "10.9.9.1"})
+    assert first.call("show-host", {"name": "h1"})[0] == 200
+    assert second.call("show-host", {"name": "h1"})[0] == 404
+    status, err = second.call("add-host", {"name": "h1", "ip-address": "10.9.9.2"})
+    assert status == 409 and "locked" in err["message"]
+    second.call("add-host", {"name": "h2", "ip-address": "10.9.9.2"})
+
+    tid = first.call("publish")[1]["task-id"]
+    assert not srv.state.published and second.call("show-host", {"name": "h1"})[0] == 404
+    first.wait(tid)
+    assert srv.state.published and second.call("show-host", {"name": "h1"})[0] == 200
+    assert second.call("discard")[1]["number-of-discarded-changes"] == 1
+    assert srv.find("host", "h1") and not srv.find("host", "h2")
+
+
+def test_a_publish_nobody_waits_for_ends_with_finish_tasks(mgmt):
+    srv, api = mgmt()
+    api.login()
+    api.call("add-host", {"name": "h1", "ip-address": "10.9.9.1"})
+    api.call("publish")
+    srv.finish_tasks()
+    srv.finish_tasks()
+    assert srv.state.publish_count == 1 and srv.find("host", "h1")
+
+
+@pytest.mark.parametrize("scenario, status, ipv4, ipv6", [
+    ("script_fails", "failed", {"LAB-CL-m1": True, "LAB-CL-m2": True}, {"LAB-CL-m1": False, "LAB-CL-m2": False}),
+    ("script_partial", "partially succeeded", {"LAB-CL-m1": True}, {}),
+])
+def test_a_script_can_stop_half_way(mgmt, scenario, status, ipv4, ipv6):
+    srv, api = mgmt(with_cluster=True, scenario=scenario)
+    api.login()
+    script = " && ".join("confp_cli set -p firewall.%s.x.prompt_injection_moderated_content_enable -v true" % v
+                         for v in ("ipv4", "ipv6"))
+    reply = api.call("run-script", {"script-name": "s", "script": script, "targets": ["LAB-CL-m1", "LAB-CL-m2"]})[1]
+    task, _ = api.wait(reply["tasks"][0]["task-id"])
+    assert task["status"] == status and task["task-details"][1]["statusCode"] == "failed"
+    assert (srv.state.moderation, srv.state.moderation_ipv6) == (ipv4, ipv6)

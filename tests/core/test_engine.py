@@ -91,7 +91,8 @@ def mgmt(pki):
 
 
 @pytest.fixture
-def make_session(aiguard_home, pki, provider, lakera_srv):
+def make_session(mgmt, aiguard_home, pki, provider, lakera_srv):
+    # ``mgmt`` first: sessions sign out at the end while their server still answers.
     sessions = []
 
     def make(**kw):
@@ -303,7 +304,7 @@ def test_end_to_end_demo_flow(make_session, mgmt, pki, provider, lakera_srv, aig
 
 @pytest.mark.parametrize("scenario,check,status,blocking", [
     ("https_off", "https_gw", "fail", True),
-    ("autonomous", "tp_mode", "warn", False),
+    ("autonomous", "tp_mode", "fail", True),
     ("old_version", "api_version", "fail", True),
 ])
 def test_session_preflight_scenarios(make_session, mgmt, pki, scenario, check, status, blocking):
@@ -315,14 +316,13 @@ def test_session_preflight_scenarios(make_session, mgmt, pki, scenario, check, s
     assert c.status == status and c.blocking is blocking
     assert session.preflight is report
     if scenario == "https_off":
-        assert c.fixable == "https-inspection" and report.fixable() == ["https-inspection"]
-        assert c.fix[0] == "aiguard fix https-inspection  (asks for approval)"
+        assert c.fixable is None and report.fixable() == []
         assert not report.ok
         with pytest.raises(AiguardError) as ei:     # no outbound CA yet: the fix stops early
             session.build_https_plan()
         assert "outbound inspection certificate" in ei.value.what.lower()
     if scenario == "autonomous":
-        assert report.ok
+        assert not report.ok
     if scenario == "old_version":
         assert "This server reports API 2 (R82)" in c.detail
         assert report.check("ai_support").status == "fail"
@@ -1143,7 +1143,7 @@ def test_errors_carry_machine_readable_actions(make_session, mgmt, pki):
     with pytest.raises(AiguardError) as ei:
         session.build_https_plan()
     assert ei.value.code == "plan.no_outbound_ca"
-    assert [a["id"] for a in ei.value.details["action"]] == ["https-inspection", "outbound-ca"]
+    assert "action" not in ei.value.details     # no button can help before the CA exists
     with pytest.raises(AiguardError) as ei:
         session.outbound_ca()
     assert ei.value.code == "plan.no_outbound_ca"
@@ -1468,3 +1468,34 @@ def test_the_progress_of_a_scene_says_blocked_only_with_proof(make_session):
     assert web_form(session._progress_text(proven)) == "Blocked, as expected"
     assert "Nothing proves a block" in web_form(session._progress_text(bare))
     assert str(session._progress_text(bare)) == "BLOCKED (as expected)"
+
+
+def test_status_lists_every_open_point_and_says_who_works_on_one(make_session, mgmt, pki):
+    srv = mgmt(server_type="MDS", domains=("Corp-EMEA", "Lab"))
+    session = make_session()
+    session.connect("127.0.0.1", port=srv.port, api_key=mgmt_key(), ca_file=pki.ca_pem_path,
+                    domain="Lab")
+    add = session.state.add_rollback
+    first = add({"server": "127.0.0.1", "domain": "Lab", "status": "installed", "objects": []})
+    other = add({"server": "127.0.0.1", "domain": "Corp-EMEA", "status": "installed", "objects": []})
+    for _ in range(12):
+        add({"server": "127.0.0.1", "domain": "Lab", "status": "rolled-back", "objects": []})
+    session.state.hold(first, {"doing": "apply", "by": "the command line"})
+    status = session.status()
+    points = {p["id"]: p for p in status["rollbacks"]}
+    assert len(points) == 12 and status["rollbacks_hidden"] == 2
+    assert points[first]["in_use"]["by"] == "the command line"
+    assert "started by the command line" in points[first]["blocked"]
+    assert points[other]["other_domain"] and "Made in domain Corp-EMEA" in points[other]["blocked"]
+    session.state.release(first)
+    point = next(p for p in session.status()["rollbacks"] if p["id"] == first)
+    assert point["in_use"] is None and point["blocked"] is None
+
+
+def test_the_latest_point_is_found_under_another_address(make_session, mgmt, pki):
+    srv = mgmt()
+    session = make_session()
+    rid = apply_demo(session, srv, pki).rollback_id
+    later = make_session()
+    later.connect("localhost", port=srv.port, api_key=mgmt_key(), ca_file=pki.ca_pem_path)
+    assert later.latest_rollback()["id"] == rid

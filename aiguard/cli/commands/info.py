@@ -12,6 +12,7 @@ from ... import envdefaults as _envdefaults
 from ... import paths as _paths
 from ... import runlog as _runlog
 from ...errors import AiguardError
+from ...state import FINISHED_POINTS_SHOWN, open_and_recent, shown_status
 from ..exitcodes import EXIT_OK
 from ..helpers import _preview
 from ..run import _Run
@@ -166,10 +167,14 @@ def cmd_status(run: _Run) -> int:
         run.p()
         run.p("  %s  %s" % (run.bold("Rollback points"), run.dim("newest last; undo: aiguard "
                                                                  "rollback ID")))
-        for point in points[-8:]:
+        shown, hidden = open_and_recent(points, FINISHED_POINTS_SHOWN)
+        if hidden:
+            run.p("    %s" % run.dim("%d finished rollback point%s not shown"
+                                     % (hidden, "" if hidden == 1 else "s")))
+        for point in shown:
             run.p("    %s  %s  %s  %s" % (run.bold(str(point.get("id"))),
                                           str(point.get("created_at") or "")[:19],
-                                          str(point.get("status") or "").ljust(12),
+                                          shown_status(point, bool(run.state.user_of(point))).ljust(12),
                                           point.get("summary") or ""))
     for path in run.state.damaged_files():
         run.line("warn", "Damaged state file", str(path),

@@ -13,7 +13,7 @@ from ..context import GatewayContext
 from ..errors import BadInput
 from ..guards import log_path_of
 from ..jobs import Job, JobFailure, error_dict, now_iso, result_error
-from ..webtext import web_text
+from ..webtext import person_text, web_text
 
 DEMO_TEMPLATE = "ai-agent-security"
 
@@ -99,6 +99,7 @@ class ApplyRun(object):
                            consent=self.consent["text"], checkbox=self.consent["checkbox"],
                            **self.who)
         self._verify(job)
+        self.sess.used_by = person_text(self.who)
         self.entry.change_starts()
         res = self.sess.apply(self.plan_id, progress_cb=job.progress_cb)
         out = dict(res.to_dict(), approved_by=self.who.get("approved_by"),

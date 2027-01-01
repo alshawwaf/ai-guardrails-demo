@@ -68,7 +68,8 @@ def mgmt(pki):
 
 
 @pytest.fixture
-def make_session(aiguard_home, pki, provider, monkeypatch):
+def make_session(mgmt, aiguard_home, pki, provider, monkeypatch):
+    # ``mgmt`` first: sessions sign out at the end while their server still answers.
     monkeypatch.delenv(LOCAL_IP_ENV, raising=False)
     made = []
 

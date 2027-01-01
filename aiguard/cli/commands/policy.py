@@ -133,9 +133,8 @@ def cmd_rollback(run: _Run) -> int:
     rid = run.arg("rollback_id")
     server = info.get("server") or run.arg("server") or run.state.last().get("server")
     install = not run.arg("no_install")
-    domain = s.client.domain if s.client is not None else info.get("domain")
     point = (run.state.get_rollback(rid) if rid else
-             run.state.latest_rollback(server=server, domain=domain, install=install))
+             s.latest_rollback(install=install) if s.client is not None else None)
     if point is None:
         raise PlanError(
             ("Rollback point %s was not found" % rid) if rid else
@@ -175,7 +174,9 @@ def cmd_rollback(run: _Run) -> int:
     run.p()
     run.line("ok" if res.complete else "warn", "Rolled back" if res.complete else
              "Partly rolled back", str(point.get("id")), res.message or "")
-    return EXIT_OK
+    left = (run.state.get_rollback(point.get("id")) or {}).get("objects")
+    # With --no-install the user knows that the installation is still to do.
+    return EXIT_OK if res.complete or (not install and not left) else EXIT_MISMATCH
 
 
 def cmd_fix(run: _Run) -> int:

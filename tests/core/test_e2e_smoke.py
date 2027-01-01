@@ -12,7 +12,7 @@ against a CA generated at test time:
     ``aiguard demo --scene injection --no-pause`` with gateway logs to match.
 (b) The web console: the Flask test client through the Gateway Mode JSON API (connect,
     preflight job, AI key, plan, apply job, scene job, log, report, rollback, disconnect).
-(c) The 2026-09-30 lab case (``partial_install_failed``: the last install failed on Access
+(c) A case from a lab (``partial_install_failed``: the last install failed on Access
     Control with the sk116272 data-type error while Threat Prevention installed): the
     ``last_install`` preflight check in the CLI (``setup`` and before ``demo`` runs) and in
     the web console's preflight job, with the server's message verbatim.

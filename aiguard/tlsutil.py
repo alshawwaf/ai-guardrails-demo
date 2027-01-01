@@ -406,7 +406,7 @@ def trust_error(e: BaseException, host: str, purpose: str, *, port: Optional[int
         what, why, fix, state = _management_text(category, host, port, target, ca_file,
                                                  server_name)
     else:
-        what, why, fix, state = _provider_text(category, host, port, target, ca_file)
+        what, why, fix, state = _provider_text(category, host, port, ca_file)
         # An unknown issuer means "probably inspected"; without a CA list it means nothing.
         details["inspected"] = (True if category == "untrusted" and system_ca_available()
                                 else None)
@@ -525,7 +525,7 @@ def _management_text(category: str, host: str, port: int, target: str,
     return what, why, fix, state
 
 
-def _provider_text(category: str, host: str, port: int, target: str,
+def _provider_text(category: str, host: str, port: int,
                    ca_file: Optional[str]) -> Tuple[str, str, List[str], str]:
     state = "The request was not sent."
     deploy_text = ("Deploy the gateway's outbound CA to {host}: SmartConsole > Gateway > HTTPS "

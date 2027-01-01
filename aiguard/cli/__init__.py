@@ -8,7 +8,8 @@ exit code   meaning
 ==========  =====================================================================
 0           ok (also: the user cancelled before anything was written)
 1           expectation mismatch (a demo prompt did not do what we expected, or the
-            enforcement check after setup did not block the test prompt)
+            enforcement check after setup did not block the test prompt), or a rollback
+            that is not finished (an object is still in use; run it again)
 2           blocking preflight result / not supported (also: usage errors)
 3           an :class:`~aiguard.errors.AiguardError` (rendered as the five-field
             block: What failed / Server said / Why / Fix / State + Details)

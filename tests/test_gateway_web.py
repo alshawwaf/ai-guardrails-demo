@@ -794,7 +794,7 @@ def test_fix_steps_are_shown_in_the_consoles_words():
     fixes = []
     for cat in ("ip_mismatch", "hostname_mismatch", "untrusted", "expired", "strict"):
         fixes += tlsutil._management_text(cat, "10.1.1.1", 443, "10.1.1.1", None, None)[2]
-        fixes += tlsutil._provider_text(cat, "api.openai.com", 443, "api.openai.com", None)[2]
+        fixes += tlsutil._provider_text(cat, "api.openai.com", 443, None)[2]
     fixes += pf.TRUST_CA_FIX + pf.HTTPS_FIX("GW") + pf.MGMT_UPGRADE_FIX + [pf.nat_hint("10.0.0.5")]
     shown = web_fix(fixes)
     assert [t for t in shown if _CLI_WORDING.search(t)] == []
@@ -953,7 +953,7 @@ def test_store_caps_sessions_per_user_and_bounds_history(monkeypatch, tmp_path):
     assert st.create(("other", "browser-%016d" % 9)) is not None and st.count() == 3
     for i in range(10):
         st.remember_error(("x", "browser-%016d" % i), {"what": "e"})
-    assert st.history_count() == 3
+    assert len(st._history) == 3
     assert e4 is st.get(("admin", "browser-%016d" % 4))
 
 
@@ -1051,9 +1051,9 @@ def test_job_registry_wait_all():
     reg = JobRegistry()
     gate = threading.Event()
     reg.start("x", "o1", lambda j: (time.sleep(0.2), {"ok": 1})[1])
-    assert reg.wait_all(5) is True and not reg.any_running()
+    assert reg.wait_all(5) is True
     reg.start("x", "o2", lambda j: (gate.wait(5), {"ok": 1})[1])
-    assert reg.wait_all(0.2) is False and reg.any_running()
+    assert reg.wait_all(0.2) is False and reg.running("o2") is not None
     gate.set()
     assert reg.wait_all(5) is True
 
@@ -1448,7 +1448,7 @@ def test_reaper_keeps_management_sessions_alive(monkeypatch, tmp_path):
 
 def test_https_fix_is_reverified_and_applied(logged_in_client, clean_store, engine_factory,
                                              mgmt, pki):
-    # without an outbound CA the fix is refused, with buttons instead of CLI commands
+    # without an outbound CA the fix is refused; no button can help before the CA exists
     srv0 = mgmt(scenario="https_off")
     c = Recorder(logged_in_client)
     _connect(c, srv0, pki)
@@ -1456,7 +1456,7 @@ def test_https_fix_is_reverified_and_applied(logged_in_client, clean_store, engi
     resp = c.post("/gateway/api/plan", {"template": "https-inspection"})
     err = resp.get_json()["error"]
     assert resp.status_code == 400 and err["code"] == "plan.no_outbound_ca"
-    assert {a["id"] for a in err["actions"]} >= {"https_fix", "outbound_ca"}
+    assert err["actions"] == []
     assert not any("aiguard " in f for f in err["fix"])
     assert c.post("/gateway/api/disconnect").status_code == 200
 
@@ -1938,7 +1938,8 @@ def test_consent_names_scripts_and_manual_steps():
         {"kind": "add", "action": "add"}, {"kind": "add", "action": "none"},
         {"kind": "script", "action": "script"}, {"kind": "manual", "action": "manual"}]})
     text = " ".join(consent["text"])
-    assert consent["changes"] == 1 and "1 change in policy package Std on mgmt is" in text
+    assert consent["changes"] == 1 and text.startswith(
+        "1 change on the management server mgmt is published.")
     assert "1 script runs on gateway GW." in text and "1 step must be done by hand" in text
 
 
@@ -2230,6 +2231,40 @@ def test_web_wording_says_server_and_keeps_quoted_names():
     assert out["why"] == "The user 'aiguard' and AI Guard itself"
 
 
+def _ids(node):
+    return {id(part) for part in ast.walk(node)}
+
+
+def _hidden_and_steps(tree):
+    """The ids of the strings the console does not show, and of those that are a fix step."""
+    hidden, steps = set(), set()
+    for node in ast.walk(tree):
+        called = getattr(node.func, "id", "") if isinstance(node, ast.Call) else ""
+        if isinstance(node, ast.Expr):
+            hidden.add(id(node.value))
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and key.value == "cli":
+                    hidden |= _ids(value)
+        elif called == "action":
+            hidden.add(id(node.args[2]))                    # preflight.action(id, label, cli)
+        elif called == "Step":
+            web = [k.value for k in node.keywords if k.arg == "web"]
+            if web:
+                hidden |= _ids(node.args[0])
+            steps = steps.union(*(_ids(part) for part in web or node.args))
+    return hidden, steps
+
+
+def _template_texts(path):
+    for step in json.loads(path.read_text(encoding="utf-8"))["steps"]:
+        where = "%s:%s" % (path.name, step["id"])
+        for text in [step.get("describe") or ""] + step.get("manual_steps", []):
+            yield where, text, False
+        for item in step.get("conflict_fix", []):
+            yield where, item if isinstance(item, str) else item["web"], True
+
+
 def _engine_texts():
     """(where, text, is_step) of every sentence in the engine that the console can show:
     string literals except docstrings, the ``cli`` command of an action and the command
@@ -2240,31 +2275,13 @@ def _engine_texts():
         if path.relative_to(root).parts[0] in ("cli", "__main__.py", "report.py"):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        skip, steps = set(), set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Expr):
-                skip.add(id(node.value))
-            elif isinstance(node, ast.Dict):
-                skip.update(id(part) for key, value in zip(node.keys, node.values)
-                            if isinstance(key, ast.Constant) and key.value == "cli"
-                            for part in ast.walk(value))
-            elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "action":
-                skip.add(id(node.args[2]))                  # preflight.action(id, label, cli)
-            elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "Step":
-                web = [k.value for k in node.keywords if k.arg == "web"]
-                skip.update(id(part) for part in ast.walk(node.args[0]) if web)
-                steps.update(id(part) for root in (web or node.args) for part in ast.walk(root))
+        hidden, steps = _hidden_and_steps(tree)
         for node in ast.walk(tree):
             if (isinstance(node, ast.Constant) and isinstance(node.value, str)
-                    and " " in node.value and id(node) not in skip):
+                    and " " in node.value and id(node) not in hidden):
                 yield "%s:%d" % (path.name, node.lineno), node.value, id(node) in steps
-    for path in sorted((REPO / "aiguard" / "templates").glob("*.json")):
-        for step in json.loads(path.read_text(encoding="utf-8"))["steps"]:
-            for item in [step.get("describe") or ""] + step.get("manual_steps", []):
-                yield "%s:%s" % (path.name, step["id"]), item, False
-            for item in step.get("conflict_fix", []):
-                text = item if isinstance(item, str) else item["web"]
-                yield "%s:%s" % (path.name, step["id"]), text, True
+    for path in sorted((root / "templates").glob("*.json")):
+        yield from _template_texts(path)
 
 
 def test_no_engine_text_reaches_the_web_with_cli_wording():
@@ -2299,3 +2316,52 @@ def test_a_name_conflict_reads_well_on_the_web(logged_in_client, clean_store, en
     assert err["code"] == "plan.name_conflict"
     assert err["fix"] == ['Choose another "Threat profile name" on Configure',
                           "Or rename the existing profile AIGuard-Demo in SmartConsole"]
+
+
+def test_a_request_that_is_too_large_is_refused(logged_in_client, clean_store):
+    from gateway_mode.guards import MAX_BODY_BYTES
+
+    resp = logged_in_client.post("/gateway/api/plan", json={"rule_name": "x" * MAX_BODY_BYTES})
+    assert resp.status_code == 413 and resp.get_json()["error"]["code"] == "web.too_large"
+
+
+def test_discard_removes_the_waiting_changes(logged_in_client, clean_store, engine_factory, mgmt, pki):
+    srv = mgmt()
+    c = Recorder(logged_in_client)
+    _connect(c, srv, pki)
+    engine_factory[-1].client.call("add-host", {"name": "waiting", "ip-address": "10.9.9.9"})
+    assert srv.state.changes == 1
+    body = c.post("/gateway/api/discard").get_json()
+    assert body["discarded"] is True and body["status"]["connected"] is True
+    assert srv.state.changes == 0 and srv.find("host", "waiting") is None
+    assert c.post("/gateway/api/discard").status_code == 200        # nothing waits: no error
+    assert c.post("/gateway/api/disconnect").status_code == 200
+
+
+def test_sessions_are_kept_alive_when_the_sweep_fails(tmp_path, monkeypatch, caplog):
+    import threading
+
+    from gateway_mode.context import GatewayContext
+
+    ctx = GatewayContext(home=tmp_path, ca_dir=tmp_path / "ca")
+    kept = threading.Event()
+    calls = []
+
+    def broken():
+        calls.append(1)
+        raise OSError("disk")
+
+    monkeypatch.setattr(ctx.store, "sweep", broken)
+    monkeypatch.setattr(ctx.store, "keepalive_all", lambda: len(calls) > 2 and kept.set())
+    with caplog.at_level("WARNING", logger="gateway_mode"):
+        ctx.start_reaper(interval=0.01)
+        assert kept.wait(5)
+        ctx.shutdown(wait=0)
+    assert [r.getMessage() for r in caplog.records].count("the sweep of the sessions failed") == 1
+
+
+def test_the_console_says_who_works_on_a_point():
+    from gateway_mode.webtext import person_text
+
+    assert person_text({"approver": "Sam"}) == "Sam in the web console"
+    assert person_text({}) == "the web console"

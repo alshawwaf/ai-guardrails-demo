@@ -34,7 +34,7 @@ import socket
 import ssl
 import threading
 import time
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple, Union
 from urllib.parse import urlsplit
 
 from . import __version__
@@ -920,6 +920,7 @@ class MgmtClient(object):
         self.auth: Optional[str] = None
         self.login_ms: Optional[int] = None
         self.last_call_at: Optional[float] = None
+        self.gateway_uids: FrozenSet[str] = frozenset()     # of the gateways found so far
         self.session_expired: bool = False   # the server dropped the session (see _call)
         self.requested_session_timeout: Optional[int] = REQUESTED_SESSION_TIMEOUT
 
@@ -1801,12 +1802,16 @@ class MgmtClient(object):
             self.log.info("mgmt", "task %s finished" % what, status=overall, messages=texts)
         return result
 
-    def publish(self, progress_cb: Optional[Callable[[int, str, str], None]] = None) -> Dict[str, Any]:
-        """``publish`` -> task-id -> :meth:`wait_task` (what="publish")."""
+    def publish(self, progress_cb: Optional[Callable[[int, str, str], None]] = None,
+                on_submit: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
+        """``publish`` -> task-id -> :meth:`wait_task` (what="publish"). ``on_submit`` gets the
+        task id as soon as the server has accepted the publish."""
         data = self.call("publish", {})
         tid = data.get("task-id")
         if not tid:
             return data
+        if on_submit is not None:
+            on_submit(str(tid))
         try:
             return self.wait_task(
                 tid, what="publish", progress_cb=progress_cb, command="publish",

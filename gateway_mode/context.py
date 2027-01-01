@@ -313,16 +313,21 @@ class GatewayContext(object):
         if self._reaper is not None:
             return
 
+        # The Management API ends idle sessions after its timeout (10 minutes by default); the
+        # console keeps them for its own idle time instead.
+        work = (("claim", self.retry_claim), ("sweep", self.store.sweep),
+                ("keepalive", self.store.keepalive_all))
+        reported = set()
+
         def loop() -> None:
             while not self._stop.wait(interval):
-                try:
-                    self.retry_claim()
-                    self.store.sweep()
-                    # The Management API ends idle sessions after its timeout (10 minutes
-                    # by default); the console keeps them for its own idle time instead.
-                    self.store.keepalive_all()
-                except Exception:  # noqa: BLE001 - keep sweeping
-                    pass
+                for name, step in work:     # one that fails does not keep the others from running
+                    try:
+                        step()
+                    except Exception as exc:  # noqa: BLE001 - keep sweeping
+                        if (name, type(exc)) not in reported:
+                            reported.add((name, type(exc)))
+                            _LOG.warning("the %s of the sessions failed", name, exc_info=exc)
 
         self._reaper = threading.Thread(target=loop, name="aiguard-web-reaper", daemon=True)
         self._reaper.start()
