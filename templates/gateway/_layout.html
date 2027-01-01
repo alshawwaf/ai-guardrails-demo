@@ -2,47 +2,27 @@
 {% block title %}Gateway Mode{% endblock %}
 {% block page %}gateway{% endblock %}
 {% block head_styles %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/legacy/legacy.css') }}" />
 <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/gateway.css') }}" />
 {% endblock %}
 {% block content %}
-{#- Gateway Mode shell: step sidebar + page body. No secret is ever rendered here;
-    dynamic values are filled by static/js/pages/gateway.js with textContent. -#}
-<div class="gateway-page" data-step="{{ gw_step }}"
-     data-api="{{ url_for('gateway.index') }}api/"
-     data-login="{{ url_for('auth.login') }}"
-     data-idle-minutes="{{ gw_idle_minutes }}">
-  <aside class="gw-side" aria-label="Gateway Mode">
-    <div class="gw-brand">
-      <span class="gw-brand-title">AI Guard Demo Kit</span>
-      <span class="gw-brand-sub">Check Point AI Agent Security</span>
-    </div>
-    <nav class="gw-steps" aria-label="Demo steps">
+{#- The frame of the six steps. No secret is ever rendered here. js/pages/gateway.js fills the
+    elements with data-gw. -#}
+<div class="gateway-page" data-step="{{ gw_step }}" data-api="{{ url_for('gateway.index') }}api/">
+  <nav class="gw-rail" aria-label="Gateway Mode steps">
+    <ol class="gw-rail__list">
       {% for id, title in gw_steps %}
-      <a href="{{ url_for('gateway.' ~ id) }}"
-         class="gw-step{% if id == gw_step %} current{% endif %}"
-         data-step-link="{{ id }}"{% if id == gw_step %} aria-current="page"{% endif %}>
-        <span class="gw-step-no" aria-hidden="true">{{ loop.index }}</span>
-        <span class="gw-step-name">{{ title }}</span>
-        <span class="gw-step-state" data-step-state="{{ id }}"></span>
-      </a>
+      <li class="gw-rail__item">
+        <a class="gw-rail__link" href="{{ url_for('gateway.' ~ id) }}" data-step-link="{{ id }}"{% if id == gw_step %} aria-current="step"{% endif %}>
+          <span class="gw-rail__no" aria-hidden="true">{{ loop.index }}</span>
+          <span>{{ title }}<span class="sr-only" data-step-state></span></span>
+        </a>
+      </li>
       {% endfor %}
-    </nav>
-    <div class="gw-side-box" data-gw="side-conn">
-      <span class="gw-eyebrow">Connection</span>
-      <span class="gw-side-value" data-gw="side-conn-text">Not connected</span>
-    </div>
-    <div class="gw-side-box">
-      <span class="gw-eyebrow">Log file</span>
-      <span class="gw-mono gw-side-value gw-break" data-gw="log-path">Created when you connect</span>
-      <a href="{{ url_for('gateway.diagnostics') }}" class="gw-side-link">Open log</a>
-    </div>
-  </aside>
-  <section class="gw-main">
-    <noscript>
-      <div class="gw-card gw-callout warn">Gateway Mode needs JavaScript enabled in this browser.</div>
-    </noscript>
-    {% block gw_main %}{% endblock %}
-  </section>
+    </ol>
+    <p class="gw-rail__where small muted" data-gw="where">Not connected</p>
+  </nav>
+  <noscript><p class="card">Gateway Mode needs JavaScript. Turn it on in this browser, then reload the page.</p></noscript>
+  <div data-gw="page-notices" class="stack stack--tight gw-notices"></div>
+  {% block gw_main %}{% endblock %}
 </div>
 {% endblock %}

@@ -434,7 +434,7 @@ def test_web_console_flow(request, mgmt, pki, provider, lakera_srv, monkeypatch,
 
         # undo, then disconnect
         resp = c.post("/gateway/api/rollback", {"rollback_id": applied["rollback_id"],
-                                                       "acknowledge": True})
+                                                "acknowledge": True})
         assert resp.status_code == 202
         job = c.wait_job(resp.get_json()["job"]["id"])
         assert job["status"] == "done", job["error"]

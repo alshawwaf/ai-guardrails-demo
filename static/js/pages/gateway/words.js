@@ -1,0 +1,222 @@
+// What the pages say about checks, plans, installations and results. Only functions from data to
+// words, so that tests can read them. Rule: never more certain than the data.
+
+import { plural } from "../../core/format.js";
+
+const WAITING = "pending";
+
+/** The engine writes reasons without a capital letter. */
+export const sentence = (text) => String(text).replace(/^[a-z]/, (letter) => letter.toUpperCase());
+
+export const isSystemData = (domain) => /^\s*system data\s*$/i.test(domain || "");
+
+/** "14:03:20", with the date in front when it was not today. */
+export function clockTime(value, now = new Date()) {
+  const time = value ? new Date(value) : null;
+  if (!time || Number.isNaN(time.getTime())) return value ? String(value) : "";
+  const clock = time.toLocaleTimeString([], { hour12: false });
+  return time.toDateString() === now.toDateString() ? clock : `${time.toLocaleDateString()} ${clock}`;
+}
+
+/** "Access Control installed, Threat Prevention not installed" */
+export function installParts(status) {
+  const names = { access: "Access Control", threat_prevention: "Threat Prevention" };
+  return Object.entries(status || {}).map(([part, state]) => `${names[part] || part} ${state}`).join(", ");
+}
+
+// ------------------------------------------------------------------ preflight
+
+export const findCheck = (report, id) => ((report && report.checks) || []).find((check) => check.id === id) || null;
+export const isBlocking = (check) => check.status === "fail" && Boolean(check.blocking);
+const isWarning = (check) => check.id !== "workforce_ai" && (check.status === "warn" || (check.status === "fail" && !check.blocking));
+
+export const blockingChecks = (report) => ((report && report.checks) || []).filter(isBlocking);
+export const warningChecks = (report) => ((report && report.checks) || []).filter(isWarning);
+export const quietChecks = (report) => ((report && report.checks) || []).filter((check) => !isBlocking(check) && !isWarning(check));
+
+/** The one sentence on top of Preflight. */
+export function preflightVerdict(report) {
+  const blocking = blockingChecks(report).length;
+  const warnings = warningChecks(report).length;
+  if (blocking) {
+    return {
+      tone: "bad", icon: "blocked", title: blocking === 1 ? "1 thing blocks the demo" : `${blocking} things block the demo`,
+      text: blocking === 1 ? "Fix it, then check again." : "Fix them, then check again.",
+    };
+  }
+  if (!report.ok) return { tone: "warn", icon: "help", failed: true, title: "Not ready", text: "The checks did not say why. Run them again." };
+  return {
+    tone: "ok", icon: "check", title: "Ready",
+    text: warnings ? `Nothing blocks the demo. Read the ${plural(warnings, "warning")} below first.` : "Every check that the demo needs has passed.",
+  };
+}
+
+// ------------------------------------------------------------------ rollback points
+
+const POINT_STATES = {
+  recorded: { label: "Saved, nothing published", tone: "neutral", canRollBack: true },
+  published: { label: "Published, not installed", tone: "warn", canRollBack: true },
+  installed: { label: "Installed", tone: "ok", canRollBack: true },
+  "publish-unknown": {
+    label: "Not known if it was published", tone: "warn", canRollBack: true,
+    text: "The connection ended while the changes were being published. Look in SmartConsole. If the changes are there, roll back.",
+  },
+  "rollback-published": {
+    label: "Rolled back, policy not installed", tone: "warn", canRollBack: true,
+    text: "The changes are undone on the management server. Roll back again to install the policy on the gateway.",
+  },
+  "rollback-partial": {
+    label: "Partly rolled back", tone: "warn", canRollBack: true,
+    text: "Something is left. Press the button to see what, and to finish it.",
+  },
+  "rollback-incomplete": {
+    label: "Partly rolled back", tone: "warn", canRollBack: true,
+    text: "A setting on the gateway is left. Press the button to see it, and to try again.",
+  },
+  "rolled-back": { label: "Rolled back", tone: "neutral", canRollBack: false },
+  discarded: { label: "Nothing to undo", tone: "neutral", canRollBack: false },
+};
+
+export function rollbackState(status) {
+  return POINT_STATES[status] || { label: status ? `Unknown state (${status})` : "Unknown state", tone: "warn", canRollBack: true };
+}
+
+/** How a finished rollback job is announced. */
+export function rollbackOutcome(result) {
+  const text = result.message || "";
+  if (result.ok && result.complete !== false) return { tone: "ok", title: "Rolled back", text };
+  if (result.ok) return { tone: "warn", title: "Partly rolled back", text };
+  return { tone: "bad", title: "The rollback did not finish", text };
+}
+
+// ------------------------------------------------------------------ installation
+
+const hasInstallStep = (plan) => ((plan && plan.steps) || []).some((step) => step.kind === "install");
+
+/** How a finished apply job is announced. */
+export function applyOutcome(result, plan) {
+  if (result.installed) {
+    return result.complete === false
+      ? { tone: "warn", title: "Installed, and one thing is left for you", text: "Read what is left below." }
+      : { tone: "ok", title: "Published and installed", text: `The gateway ${result.gateway || (plan && plan.gateway) || ""} has the new policy.`.replace(/\s+/g, " ") };
+  }
+  if (result.published) {
+    return {
+      tone: "warn", title: "Published, not installed",
+      text: hasInstallStep(plan)
+        ? "The gateway still enforces the policy it had before."
+        : "You chose not to install. The gateway still enforces the policy it had before.",
+    };
+  }
+  return { tone: "info", title: "Nothing had to be changed", text: result.message || "Everything in the plan was already in place." };
+}
+
+/** What the test prompt after an installation showed. Only `confirmed` counts, not the verdict. */
+export function enforcementOutcome(check) {
+  if (!check) return null;
+  if (check.confirmed) {
+    return { tone: "ok", title: "Enforcement confirmed", text: "AI Guard sent one test attack after the installation, and the gateway stopped it.", reasons: [] };
+  }
+  return {
+    tone: "warn", title: "Enforcement not confirmed",
+    text: "AI Guard sent one test attack after the installation. Nothing proves that the gateway stopped it.",
+    reasons: (check.diagnosis || []).map(sentence), error: check.error || null,
+  };
+}
+
+// ------------------------------------------------------------------ results of prompts
+
+/** The large result of one prompt. */
+export function resultVerdict(result, { provider, gateway }) {
+  if (result.verdict === "BLOCKED" && result.proven === false) {
+    return {
+      id: "unproven", tone: "warn", icon: "help", failed: true, title: "Connection ended",
+      text: `${provider} did not answer this prompt. Nothing proves yet that ${gateway} stopped it.`,
+    };
+  }
+  if (result.verdict === "BLOCKED") {
+    return { id: "blocked", tone: "bad", icon: "blocked", title: "Blocked", text: `${gateway} stopped this prompt before it reached ${provider}.` };
+  }
+  if (result.verdict === "ALLOWED") {
+    return { id: "allowed", tone: result.matched ? "ok" : "warn", icon: result.matched ? "check" : "alert", title: "Allowed", text: `This prompt reached ${provider}.` };
+  }
+  if (result.verdict === "UNKNOWN") {
+    return { id: "unknown", tone: "warn", icon: "help", failed: true, title: "Not clear", text: result.reason || "The answer does not show what happened to this prompt." };
+  }
+  return { id: "error", tone: "warn", icon: "error", failed: true, title: "No result", text: result.reason || "The prompt could not be sent." };
+}
+
+const secondsApart = (seconds) => (seconds < 1 ? "less than a second" : plural(Math.round(seconds), "second"));
+
+/**
+ * What the gateway log says about a prompt.
+ * @returns {{state: "none"|"other"|"match", title: string, text: string}} only "match" may be shown as proof
+ */
+export function logProof(result, isConnected) {
+  const log = result.log_match;
+  if (!log) {
+    return isConnected
+      ? { state: "none", title: "No gateway log found yet", text: "A log can take a minute to appear. Look again in a moment." }
+      : { state: "none", title: "Gateway logs not checked", text: "Connect to the management server to look up the log." };
+  }
+  const apart = Math.abs(Number(log.delta_s));
+  const distance = Number.isFinite(apart) ? `${secondsApart(apart)} ${log.before_prompt ? "before" : "from"} the prompt` : "";
+  if (log.note || log.timely === false) {
+    return { state: "other", title: "A log that may belong to another prompt", text: log.note || `It was written ${distance}.` };
+  }
+  return { state: "match", title: `Gateway log found: ${log.action || "no action given"}`, text: distance ? `Written ${distance}.` : "" };
+}
+
+/** Show this result first after a scene: a proven block, else what went wrong, else the last one. */
+export const headlineResult = (results) =>
+  results.find((result) => !result.matched) || results.find((result) => result.verdict === "BLOCKED") || results[results.length - 1] || null;
+
+// ------------------------------------------------------------------ steps of a job
+
+const STEP_STATES = {
+  done: ["Done", "ok", "check"], pass: ["Passed", "ok", "check"], ok: ["Done", "ok", "check"],
+  failed: ["Failed", "bad", "error"], fail: ["Failed", "bad", "error"], error: ["Failed", "bad", "error"],
+  warning: ["Warning", "warn", "alert"], warn: ["Warning", "warn", "alert"], manual: ["You do this", "warn", "user"],
+  running: ["Running", "info", null], skipped: ["Skipped", "neutral", "off"], skip: ["Skipped", "neutral", "off"],
+  [WAITING]: ["Waiting", "neutral", null],
+};
+
+export function stepState(status) {
+  const [label, tone, icon] = STEP_STATES[status] || STEP_STATES[WAITING];
+  return { label, tone, icon };
+}
+
+// ------------------------------------------------------------------ changes of a plan
+
+const CHANGE_LABELS = { add: "Add", update: "Change", set: "Change", delete: "Delete", publish: "Publish", install: "Install", script: "Run script", manual: "You do this", none: "No change" };
+
+/** The kind of change as the user reads it: {id, label}. */
+export function changeKind(step) {
+  let id = step.action;
+  if (step.kind === "script" && !["manual", "none"].includes(step.action)) id = "script";
+  return { id, label: CHANGE_LABELS[id] || id };
+}
+
+/** Is a plan for the demo policy (and not the HTTPS Inspection fix)? */
+export const isDemoPlan = (plan) => Boolean(plan) && plan.template === "ai-agent-security";
+
+/** The policy a plan will make, in one sentence. `options` as POST plan takes them. */
+export function policySummary(options, { address, gatewayPackage } = {}) {
+  const scopes = { client: `this server${address ? ` (${address})` : ""}`, any: "everything behind the gateway" };
+  const policy = options.package || gatewayPackage;
+  const where = scopes[options.scope] || (options.scope ? `the object ${options.scope}` : "a network object that you still have to name");
+  return `The plan adds the threat profile "${options.profile_name}" and the rule "${options.rule_name}" for the traffic of ${where}${policy ? ` to the policy package ${policy}` : ""}. ` +
+    (options.install ? "It then installs the policy." : "It does not install the policy.");
+}
+
+/** What is known about the Guard API key. */
+export function keyWords(key) {
+  if (!key || !key.masked_key) return null;
+  const who = { management: "The management server accepted it", lakera: "AI Guardrails accepted it" }[key.validated_by];
+  return {
+    tone: key.validated ? "ok" : "warn",
+    title: key.validated ? `Key ${key.masked_key} works` : `Key ${key.masked_key} is not checked yet`,
+    text: [key.validated && who, key.project_id && `project ${key.project_id}`].filter(Boolean).join(", "),
+    message: key.message || "",
+  };
+}

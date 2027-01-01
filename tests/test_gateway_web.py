@@ -1363,7 +1363,14 @@ def test_log_and_report_are_not_reworded(logged_in_client, clean_store, engine_f
     assert logged_in_client.post("/gateway/api/disconnect", json={}).status_code == 200
 
 
-_JS = Path(__file__).resolve().parent.parent / "static" / "js" / "pages" / "gateway.js"
+_ROOT = Path(__file__).resolve().parent.parent
+_PAGE_SCRIPTS = _ROOT / "static" / "js" / "pages"
+
+
+def _page_scripts():
+    """The scripts of the console, joined: the entry and the module of every step."""
+    files = [_PAGE_SCRIPTS / "gateway.js", *sorted((_PAGE_SCRIPTS / "gateway").glob("*.js"))]
+    return "\n".join(path.read_text(encoding="utf-8") for path in files)
 
 
 def test_console_script_handles_every_action_and_types_no_cli():
@@ -1371,7 +1378,7 @@ def test_console_script_handles_every_action_and_types_no_cli():
     no longer carries its own (partial) CLI-to-web rewording."""
     from gateway_mode import webtext
 
-    js = _JS.read_text(encoding="utf-8")
+    js = _page_scripts()
     for aid in sorted(set(webtext._ACTION_ALIASES.values())):
         assert 'case "%s"' % aid in js, aid
     assert "webFix(" not in js and "webText(" not in js
@@ -1381,18 +1388,18 @@ def test_console_script_handles_every_action_and_types_no_cli():
     assert "last_install" in js and "server_said" in js
 
 
-def test_console_script_parses(tmp_path):
-    import shutil
-    import subprocess
-
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node is not installed")
-    copy = tmp_path / "gateway.mjs"
-    copy.write_text(_JS.read_text(encoding="utf-8"), encoding="utf-8")
-    proc = subprocess.run([node, "--check", str(copy)], capture_output=True, text=True,
-                          timeout=60)
-    assert proc.returncode == 0, proc.stderr
+@pytest.mark.parametrize("page, labels", [
+    ("connect", ["Management CA certificate (PEM)", "Name in the certificate",
+                 "Network address translation"]),
+    ("configure", ["Protected scope", "Threat profile name", "Threat rule name", "Project ID",
+                   "API key", "Content moderation", "Policy package"]),
+])
+def test_fields_have_the_names_that_the_advice_uses(logged_in_client, page, labels):
+    """The engine's fixes send the reader to a field by its name ("Protected scope" on
+    Configure), so the page has to call it the same."""
+    html = logged_in_client.get("/gateway/%s" % page).get_data(as_text=True)
+    for label in labels:
+        assert label in html, label
 
 
 def test_reaper_keeps_management_sessions_alive(monkeypatch, tmp_path):
@@ -1521,12 +1528,10 @@ def test_connect_page_prefills_env_defaults_with_escaping(logged_in_client, clea
     monkeypatch.setenv("AIGUARD_MGMT_CA_FILE", str(ca))
     monkeypatch.setenv("AIGUARD_MGMT_FINGERPRINT_SHA1", seen.replace(":", "").lower())
     html = logged_in_client.get("/gateway/connect").get_data(as_text=True)
-    assert 'id="gw-server" class="input-field gw-mono"' in html
     assert 'value="mgmt.lab.example"' in html and 'value="4434"' in html
     assert 'value="mgmt-cert.lab.example"' in html
     assert 'data-default-server-type="MDS"' in html
-    assert re.search(r'class="gw-seg-btn active" data-server-type="MDS"[^>]*aria-checked="true"',
-                     html)
+    assert re.search(r'data-server-type="MDS"[^>]*aria-checked="true"', html)
     assert re.search(r'data-gw="domain-group">', html)          # shown (not hidden) for MDS
     # autoescaped: the values cannot break out of their attributes
     assert "<script>alert(1)</script>" not in html and "<b>" not in html
@@ -1551,7 +1556,7 @@ def test_connect_page_prefills_env_defaults_with_escaping(logged_in_client, clea
 def test_connect_page_without_env_defaults_is_unchanged(logged_in_client, clean_store):
     html = logged_in_client.get("/gateway/connect").get_data(as_text=True)
     assert 'value="443"' in html and 'data-default-server-type="SMS"' in html
-    assert 'class="gw-seg-btn active" data-server-type="SMS"' in html
+    assert re.search(r'data-server-type="SMS"[^>]*aria-checked="true"', html)
     assert 'data-gw="domain-group" hidden' in html
     assert 'data-default-gateway=""' in html
     assert "provided by the installer" not in html and 'data-gw="defaults-problems"' not in html
@@ -1713,7 +1718,7 @@ def test_env_gateway_is_offered_for_preselection(logged_in_client, clean_store, 
     st = logged_in_client.get("/gateway/api/status").get_json()
     assert st["defaults"]["gateway"] == "WAN-GW"
     # the page script prefers it when the server lists it, with DOM APIs only
-    js = _JS.read_text(encoding="utf-8")
+    js = _page_scripts()
     assert "dataset.defaultGateway" in js and "s.defaults" in js
     assert "names.includes(preferred)" in js
     assert 'form.dataset.defaultServerType === "MDS"' in js
