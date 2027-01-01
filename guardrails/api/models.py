@@ -63,6 +63,19 @@ def toggle_model():
     ---
     tags:
       - LLM Guard
+    parameters:
+      - in: body
+        name: body
+        required: true
+        schema:
+          type: object
+          required: [id, enabled]
+          properties:
+            id:
+              type: string
+              description: An id from /api/models/status
+            enabled:
+              type: boolean
     responses:
       200:
         description: active_models has the scanners that are on now
@@ -81,6 +94,17 @@ def download_model():
     ---
     tags:
       - LLM Guard
+    parameters:
+      - in: body
+        name: body
+        required: true
+        schema:
+          type: object
+          required: [id]
+          properties:
+            id:
+              type: string
+              description: An id from /api/models/status
     responses:
       200:
         description: The model is already there

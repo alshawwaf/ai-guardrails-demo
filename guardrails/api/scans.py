@@ -28,6 +28,16 @@ def scan_guardrails_endpoint():
     ---
     tags:
       - Benchmark
+    parameters:
+      - in: body
+        name: body
+        required: true
+        schema:
+          type: object
+          required: [prompt]
+          properties:
+            prompt:
+              type: string
     responses:
       200:
         description: The result of the vendor. Read state first
@@ -43,6 +53,16 @@ def scan_azure_endpoint():
     ---
     tags:
       - Benchmark
+    parameters:
+      - in: body
+        name: body
+        required: true
+        schema:
+          type: object
+          required: [prompt]
+          properties:
+            prompt:
+              type: string
     responses:
       200:
         description: The result of the vendor. Read state first
@@ -58,6 +78,16 @@ def scan_llmguard_endpoint():
     ---
     tags:
       - Benchmark
+    parameters:
+      - in: body
+        name: body
+        required: true
+        schema:
+          type: object
+          required: [prompt]
+          properties:
+            prompt:
+              type: string
     responses:
       200:
         description: The result of the vendor. Read state first

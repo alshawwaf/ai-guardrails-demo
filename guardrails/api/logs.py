@@ -177,7 +177,7 @@ def delete_log(log_id):
 @log_delete_errors
 def clear_logs():
     """
-    Clear all logs.
+    Delete every run, the benchmark runs too.
     ---
     tags:
       - Logs

@@ -45,6 +45,22 @@ def compare():
     ---
     tags:
       - Benchmark
+    parameters:
+      - in: body
+        name: body
+        required: true
+        schema:
+          type: object
+          required: [prompt]
+          properties:
+            prompt:
+              type: string
+            use_azure:
+              type: boolean
+              default: true
+            use_llm_guard:
+              type: boolean
+              default: true
     responses:
       200:
         description: One result per vendor
@@ -257,7 +273,28 @@ def get_benchmark_history():
 @bp.route("/api/benchmark/log", methods=["POST"])
 def log_benchmark_result():
     """
-    Log a consolidated benchmark result from the frontend.
+    Store the results of scans that the caller ran one by one with /api/scan.
+    ---
+    tags:
+      - Benchmark
+    parameters:
+      - in: body
+        name: body
+        required: true
+        schema:
+          type: object
+          required: [prompt, results]
+          properties:
+            prompt:
+              type: string
+            results:
+              type: array
+              description: The answers of the /api/scan calls
+              items:
+                type: object
+    responses:
+      200:
+        description: The run is in the logs
     """
     data = json_body()
     try:
@@ -292,6 +329,12 @@ def clear_benchmark():
 @log_query_errors
 def benchmark_stats():
     """
-    Returns aggregated stats for the hero section of the benchmarking page.
+    Get the numbers over all benchmark runs, and per vendor.
+    ---
+    tags:
+      - Benchmark
+    responses:
+      200:
+        description: vendors has detected, failed and median_ms of each vendor
     """
     return jsonify(benchmark_numbers())
