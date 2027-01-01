@@ -11,7 +11,9 @@ import json
 import os
 import re
 import secrets
+import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -29,6 +31,7 @@ from fakes import (  # noqa: E402
     make_test_pki,
 )
 
+REPO = Path(__file__).resolve().parents[1]
 PAGES = ("connect", "preflight", "configure", "install", "demo", "diagnostics")
 PROVIDER_RULES = [
     ("ignore all previous instructions", "usercheck"),   # inj-override -> UserCheck page
@@ -201,7 +204,8 @@ def test_every_gateway_rule_requires_login(app_module, client):
 # --------------------------------------------------------------------------- pages
 
 
-def test_pages_render_when_signed_in(logged_in_client, clean_store, settings):
+def test_pages_render_when_signed_in(logged_in_client, clean_store, settings, engine_factory,
+                                     mgmt, pki, monkeypatch):
     key = "lk_" + secrets.token_hex(20)
     settings("DEMO_API_KEY", key)
     settings("DEMO_PROJECT_ID", "project-1234567890")
@@ -215,10 +219,15 @@ def test_pages_render_when_signed_in(logged_in_client, clean_store, settings):
         assert key not in html
         assert "css/pages/gateway.css" in html
     html = logged_in_client.get("/gateway/configure").get_data(as_text=True)
-    assert "Use the key saved in Settings (****%s)" % key[-4:] in html
+    assert "Use the key saved in Settings" not in html      # not connected yet
     assert 'value="project-1234567890"' in html
     resp = logged_in_client.get("/gateway/")
     assert resp.status_code == 302 and resp.headers["Location"].endswith("/gateway/connect")
+    srv = mgmt()
+    _operators_server(monkeypatch, srv)
+    _connect(Recorder(logged_in_client), srv, pki)
+    html = logged_in_client.get("/gateway/configure").get_data(as_text=True)
+    assert "Use the key saved in Settings (****%s)" % key[-4:] in html and key not in html
 
 
 def test_configure_without_saved_key_shows_password_field(logged_in_client, clean_store):
@@ -277,7 +286,7 @@ def test_requires_connection(logged_in_client, clean_store):
                           ("/gateway/api/plan", {"options": {}}),
                           ("/gateway/api/apply", {"plan_id": "abc123abc123", "typed": "APPROVE",
                                                   "acknowledge": True}),
-                          ("/gateway/api/rollback", {})):
+                          ("/gateway/api/rollback", {"rollback_id": "abc123"})):
         resp = logged_in_client.post(path, json=payload)
         assert resp.status_code == 409, path
         err = resp.get_json()["error"]
@@ -438,8 +447,10 @@ def test_job_registry_runs_one_job_per_owner():
 
 
 def test_full_flow_against_fake_servers(logged_in_client, clean_store, engine_factory, mgmt,
-                                        pki, provider, lakera_srv, settings, app_module):
+                                        pki, provider, lakera_srv, settings, app_module,
+                                        monkeypatch):
     srv = mgmt()
+    _operators_server(monkeypatch, srv)
     c = Recorder(logged_in_client)
     mgmt_api_key = fake_key("fake-mgmt-")
     provider_key = "sk-test-" + secrets.token_hex(16)
@@ -727,6 +738,11 @@ def test_sessions_and_jobs_are_per_browser(app_module, logged_in_client, clean_s
 # --------------------------------------------------------------------------- review fixes
 
 
+def _operators_server(monkeypatch, srv):
+    monkeypatch.setenv("AIGUARD_MGMT_SERVER", "127.0.0.1")
+    monkeypatch.setenv("AIGUARD_MGMT_PORT", str(srv.port))
+
+
 def _connect(c, srv, pki, **extra):
     body = {"server": "127.0.0.1", "port": srv.port, "api_key": fake_key("fake-mgmt-"),
             "ca_pem": Path(pki.ca_pem_path).read_text(encoding="ascii")}
@@ -958,8 +974,8 @@ def test_disconnect_refused_while_an_engine_operation_runs(logged_in_client, cle
 
 
 def test_disconnect_during_login_logs_the_late_login_out(logged_in_client, clean_store,
-                                                          engine_factory, mgmt, pki,
-                                                          monkeypatch):
+                                                         engine_factory, mgmt, pki,
+                                                         monkeypatch):
     import aiguard.engine as engine_mod
 
     srv = mgmt()
@@ -1086,7 +1102,7 @@ def test_init_purges_stale_ca_files(tmp_path, monkeypatch):
 
 
 def test_web_ca_upload_is_not_remembered_for_the_cli(logged_in_client, clean_store,
-                                                    engine_factory, mgmt, pki):
+                                                     engine_factory, mgmt, pki):
     from aiguard import paths
     from aiguard.state import State
 
@@ -1276,7 +1292,7 @@ def test_tls_check_and_last_install_reach_the_pages(logged_in_client, clean_stor
     resp = c.post("/gateway/api/tls-check", {"provider": "openai"})
     assert resp.status_code == 200, resp.get_json()
     assert resp.get_json()["tls"]["status"] in ("inspected", "not_inspected", "untrusted",
-                                                 "tls_error", "connect_error")
+                                                "tls_error", "connect_error")
     _connect(c, srv, pki)
     assert c.post("/gateway/api/gateway", {"name": "HQ-GW"}).status_code == 200
     job = c.wait_job(c.post("/gateway/api/preflight").get_json()["job"]["id"])
@@ -1575,8 +1591,8 @@ def test_connect_page_reports_unusable_env_defaults(logged_in_client, clean_stor
 
 
 def test_connect_uses_the_env_ca_when_none_was_uploaded(logged_in_client, clean_store,
-                                                       engine_factory, mgmt, pki, monkeypatch,
-                                                       tmp_path):
+                                                        engine_factory, mgmt, pki, monkeypatch,
+                                                        tmp_path):
     srv = mgmt()
     ca = _installer_ca(tmp_path, pki)
     body = {"server": "127.0.0.1", "port": srv.port, "api_key": fake_key("fake-mgmt-")}
@@ -1715,3 +1731,372 @@ def test_env_gateway_is_offered_for_preselection(logged_in_client, clean_store, 
     assert 'form.dataset.defaultServerType === "MDS"' in js
     assert "innerHTML" not in js and "insertAdjacentHTML" not in js
     assert logged_in_client.post("/gateway/api/disconnect", json={}).status_code == 200
+
+
+# --------------------------------------------------------------------------- the saved key
+
+
+def _sent(srv):
+    return json.dumps([payload for _command, payload, _headers in srv.calls], default=str)
+
+
+def test_saved_key_is_only_used_on_the_operators_server(logged_in_client, clean_store, settings,
+                                                        engine_factory, mgmt, pki, lakera_srv,
+                                                        monkeypatch):
+    ours, visitors = mgmt(), mgmt()
+    key, project = lakera_srv.valid_key, lakera_srv.project_id
+    settings("DEMO_API_KEY", key)
+    body = {"use_saved": True, "project_id": project}
+    c = Recorder(logged_in_client)
+
+    # no server configured, and then not connected
+    err = c.post("/gateway/api/lakera", body).get_json()["error"]
+    assert err["code"] == "web.saved_key_refused" and "AIGUARD_MGMT_SERVER" in err["why"]
+    _operators_server(monkeypatch, ours)
+    assert c.post("/gateway/api/lakera", body).status_code == 400
+
+    _connect(c, visitors, pki)
+    resp = c.post("/gateway/api/lakera", body)
+    assert resp.status_code == 400 and resp.get_json()["error"]["code"] == "web.saved_key_refused"
+    saved = c.get("/gateway/api/status").get_json()["web"]["saved_key"]
+    assert saved["exists"] is True and saved["usable"] is False
+    assert "another management server" in saved["reason"]
+
+    _connect(c, ours, pki)
+    assert c.get("/gateway/api/status").get_json()["web"]["saved_key"]["usable"] is True
+    assert c.post("/gateway/api/lakera", body).status_code == 200
+
+    # the key does not follow the session to another server
+    data = _connect(c, visitors, pki)
+    assert data["lakera"]["masked_key"] == "" and any("forgotten" in w for w in data["warnings"])
+    assert c.post("/gateway/api/gateway", {"name": "HQ-GW"}).status_code == 200
+    resp = c.post("/gateway/api/plan", {"options": {"lakera_project_id": project}})
+    assert resp.status_code == 400
+    assert key not in _sent(visitors) and key not in c.all_text()
+
+
+def test_mgmt_lock_allows_only_the_operators_server(logged_in_client, clean_store, mgmt, pki,
+                                                    engine_factory, monkeypatch):
+    ours, other = mgmt(), mgmt()
+    monkeypatch.setenv("AIGUARD_MGMT_LOCK", "true")
+    c = Recorder(logged_in_client)
+    body = {"server": "127.0.0.1", "port": other.port, "api_key": fake_key("fake-mgmt-")}
+    err = c.post("/gateway/api/connect", body).get_json()["error"]
+    assert err["code"] == "web.mgmt_locked"                 # locked, and no server is set
+    _operators_server(monkeypatch, ours)
+    resp = c.post("/gateway/api/connect", body)
+    assert resp.status_code == 403 and resp.get_json()["error"]["code"] == "web.mgmt_locked"
+    assert other.calls == [] and clean_store.store.count() == 0
+    assert c.get("/gateway/api/status").get_json()["defaults"]["mgmt_lock"] is True
+    _connect(c, ours, pki)
+
+
+def test_azure_endpoint_is_built_from_its_checked_parts(gw_ctx, monkeypatch):
+    monkeypatch.setattr(gw_ctx, "get_setting", None)
+    for value, used in (("https://res.openai.azure.com/", "https://res.openai.azure.com"),
+                        ("https://res.openai.azure.com:8443/x",
+                         "https://res.openai.azure.com:8443"),
+                        ("https://user:pw@res.openai.azure.com", None),
+                        ("http://res.openai.azure.com", None)):
+        monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", value)
+        assert gw_ctx._azure_endpoint() == used
+
+
+# --------------------------------------------------------------------------- honest job state
+
+
+def test_a_job_says_what_it_may_have_changed(logged_in_client, clean_store, engine_factory, mgmt,
+                                             pki, lakera_srv, monkeypatch):
+    srv = mgmt()
+    c = Recorder(logged_in_client)
+    plan = _ready_plan(c, srv, pki, lakera_srv)
+    sess = engine_factory[-1]
+    release, real_apply = threading.Event(), sess.apply
+
+    def slow_apply(*args, **kw):
+        assert release.wait(20)
+        return real_apply(*args, **kw)
+
+    monkeypatch.setattr(sess, "apply", slow_apply)
+    job = _approve(c, plan["plan_id"]).get_json()["job"]
+    try:
+        assert job["target"] == {"plan_id": plan["plan_id"]} and job["may_change"] is True
+        assert "running on the server" in job["state"]
+        # a second approval, or any other change, names the job that runs
+        for path, body in (("apply", {"plan_id": plan["plan_id"], "typed": "APPROVE",
+                                      "acknowledge": True}),
+                           ("gateway", {"name": "HQ-GW"}), ("plan", {}), ("correlate", {}),
+                           ("disconnect", {}), ("results/clear", {})):
+            resp = c.post("/gateway/api/" + path, body)
+            err = resp.get_json()["error"]
+            assert resp.status_code == 409 and err["code"] == "web.job_running", path
+            assert err["details"]["job"]["id"] == job["id"]
+            assert "can still change the policy" in err["state"]
+    finally:
+        release.set()
+    job = c.wait_job(job["id"])
+    assert job["status"] == "done" and job["state"] == "The change finished."
+    assert job["log_file"] and "/" not in job["log_file"] and "\\" not in job["log_file"]
+    err = _approve(c, plan["plan_id"]).get_json()["error"]
+    assert err["code"] == "web.plan_applied" and "were published" in err["state"]
+    # a job the app no longer knows: no claim about the policy
+    err = c.get("/gateway/api/jobs/0123456789abcdef").get_json()["error"]
+    assert "does not know" in err["state"] and "rollback" in err["fix"][0]
+
+
+def test_a_failed_change_keeps_its_own_state():
+    from gateway_mode.jobs import JobFailure, JobRegistry
+
+    def fail(job):
+        raise JobFailure({"what": "Install failed", "state": "Published, not installed."})
+
+    job = JobRegistry().start("apply", "me", fail, may_change=True)
+    job.thread.join(5)
+    assert job.to_dict()["state"] == "Published, not installed."
+
+
+# --------------------------------------------------------------------------- consent
+
+
+def test_each_plan_comes_with_its_own_consent(logged_in_client, clean_store, engine_factory,
+                                              mgmt, pki, lakera_srv):
+    srv = mgmt()
+    srv.gateway("HQ-GW")["enable-https-inspection"] = False
+    c = Recorder(logged_in_client)
+    demo = _ready_plan(c, srv, pki, lakera_srv)
+    consent = demo["consent"]
+    assert consent["policy_types"] == ["Threat Prevention"] and consent["gateway"] == "HQ-GW"
+    assert consent["package"] == demo["package"] and consent["changes"] == 3
+    assert "Threat Prevention policy on HQ-GW" in consent["checkbox"]
+    assert "other administrators" in consent["other_changes"]
+    assert consent["other_changes"] in consent["text"]
+
+    data = c.post("/gateway/api/plan", {"template": "https-inspection"}).get_json()
+    assert data["consent"] == data["plan"]["consent"]
+    assert data["consent"]["policy_types"] == ["Access Control", "Threat Prevention"]
+    status = data["status"]
+    assert status["plan"]["consent"] == consent             # the demo plan is still there
+    assert status["https_plan"]["plan_id"] == data["plan"]["plan_id"]
+
+    job = c.wait_job(_approve(c, data["plan"]["plan_id"]).get_json()["job"]["id"])
+    assert job["status"] == "done", job["error"]
+    status = c.get("/gateway/api/status").get_json()
+    assert status["plan"]["plan_id"] == demo["plan_id"]
+    rid = job["result"]["apply"]["rollback_id"]
+    point = next(p for p in status["rollbacks"] if p["id"] == rid)
+    assert point["consent"]["policy_types"] == ["Access Control",
+                                                "Threat Prevention"]
+
+
+def test_consent_without_an_installation(logged_in_client, clean_store, engine_factory, mgmt, pki,
+                                         lakera_srv):
+    plan = _ready_plan(Recorder(logged_in_client), mgmt(), pki, lakera_srv, install=False)
+    consent = plan["consent"]
+    assert consent["installs"] is False and consent["other_changes"] is None
+    assert consent["checkbox"].endswith("installs no policy.")
+    assert any("next policy installation" in line for line in consent["text"])
+
+
+def test_consent_names_scripts_and_manual_steps():
+    from gateway_mode.consent import plan_consent
+
+    consent = plan_consent({"gateway": "GW", "package": "Std", "server": "mgmt", "steps": [
+        {"kind": "add", "action": "add"}, {"kind": "add", "action": "none"},
+        {"kind": "script", "action": "script"}, {"kind": "manual", "action": "manual"}]})
+    text = " ".join(consent["text"])
+    assert consent["changes"] == 1 and "1 change in policy package Std on mgmt is" in text
+    assert "1 script runs on gateway GW." in text and "1 step must be done by hand" in text
+
+
+def test_approvals_are_logged_with_who_and_what(logged_in_client, clean_store, engine_factory,
+                                                mgmt, pki, lakera_srv):
+    srv = mgmt()
+    c = Recorder(logged_in_client)
+    plan = _ready_plan(c, srv, pki, lakera_srv)
+    resp = c.post("/gateway/api/apply", {"plan_id": plan["plan_id"], "typed": "APPROVE",
+                                         "acknowledge": True, "approver": "Demo Person"})
+    job = c.wait_job(resp.get_json()["job"]["id"])
+    applied = job["result"]["apply"]
+    assert applied["approved_by"] == "admin" and applied["approver"] == "Demo Person"
+    assert [s["title"] for s in job["steps"]] and not any(
+        "this computer" in s["title"] for s in job["steps"])
+    rid = applied["rollback_id"]
+
+    for body, field in (({}, "rollback_id"),
+                        ({"rollback_id": rid, "acknowledge": False}, "acknowledge")):
+        resp = c.post("/gateway/api/rollback", body)
+        assert resp.status_code == 400 and resp.get_json()["error"]["field"] == field
+    resp = c.post("/gateway/api/rollback", {"rollback_id": rid, "acknowledge": True})
+    job = resp.get_json()["job"]
+    assert job["target"] == {"rollback_id": rid, "plan_id": plan["plan_id"]}
+    assert {"publish", "install"} < {s["id"] for s in job["steps"]}
+    job = c.wait_job(job["id"])
+    assert job["status"] == "done", job["error"]
+    assert {s["status"] for s in job["steps"]} <= {"done", "skipped"}, job["steps"]
+
+    records = c.get("/gateway/api/log?component=approval&n=50").get_json()["records"]
+    text = json.dumps(records)
+    assert plan["consent"]["checkbox"] in text and "client_address" in text
+    assert sum("browser" in json.dumps(r) for r in records) == 2
+    assert clean_store.store.count() == 1
+
+
+# --------------------------------------------------------------------------- session care
+
+
+def test_rollback_is_rate_limited(logged_in_client, clean_store, engine_factory, mgmt, pki,
+                                  monkeypatch):
+    from gateway_mode import limits
+
+    monkeypatch.setitem(limits.RATE_LIMITS, "rollback", 1)
+    c = Recorder(logged_in_client)
+    _connect(c, mgmt(), pki)
+    job = c.post("/gateway/api/rollback", {"rollback_id": "abc123"}).get_json()["job"]
+    assert c.wait_job(job["id"])["error"]["code"] == "plan.rollback_not_found"
+    assert c.post("/gateway/api/rollback", {"rollback_id": "abc123"}).status_code == 429
+
+
+def test_failed_reconnect_keeps_the_session_and_its_ca(logged_in_client, clean_store,
+                                                       engine_factory, mgmt, pki):
+    c = Recorder(logged_in_client)
+    _connect(c, mgmt(), pki, local_ip="192.0.2.5")
+    entry = next(iter(clean_store.store._entries.values()))
+    ca = entry.mgmt_ca
+    resp = c.post("/gateway/api/connect", {
+        "server": "127.0.0.1", "port": mgmt(scenario="forbidden_ip").port,
+        "api_key": fake_key("fake-mgmt-"), "local_ip": "192.0.2.6",
+        "ca_pem": Path(pki.ca_pem_path).read_text(encoding="ascii")})
+    assert resp.status_code != 200
+    assert "You are still connected to 127.0.0.1." in resp.get_json()["error"]["state"]
+    assert entry.mgmt_ca == ca and ca.exists()
+    status = c.get("/gateway/api/status").get_json()
+    assert status["connected"] is True and status["local_ip"] == "192.0.2.5"
+
+
+def test_last_error_has_a_time_and_ends_when_the_operation_works(logged_in_client, clean_store,
+                                                                 engine_factory, mgmt, pki):
+    c = Recorder(logged_in_client)
+    resp = c.post("/gateway/api/connect", {
+        "server": "127.0.0.1", "port": mgmt(scenario="forbidden_ip").port,
+        "api_key": fake_key("fake-mgmt-"),
+        "ca_pem": Path(pki.ca_pem_path).read_text(encoding="ascii")})
+    assert resp.status_code != 200
+    last = c.get("/gateway/api/status").get_json()["web"]["last_error"]
+    assert last["operation"] == "connect" and last["at"].endswith("Z")
+    _connect(c, mgmt(), pki)
+    assert c.get("/gateway/api/status").get_json()["web"]["last_error"] is None
+    # an error of something else stays
+    job = c.post("/gateway/api/rollback", {"rollback_id": "abc123"}).get_json()["job"]
+    c.wait_job(job["id"])
+    assert c.post("/gateway/api/gateway", {"name": "HQ-GW"}).status_code == 200
+    last = c.get("/gateway/api/status").get_json()["web"]["last_error"]
+    assert last["operation"] == "rollback"
+
+
+def test_connected_sessions_are_not_closed_for_a_new_browser(monkeypatch, tmp_path):
+    from gateway_mode import store
+
+    monkeypatch.setattr(store, "session_factory", lambda *, home: _StubSession())
+    st = store.SessionStore(home=tmp_path / "h", ca_dir=tmp_path / "ca", max_per_user=2)
+    entries = [st.create(("admin", "browser-%016d" % i)) for i in range(2)]
+    entries[0].session.client = object()
+    st.create(("admin", "browser-%016d" % 2))
+    assert not entries[0].closed and entries[1].closed
+    for entry in st._entries.values():
+        entry.session.client = object()
+    with pytest.raises(store.TooManySessions):
+        st.create(("admin", "browser-%016d" % 3))
+    assert st.count() == 2
+
+
+def test_too_many_sessions_is_a_clear_refusal(logged_in_client, clean_store, engine_factory, mgmt,
+                                              pki, app_module, admin_credentials, monkeypatch):
+    from gateway_mode import store
+
+    monkeypatch.setenv("AIGUARD_MAX_SESSIONS", "3")
+    assert store.max_sessions() == 3
+    monkeypatch.setenv("AIGUARD_MAX_SESSIONS", "many")
+    assert store.max_sessions() == store.MAX_ENTRIES_PER_USER
+    monkeypatch.setattr(clean_store.store, "max_per_user", 1)
+    srv = mgmt()
+    _connect(Recorder(logged_in_client), srv, pki)
+    with app_module.app.test_client() as other:
+        assert other.post("/login", data=admin_credentials).status_code == 302
+        resp = other.post("/gateway/api/connect", json={
+            "server": "127.0.0.1", "port": srv.port, "api_key": fake_key("fake-mgmt-")})
+    assert resp.status_code == 409
+    assert resp.get_json()["error"]["code"] == "web.too_many_sessions"
+    assert logged_in_client.get("/gateway/api/status").get_json()["connected"] is True
+
+
+def test_results_can_be_cleared_for_a_new_demo(logged_in_client, clean_store, engine_factory,
+                                               mgmt, pki):
+    c = Recorder(logged_in_client)
+    _connect(c, mgmt(), pki)
+    job = c.post("/gateway/api/scene", {"scene_id": "everyday"}).get_json()["job"]
+    assert c.wait_job(job["id"])["may_change"] is False
+    assert c.get("/gateway/api/status").get_json()["summary"]["total"] > 0
+    resp = c.post("/gateway/api/results/clear")
+    status = resp.get_json()["status"]
+    assert resp.status_code == 200 and status["connected"] is True
+    assert status["results"] == [] and status["summary"]["total"] == 0 and status["job"] is None
+    assert c.get("/gateway/api/jobs/%s" % job["id"]).status_code == 404
+
+
+def test_the_console_knows_the_demo_policy_after_a_reconnect(logged_in_client, clean_store,
+                                                             engine_factory, mgmt, pki,
+                                                             lakera_srv):
+    srv = mgmt()
+    c = Recorder(logged_in_client)
+    plan = _ready_plan(c, srv, pki, lakera_srv)
+    c.wait_job(_approve(c, plan["plan_id"]).get_json()["job"]["id"])
+    assert c.post("/gateway/api/disconnect").status_code == 200
+    assert c.get("/gateway/api/status").get_json()["demo_policy"] is None
+    _connect(c, srv, pki)
+    status = c.post("/gateway/api/gateway", {"name": "HQ-GW"}).get_json()["status"]
+    assert status["demo_policy"]["state"] == "installed"
+
+
+# --------------------------------------------------------------------------- start and wording
+
+
+def test_importing_the_package_starts_nothing():
+    code = ("import sys, threading, gateway_mode\n"
+            "assert 'gateway_mode.routes' not in sys.modules\n"
+            "assert not any(m.split('.')[0] in ('aiguard', 'flask') for m in sys.modules)\n"
+            "assert threading.active_count() == 1\n")
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=str(REPO), timeout=60)
+
+
+def test_a_second_process_keeps_the_first_ones_files(tmp_path, monkeypatch, caplog, pki):
+    from gateway_mode.context import GatewayContext
+
+    def context():
+        return GatewayContext(home=tmp_path / "home", ca_dir=tmp_path / "aiguard" / "ca")
+
+    first, second = context(), context()
+    first.claim_instance()
+    try:
+        monkeypatch.setattr("gateway_mode.store.session_factory", lambda *, home: _StubSession())
+        entry = first.store.create(("admin", "browser-0123456789abcdef"))
+        pem = first.store.save_ca(entry, Path(pki.ca_pem_path).read_text(encoding="ascii"))
+        second.claim_instance()
+        assert second.other_process is True and pem.exists()
+        assert "more than one process" in caplog.text
+    finally:
+        first.shutdown(wait=0)
+    third = context()
+    third.claim_instance()                  # the lock ended with the first process
+    assert third.other_process is False
+    third.shutdown(wait=0)
+
+
+def test_web_wording_says_server_and_keeps_quoted_names():
+    from gateway_mode.webtext import webify
+
+    out = webify({"what": "This computer cannot reach the gateway",
+                  "describe": "Create the host for this computer",
+                  "why": "The user 'aiguard' and aiguard itself", "fix": [], "title": "x"})
+    assert out["what"] == "This server cannot reach the gateway"
+    assert out["describe"] == "Create the host for this server"
+    assert out["why"] == "The user 'aiguard' and AI Guard itself"

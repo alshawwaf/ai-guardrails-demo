@@ -5,10 +5,14 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from . import store as _store
+from .consent import rollback_consent, with_consent
 from .guards import Key, gateway_context, user_id
+from .jobs import file_name
 
 IDLE_MINUTES = int(_store.IDLE_SECONDS // 60)
 SYSTEM_DATA = "system data"
+ONE_PROCESS = ("This app runs in more than one process, so Gateway Mode can lose your connection. "
+               "Ask the person who runs the server to use one worker process.")
 
 
 def web_connection(conn: Any) -> Any:
@@ -50,13 +54,19 @@ def status_payload(owner: Optional[Key], entry: Optional[_store.Entry]) -> Dict[
     hist = ctx.store.history(owner)
     sess = entry.session if entry is not None else None
     st["connection"] = web_connection(st.get("connection"))
+    st["plan"] = with_consent(st.get("plan"))
+    st["https_plan"] = with_consent(st.get("https_plan"))
+    st["rollbacks"] = [dict(p, consent=rollback_consent(p)) for p in st.get("rollbacks") or []]
     st["job"] = job.to_dict() if job is not None else None
     st["web"] = {
         "session": entry is not None,
         "mgmt_ca": bool(entry is not None and entry.mgmt_ca),
         "outbound_ca": bool(entry is not None and entry.outbound_ca),
-        "last_error": (entry.last_error if entry is not None else None) or hist.get("last_error"),
+        "last_error": hist.get("last_error"),
         "log_path": st.get("log_path") or hist.get("log_path"),
+        "log_file": file_name(st.get("log_path") or hist.get("log_path")),
+        "saved_key": ctx.saved_key_view(sess),
+        "warnings": [ONE_PROCESS] if ctx.other_process else [],
         "idle_minutes": IDLE_MINUTES,
         "user": user_id(),
         "plan_applied": bool((st.get("plan") or {}).get("published")),

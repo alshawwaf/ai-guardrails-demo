@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import threading
 import weakref
@@ -18,6 +19,9 @@ from aiguard.errors import AiguardError
 from . import store as _store
 from .inputs import CTRL_RE
 from .jobs import JobRegistry
+from .lock import ProcessLock, is_reloader_child
+
+_LOG = logging.getLogger("gateway_mode")
 
 EXT_KEY = "gateway_mode"
 SHUTDOWN_WAIT_SECONDS = 8.0     # docker stop waits 10 s before SIGKILL
@@ -72,7 +76,10 @@ class GatewayContext(object):
         self.jobs = JobRegistry()
         self.store = _store.SessionStore(home=self.home, ca_dir=self.ca_dir,
                                          is_busy=self.jobs.is_busy, on_create=self.load_settings,
-                                         protected=self.protected_paths)
+                                         protected=self.protected_paths,
+                                         max_per_user=_store.max_sessions())
+        self._lock = ProcessLock(self.ca_dir.parent / "console.lock")
+        self.other_process = False      # another process serves the same instance folder
         self._stop = threading.Event()
         self._shut = False
         self._reaper: Optional[threading.Thread] = None
@@ -87,6 +94,27 @@ class GatewayContext(object):
 
     def saved_lakera_key(self) -> str:
         return self.setting(*LAKERA_KEY_SETTING)
+
+    def saved_key_view(self, sess: Any = None) -> Dict[str, Any]:
+        """May ``sess`` use the Guard API key saved in Settings? It goes into the threat
+        profile, so the administrator of the management server can read it. It is therefore
+        only used on the server the operator configured, never on one a visitor typed."""
+        key = self.saved_lakera_key()
+        defaults = self.env_defaults()
+        client = getattr(sess, "client", None)
+        reason = None
+        if not key:
+            reason = "No key is saved in Settings."
+        elif not defaults.server:
+            reason = ("The key saved in Settings is only used on the management server set in "
+                      "%s, and none is set." % _envdefaults.ENV_SERVER)
+        elif client is None:
+            reason = "Connect to the management server first."
+        elif not defaults.is_server(client.server, client.port):
+            reason = ("The key saved in Settings is only used on %s. You are connected to "
+                      "another management server." % defaults.server)
+        return {"exists": bool(key), "usable": reason is None, "hint": mask_hint(key),
+                "reason": reason}
 
     def saved_project_id(self) -> str:
         return self.setting(*LAKERA_PROJECT_SETTING)
@@ -204,7 +232,8 @@ class GatewayContext(object):
         return {"server": d.server, "port": d.port, "server_type": d.server_type,
                 "domain": d.domain, "server_name": d.server_name, "gateway": d.gateway,
                 "fingerprint_sha1": d.fingerprint_sha1, "ca": ca, "ca_note": note,
-                "fingerprint_note": seen, "problems": list(d.problems)}
+                "fingerprint_note": seen, "problems": list(d.problems),
+                "mgmt_lock": d.mgmt_lock}
 
     # ------------------------------------------------------------------ demo log
 
@@ -257,6 +286,17 @@ class GatewayContext(object):
 
     # ------------------------------------------------------------------ lifecycle
 
+    def claim_instance(self) -> None:
+        """At start: remove the CA files a killed process left behind, unless another
+        process serves this instance folder and may be using them."""
+        if not is_reloader_child() and not self._lock.acquire():
+            self.other_process = True
+            _LOG.error("Gateway Mode runs in more than one process on %s. Sessions are kept "
+                       "in memory, so users will lose their connection. Run the app with one "
+                       "worker process.", self.ca_dir.parent)
+            return
+        self.store.purge_ca_dir()
+
     def start_reaper(self, interval: float = 60.0) -> None:
         if self._reaper is not None:
             return
@@ -290,3 +330,4 @@ class GatewayContext(object):
             self.store.close_all(discard_busy=True)
         except Exception:  # noqa: BLE001
             pass
+        self._lock.release()

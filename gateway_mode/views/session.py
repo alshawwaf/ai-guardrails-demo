@@ -11,10 +11,12 @@ from aiguard.errors import AiguardError
 from aiguard.validate import ADDRESS_RE
 
 from .. import store as _store
-from ..errors import BadInput, job_running, not_connected, ok_response
+from ..errors import BadInput, not_connected, ok_response
 from ..guards import (
+    Key,
     api,
     gateway_context,
+    is_connected,
     log_path_of,
     need_idle,
     owner_key,
@@ -67,12 +69,22 @@ def api_connect():
     else:
         user = text_field(data, "user", label="The username", required=True, max_len=128)
         password = secret_field(data, "password", label="The password", max_len=512)
+    defaults = ctx.env_defaults()
+    if defaults.mgmt_lock and not defaults.is_server(server, port):
+        raise BadInput("This console only connects to the management server set by its operator",
+                       code="web.mgmt_locked", field="server", status=403,
+                       why="AIGUARD_MGMT_LOCK is on.",
+                       fix=["Use the address %s" % (
+                           defaults.server if defaults.port in (None, 443) else
+                           "%s with port %d" % (defaults.server, defaults.port))]
+                       if defaults.server else
+                       ["Ask the person who runs this app to set AIGUARD_MGMT_SERVER"],
+                       state="Nothing was sent.")
     server_name = text_field(data, "server_name", label="The certificate name", max_len=253,
                              pattern=ADDRESS_RE)
     pem = pem_field(data, "ca_pem")
     clear_ca = bool_field(data, "clear_ca")
     local_ip = ip_field(data, "local_ip", label="This server's IP address")
-    defaults = ctx.env_defaults()
     env_server = bool(defaults.server) and defaults.applies_to(server)
     if server_name is None and env_server and defaults.server_name:
         server_name = defaults.server_name
@@ -80,19 +92,15 @@ def api_connect():
     owner = owner_key(create=True)
     if owner is None:
         raise not_connected()
-    if ctx.jobs.is_busy(owner):
-        raise job_running(fix="Wait for it to finish, then connect again")
     rate_limit("connect", "connect")
     entry = ctx.store.create(owner)
     sess = entry.session
     need_idle(owner, sess, "connect again")
+    previous_ca = entry.mgmt_ca
     if pem:
         ctx.store.save_ca(entry, pem, "mgmt")
     elif clear_ca:
         ctx.store.clear_ca(entry, "mgmt")
-    if local_ip:
-        sess.local_ip = local_ip
-        sess.log.info("web", "local IP set by the user", local_ip=local_ip)
     warnings: List[str] = []
     ca_file = str(entry.mgmt_ca) if entry.mgmt_ca else None
     ca_source = "upload" if ca_file else None
@@ -109,10 +117,22 @@ def api_connect():
             warnings.append("The management certificate provided by the installer (%s) was "
                             "not used: %s." % (_envdefaults.ENV_CA_FILE, problem))
             sess.log.warn("web", "the installer's management CA was not used", reason=problem)
-    info = sess.connect(server, port=port, api_key=api_key, user=user, password=password,
-                        domain=domain, ca_file=ca_file, server_name=server_name,
-                        remember_ca=not ca_file)
+    try:
+        info = sess.connect(server, port=port, api_key=api_key, user=user, password=password,
+                            domain=domain, ca_file=ca_file, server_name=server_name,
+                            remember_ca=not ca_file)
+    except AiguardError:
+        if is_connected(sess) and (pem or clear_ca):
+            # the earlier connection goes on, with the CA it was made with
+            ctx.store.restore_ca(entry, "mgmt", previous_ca, entry.mgmt_ca)
+        raise
     refuse_if_closed(entry)
+    if local_ip:
+        sess.local_ip = local_ip
+        sess.log.info("web", "local IP set by the user", local_ip=local_ip)
+    if info.get("lakera_cleared"):
+        warnings.append("The Guard API key was set for another management server, so it was "
+                        "forgotten. Set it again on Configure.")
     info = web_connection(info)
     detected = str(info.get("server_type") or "unknown")
     seen = str(info.get("fingerprint_sha1") or "").upper()
@@ -129,35 +149,37 @@ def api_connect():
         warnings.append("Connected to the Multi-Domain Server (System Data). Pick the domain "
                         "that manages your gateway to see its gateways.")
     else:
-        try:
-            sess.discover()
-        except AiguardError as exc:
-            discover_error = error_dict(exc, log_path=log_path_of(entry))
-            ctx.store.remember_error(owner, discover_error)
+        discover_error = _discover(owner, entry)
     payload = status_payload(owner, entry)
     payload.update({"connect": info, "warnings": warnings, "discover_error": discover_error,
                     "ca_source": ca_source})
     return ok_response(payload)
 
 
+def _discover(owner: Key, entry: _store.Entry) -> Optional[Dict[str, Any]]:
+    """Read the gateways. A failure does not undo the login: it is returned."""
+    store = gateway_context().store
+    try:
+        entry.session.discover()
+    except AiguardError as exc:
+        error = error_dict(exc, log_path=log_path_of(entry))
+        store.remember_error(owner, error, "discover")
+        return error
+    store.resolve_error(owner, "discover")
+    return None
+
+
 @bp.route("/api/domain", methods=["POST"])
 @login_required
 @api
 def api_domain():
-    ctx = gateway_context()
     data = request_body()
     domain = text_field(data, "domain", label="The domain", required=True, max_len=128)
     owner, entry, sess = use_session("pick the domain again", connected=True)
     rate_limit("domain", "domain switch")
     info = web_connection(sess.select_domain(domain))
     refuse_if_closed(entry)
-    discover_error = None
-    try:
-        sess.discover()
-    except AiguardError as exc:
-        discover_error = error_dict(exc, log_path=log_path_of(entry))
-        ctx.store.remember_error(owner, discover_error)
-    return ok_response({"connect": info, "discover_error": discover_error,
+    return ok_response({"connect": info, "discover_error": _discover(owner, entry),
                         "status": status_payload(owner, entry)})
 
 
@@ -167,18 +189,10 @@ def api_domain():
 def api_disconnect():
     ctx = gateway_context()
     owner = owner_key()
-    if owner is not None and ctx.jobs.is_busy(owner):
-        raise BadInput("An operation is still running", code="web.job_running", status=409,
-                       why="Disconnecting now would log out in the middle of it.",
-                       fix=["Wait for it to finish, then disconnect"])
     entry = ctx.store.get(owner, touch=False) if owner else None
-    busy = _store.session_busy(entry.session) if entry is not None else None
-    if busy:
-        # A synchronous request (connect, domain, plan, prompt...) is talking to a server.
-        raise BadInput("An operation is still running (%s)" % busy, code="web.job_running",
-                       status=409, why="Disconnecting now would log out in the middle of it.",
-                       fix=["Wait for it to finish (a login can take up to a minute), then "
-                            "disconnect"])
+    if entry is not None:
+        # also refuses while a request (connect, plan, prompt...) is talking to a server
+        need_idle(owner, entry.session, "disconnect")
     dropped = ctx.store.drop(owner) if owner else False
     return ok_response({"connected": False, "dropped": dropped,
                         "status": status_payload(owner, None)})
@@ -191,6 +205,7 @@ def api_gateway():
     data = request_body()
     name = text_field(data, "name", label="The gateway name", required=True, max_len=128)
     owner, entry, sess = use_session("pick the gateway again", connected=True)
+    rate_limit("gateway", "gateway choice")
     gw = sess.select_gateway(name)
     return ok_response({"gateway": gw.to_dict(), "status": status_payload(owner, entry)})
 
@@ -209,6 +224,7 @@ def api_outbound_ca():
     # A running preflight or scene reads the current file: change it only when idle.
     owner, entry, sess = use_session("set the outbound CA again", create=not from_mgmt,
                                      connected=from_mgmt)
+    rate_limit("outbound-ca", "outbound CA")
     cert: Optional[Dict[str, Any]] = None
     if from_mgmt:
         pem, cert = _outbound_ca_from_management(sess)

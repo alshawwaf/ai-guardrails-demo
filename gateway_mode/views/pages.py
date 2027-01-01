@@ -9,7 +9,6 @@ from flask_login import login_required
 
 from aiguard.plan import THREAT_TRACKS
 
-from ..context import mask_hint
 from ..guards import gateway_context, owner_key
 from ..status import IDLE_MINUTES, status_payload
 from . import bp
@@ -27,15 +26,18 @@ _STEP_IDS = [s for s, _ in STEPS]
 
 def _page_context(step: str) -> Dict[str, Any]:
     ctx = gateway_context()
-    key = ctx.saved_lakera_key()
+    owner = owner_key()
+    entry = ctx.store.get(owner) if owner else None     # a page view restarts the idle timer
+    saved = ctx.saved_key_view(entry.session if entry is not None else None)
     number = _STEP_IDS.index(step) + 1 if step in _STEP_IDS else 1
     return {
         "gw_steps": STEPS,
         "gw_step": step,
         "gw_step_no": number,
         "gw_step_total": len(STEPS),
-        "gw_saved": {"project_id": ctx.saved_project_id(), "key_saved": bool(key),
-                     "key_hint": mask_hint(key)},
+        "gw_saved": {"project_id": ctx.saved_project_id(), "key_saved": saved["usable"],
+                     "key_hint": saved["hint"], "key_exists": saved["exists"],
+                     "key_reason": saved["reason"]},
         "gw_tracks": THREAT_TRACKS,
         "gw_idle_minutes": IDLE_MINUTES,
         "gw_defaults": ctx.defaults_view(),
@@ -57,9 +59,6 @@ def index():
 
 def _make_page(step: str) -> Callable[[], Any]:
     def view():
-        owner = owner_key()
-        if owner is not None:
-            gateway_context().store.get(owner)      # a page view restarts the idle timer
         return render_template("gateway/%s.html" % step, **_page_context(step))
 
     view.__name__ = "page_%s" % step

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import secrets
 import traceback
@@ -25,6 +26,7 @@ from .errors import (
     not_connected,
     ok_response,
     session_closed,
+    too_many_sessions,
 )
 from .inputs import text_field
 from .jobs import error_dict
@@ -97,6 +99,13 @@ def match_logs(sess: Any) -> Optional[str]:
     return None
 
 
+def client_id(owner: Key) -> Dict[str, str]:
+    """Who pressed the button, for the log. Many people can share one login, so the address
+    and a short hash of the browser id tell them apart."""
+    return {"client_address": request.remote_addr or "-",
+            "browser": hashlib.sha256(owner[1].encode("utf-8")).hexdigest()[:8]}
+
+
 def log_path_of(entry: Optional[_store.Entry]) -> Optional[str]:
     if entry is None:
         return None
@@ -106,8 +115,9 @@ def log_path_of(entry: Optional[_store.Entry]) -> Optional[str]:
 def need_idle(owner: Key, sess: Any, then: str) -> None:
     """Refuse while a job of this browser, or an engine operation, is running."""
     fix = "Wait for it to finish, then %s" % then
-    if gateway_context().jobs.is_busy(owner):
-        raise job_running(fix=fix)
+    job = gateway_context().jobs.running(owner)
+    if job is not None:
+        raise job_running(fix=fix, job=job)
     busy = _store.session_busy(sess)
     if busy:
         raise job_running("Another operation is still running (%s)" % busy, fix=fix)
@@ -153,7 +163,9 @@ def provider_field(data: Dict[str, Any]) -> str:
 
 def api(fn: Callable[..., Any]) -> Callable[..., Any]:
     """JSON API wrapper: JSON-object bodies for POST (415/413/400 otherwise), five-field
-    errors for refused input and AiguardError, remembers the last error for Diagnostics."""
+    errors for refused input and AiguardError. The last error stays for Diagnostics until
+    the same operation works."""
+    operation = fn.__name__.replace("api_", "", 1)
 
     @wraps(fn)
     def wrapper(*args: Any, **kwargs: Any):
@@ -176,9 +188,15 @@ def api(fn: Callable[..., Any]) -> Callable[..., Any]:
                                                code="web.bad_json").to_dict(), 400)
             g.gw_body = data
         try:
-            return fn(*args, **kwargs)
+            response = fn(*args, **kwargs)
+            if request.method == "POST" and response.status_code == 200:    # 202: a job
+                gateway_context().store.resolve_error(owner_key(), operation)
+            return response
         except _store.SessionClosed:
             exc = session_closed()
+            return error_response(exc.to_dict(), exc.status)
+        except _store.TooManySessions:
+            exc = too_many_sessions()
             return error_response(exc.to_dict(), exc.status)
         except BadInput as exc:
             return error_response(exc.to_dict(), exc.status, headers=exc.headers)
@@ -186,7 +204,7 @@ def api(fn: Callable[..., Any]) -> Callable[..., Any]:
             owner = owner_key()
             entry = gateway_context().store.get(owner, touch=False) if owner else None
             err = error_dict(exc, log_path=log_path_of(entry))
-            gateway_context().store.remember_error(owner, err)
+            gateway_context().store.remember_error(owner, err, operation)
             return error_response(err, http_status(exc))
         except Exception as exc:  # noqa: BLE001 - JSON five-field error, details in the run log
             owner = owner_key()
@@ -200,16 +218,26 @@ def api(fn: Callable[..., Any]) -> Callable[..., Any]:
                 except Exception:  # noqa: BLE001
                     pass
             err = error_dict(exc, log_path=log_path_of(entry))
-            gateway_context().store.remember_error(owner, err)
+            gateway_context().store.remember_error(owner, err, operation)
             return error_response(err, 500)
 
     return wrapper
 
 
 def start_job(owner: Key, entry: _store.Entry, kind: str, fn: Callable[..., Any], *,
-              steps: Optional[List[dict]] = None, label: str = ""):
+              steps: Optional[List[dict]] = None, label: str = "", operation: str = "",
+              target: Optional[Dict[str, str]] = None, may_change: bool = False):
+    """Run ``fn(job)`` in the background and answer 202 with the job. ``operation``: what
+    its error is remembered under, when that is not ``kind``."""
     ctx = gateway_context()
+    operation = operation or kind
+
+    def settle(job: Any) -> None:
+        if job.status == "done":
+            ctx.store.resolve_error(owner, operation)
+
     job = ctx.jobs.start(kind, owner, fn, steps=steps, log_path=log_path_of(entry),
-                         label=label or kind,
-                         on_error=lambda err: ctx.store.remember_error(owner, err))
+                         label=label or kind, target=target, may_change=may_change,
+                         on_error=lambda err: ctx.store.remember_error(owner, err, operation),
+                         on_done=settle)
     return ok_response({"job": job.to_dict()}, 202)

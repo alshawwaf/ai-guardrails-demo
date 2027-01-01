@@ -21,6 +21,7 @@ from ..guards import (
     user_id,
 )
 from ..inputs import ID_RE, choice_field, request_body, text_field
+from ..limits import rate_limit
 from ..status import status_payload
 from . import bp
 
@@ -61,6 +62,7 @@ def api_prompt():
         except AiguardError:
             prompt_id = "custom"
     _owner, _entry, sess = use_session("send the prompt", create=True)
+    rate_limit("prompt", "prompt")
     ctx.refresh_provider_keys(sess)
     result = sess.run_prompt(text, provider=provider, expect=expect, prompt_id=prompt_id)
     warnings: List[str] = []
@@ -93,6 +95,7 @@ def api_scene():
                        fix=["Type your prompt in the box and press Send"])
     provider = provider_field(data)
     owner, entry, sess = use_session("start the scene", create=True)
+    rate_limit("scene", "scene")
     user = user_id()
 
     def run(job):
@@ -128,6 +131,7 @@ def api_scene():
 @api
 def api_correlate():
     _owner, _entry, sess = use_session("look for the logs again", connected=True)
+    rate_limit("correlate", "log search")
     failure = match_logs(sess)
     return ok_response({"results": _result_payload(sess, list(sess.results)),
                         "summary": sess.summary(), "warnings": [failure] if failure else [],
@@ -142,7 +146,20 @@ def api_tls_check():
     data = request_body()
     provider = provider_field(data)
     _owner, _entry, sess = use_session("check again", create=True)
+    rate_limit("tls-check", "TLS check")
     return ok_response({"tls": sess.tls_check(provider), "provider": provider})
+
+
+@bp.route("/api/results/clear", methods=["POST"])
+@login_required
+@api
+def api_clear_results():
+    """Start a new demo: forget the prompts sent so far, keep the connection, the key and
+    the installed policy. What is in the app's Logs stays there."""
+    owner, entry, sess = use_session("clear the results")
+    sess.clear_results()
+    gateway_context().jobs.forget(owner, "scene")
+    return ok_response({"status": status_payload(owner, entry)})
 
 
 @bp.route("/api/discard", methods=["POST"])

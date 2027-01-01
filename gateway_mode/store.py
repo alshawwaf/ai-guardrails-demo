@@ -13,8 +13,10 @@
 * Files named by ``protected`` (a callable returning paths: the management CA file the
   lab installer configured in ``AIGUARD_MGMT_CA_FILE``) are never deleted, whatever
   refers to them. The console reads that file in place and never copies it here.
-* At most ``max_per_user`` entries per signed-in user (the least recently used idle one is
-  closed first), and the per-key history is bounded.
+* At most ``max_per_user`` entries per signed-in user. A new browser takes the place of the
+  least recently used one that is not connected; a connected session is never closed for it
+  (people share one login in a demo), the new browser is refused instead. The per-key
+  history is bounded.
 * An engine Session that is in the middle of a synchronous operation (``Session.busy``)
   is never expired; when one is closed anyway (disconnect race, shutdown) a watcher closes
   it again once the operation ends, so a login that completes late is logged out.
@@ -41,6 +43,8 @@ __all__ = [
     "MAX_ENTRIES_PER_USER",
     "CaPemError",
     "SessionClosed",
+    "TooManySessions",
+    "max_sessions",
     "session_busy",
     "Entry",
     "SessionStore",
@@ -52,10 +56,18 @@ __all__ = [
 
 IDLE_SECONDS = 60 * 60
 CA_PEM_MAX_BYTES = 64 * 1024
-MAX_ENTRIES_PER_USER = 5
+MAX_ENTRIES_PER_USER = 20
 MAX_HISTORY = 500
 LATE_CLOSE_SECONDS = 15 * 60
 _CA_NAME_RE = re.compile(r"^[0-9a-f]{32}\.pem$")
+
+# Which remembered errors an operation that worked settles (others settle their own).
+RESOLVES: Dict[str, Tuple[str, ...]] = {
+    "connect": ("connect", "domain"),
+    "domain": ("connect", "domain"),
+    "apply": ("apply", "plan"),
+    "rollback": ("rollback", "apply", "https-fix"),
+}
 
 Key = Tuple[str, str]
 
@@ -78,8 +90,18 @@ class CaPemError(ValueError):
     """The uploaded CA text is not acceptable (message is user-facing, no secrets)."""
 
 
+class TooManySessions(RuntimeError):
+    """This user has the maximum number of connected sessions."""
+
+
 class SessionClosed(RuntimeError):
     """The entry was closed (disconnect, expiry) while a request was still using it."""
+
+
+def max_sessions() -> int:
+    """Sessions per signed-in user: ``AIGUARD_MAX_SESSIONS`` (1 to 200)."""
+    text = (os.environ.get("AIGUARD_MAX_SESSIONS") or "").strip()
+    return int(text) if text.isdigit() and 1 <= int(text) <= 200 else MAX_ENTRIES_PER_USER
 
 
 def session_busy(sess: Any) -> Optional[str]:
@@ -199,7 +221,6 @@ class Entry(object):
         self.mgmt_ca: Optional[Path] = None       # CA for the management server
         self.outbound_ca: Optional[Path] = None   # gateway outbound (HTTPS Inspection) CA
         self.retired: List[Path] = []             # replaced CA files, deleted on close
-        self.last_error: Optional[dict] = None
         self.closed = False
 
     def log_paths(self) -> Dict[str, Optional[str]]:
@@ -281,26 +302,23 @@ class SessionStore(object):
         return entry
 
     def _evict_for(self, user: str) -> List[Entry]:
-        """Entries of ``user`` to close so a new one fits (least recently used idle ones;
-        caller holds the lock)."""
+        """Take out entries of ``user`` so a new one fits: the least recently used ones that
+        are idle and not connected (caller holds the lock, and closes them). Raises
+        :class:`TooManySessions` when there are not enough."""
         mine = sorted((e for k, e in self._entries.items() if k[0] == user),
                       key=lambda e: e.last_used)
-        out: List[Entry] = []
-        excess = len(mine) - self.max_per_user + 1
-        for e in mine:
-            if excess <= 0:
-                break
-            if self._in_use(e):
-                continue
-            self._entries.pop(e.key, None)
-            out.append(e)
-            excess -= 1
+        excess = max(0, len(mine) - self.max_per_user + 1)
+        out = [e for e in mine if getattr(e.session, "client", None) is None
+               and not self._in_use(e)][:excess]
+        if len(out) < excess:
+            raise TooManySessions("%d sessions are in use" % len(mine))
+        for e in out:
+            del self._entries[e.key]
         return out
 
     def create(self, key: Key) -> Entry:
         """The existing entry for ``key``, or a new one with a fresh engine Session.
-        Keeps at most ``max_per_user`` entries per user (closes the least recently used
-        idle one)."""
+        Keeps at most ``max_per_user`` entries per user (see :meth:`_evict_for`)."""
         existing = self.get(key)
         if existing is not None:
             return existing
@@ -308,24 +326,25 @@ class SessionStore(object):
         sess = session_factory(home=self.home)
         entry = Entry(key, sess, self.clock())
         evicted: List[Entry] = []
-        with self._lock:
-            race = self._entries.get(key)
-            if race is not None:
-                new_entry = None
-            else:
-                evicted = self._evict_for(key[0])
-                self._entries[key] = entry
-                new_entry = entry
-                self._hist(key).update(entry.log_paths())
+        try:
+            with self._lock:
+                race = self._entries.get(key)
+                if race is None:
+                    evicted = self._evict_for(key[0])
+                    self._entries[key] = entry
+                    self._hist(key).update(entry.log_paths())
+        except TooManySessions:
+            sess.close()
+            raise
         for old in evicted:
             self._close(old, reason="too many sessions for this user")
-        if new_entry is None:
+        if race is not None:
             # another request created it first; discard ours
             try:
                 sess.close()
             except Exception:  # noqa: BLE001
                 pass
-            return race  # type: ignore[return-value]
+            return race
         if self.on_create is not None:
             try:
                 self.on_create(sess)
@@ -343,14 +362,24 @@ class SessionStore(object):
 
     # ------------------------------------------------------------------ errors / history
 
-    def remember_error(self, key: Optional[Key], error: Optional[dict]) -> None:
+    def remember_error(self, key: Optional[Key], error: Optional[dict],
+                       operation: str = "") -> None:
+        """Keep ``error`` as the last error of this browser, with the time and the
+        ``operation`` that failed, until :meth:`resolve_error`."""
         if key is None or not isinstance(error, dict):
             return
+        error = dict(error, operation=operation or None,
+                     at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         with self._lock:
-            entry = self._entries.get(key)
-            if entry is not None:
-                entry.last_error = error
             self._hist(key)["last_error"] = error
+
+    def resolve_error(self, key: Optional[Key], operation: str) -> None:
+        """``operation`` worked: forget the last error when it is the one this settles."""
+        settled = RESOLVES.get(operation, (operation,))
+        with self._lock:
+            record = self._history.get(key) if key is not None else None
+            if record and (record.get("last_error") or {}).get("operation") in settled:
+                del record["last_error"]
 
     def history(self, key: Optional[Key]) -> Dict[str, Any]:
         if key is None:

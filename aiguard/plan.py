@@ -250,6 +250,8 @@ class Plan:
             "protected_scope": self.protected_scope, "client_host_name": self.client_host_name,
             "field_variant": self.field_variant, "is_cluster": self.is_cluster,
             "created_at": self.created_at, "warnings": list(self.warnings),
+            "install": {"access": self.install_access,
+                        "threat_prevention": self.install_threat_prevention},
             "options": self.options, "counts": counts,
             "steps": [s.to_dict() for s in self.steps], "api_calls": self.api_calls(),
         })

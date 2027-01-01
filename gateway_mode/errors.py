@@ -51,8 +51,15 @@ def no_gateway() -> BadInput:
 
 def job_running(what: str = "Another operation is still running", *,
                 fix: str = "Wait for it to finish, then try again",
-                why: Optional[str] = None) -> BadInput:
-    return BadInput(what, code="web.job_running", status=409, why=why, fix=[fix])
+                why: Optional[str] = None, job: Any = None) -> BadInput:
+    """``job``: the running :class:`gateway_mode.jobs.Job`, when it is one. The page follows
+    it instead of offering the action again."""
+    state = "This request changed nothing."
+    if job is not None and job.may_change:
+        state += " The operation that is running can still change the policy."
+    return BadInput(what, code="web.job_running", status=409, why=why, fix=[fix], state=state,
+                    details={"job": {"id": job.id, "kind": job.kind, "label": job.label,
+                                     "target": dict(job.target)}} if job is not None else None)
 
 
 def session_closed() -> BadInput:
@@ -63,6 +70,16 @@ def session_closed() -> BadInput:
                     fix=["Connect again"],
                     state="Anything that logged in late was logged out again. Nothing was "
                           "changed.")
+
+
+def too_many_sessions() -> BadInput:
+    return BadInput("Too many browsers are connected with this login",
+                    code="web.too_many_sessions", status=409,
+                    why="Each browser has its own management session, and the limit for one "
+                        "user is reached. Connected sessions are not closed for a new one.",
+                    fix=["Press Disconnect in a browser that is no longer used, or wait until "
+                         "it expires",
+                         "Or raise AIGUARD_MAX_SESSIONS on the server"])
 
 
 _STATUS_BY_CODE = {

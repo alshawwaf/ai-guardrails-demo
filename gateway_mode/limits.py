@@ -18,7 +18,10 @@ from .guards import user_id
 
 # Attempts per minute, per signed-in user and client address (each opens connections to
 # a management server or the AI Guardrails cloud, or changes the policy).
-RATE_LIMITS: Dict[str, int] = {"connect": 10, "domain": 10, "lakera": 10, "apply": 10}
+RATE_LIMITS: Dict[str, int] = {"connect": 10, "domain": 10, "lakera": 10, "apply": 10,
+                               "rollback": 10, "preflight": 20, "plan": 30, "gateway": 30,
+                               "outbound-ca": 20, "prompt": 60, "scene": 20,
+                               "correlate": 60, "tls-check": 30}
 
 
 class LocalWindow(object):

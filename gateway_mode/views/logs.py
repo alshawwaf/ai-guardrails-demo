@@ -15,6 +15,7 @@ from .. import store as _store
 from ..errors import BadInput, ok_response, safe_json
 from ..guards import api, gateway_context, owner_key
 from ..inputs import int_field
+from ..jobs import file_name
 from . import bp
 
 _FILTER_RE = re.compile(r"^[A-Za-z_,\-]{0,100}$")
@@ -30,7 +31,11 @@ def api_job(job_id: str):
     job = gateway_context().jobs.get(job_id, owner) if known else None
     if job is None:
         raise BadInput("This job was not found", code="web.job_not_found", status=404,
-                       why="Jobs belong to the browser session that started them.")
+                       why="Jobs belong to the browser that started them, and are forgotten when "
+                           "the app restarts.",
+                       fix=["Reload the page. If a change was running, check the rollback "
+                            "points on Approve and install before you approve anything again"],
+                       state="The console does not know how this operation ended.")
     return safe_json(job.to_dict())
 
 
@@ -69,7 +74,7 @@ def api_log():
         totals = _log_totals(_store.read_jsonl_tail(Path(jsonl), 5000) if jsonl else [])
         path = hist.get("log_path")
     # Log lines are returned exactly as written (no web rewording).
-    return safe_json({"ok": True, "records": records, "log_path": path,
+    return safe_json({"ok": True, "records": records, "log_path": path, "log_file": file_name(path),
                       "components": totals["components"], "counts": totals["levels"],
                       "live": entry is not None},
                      raw=True)

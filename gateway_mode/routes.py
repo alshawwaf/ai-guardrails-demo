@@ -12,9 +12,10 @@ anything else gets 415; same-origin is enforced app-wide by the app):
 * ``GET  status`` -> Session.status() + {"job", "web", "defaults"}
 * ``POST gateway`` {name} ; ``POST preflight`` {package?} -> job
 * ``POST lakera`` {api_key | use_saved, project_id, direct_check?} -> {lakera}
-* ``POST plan`` {options} | {template: "https-inspection", add_rule} -> {plan}
-* ``POST apply`` {plan_id, typed: "APPROVE", acknowledge: true, confirm?} -> job
-* ``POST rollback`` {rollback_id?, install?} -> job
+* ``POST plan`` {options} | {template: "https-inspection", add_rule} -> {plan, consent}
+* ``POST apply`` {plan_id, typed: "APPROVE", acknowledge: true, confirm?, approver?}
+  -> job
+* ``POST rollback`` {rollback_id, install?, acknowledge?, approver?} -> job
 * ``POST prompt`` {text, provider, expect, prompt_id?} -> {result, diagnosis, summary}
 * ``POST scene`` {scene_id, provider} -> job
 * ``GET  jobs/<id>`` -> job dict ; ``GET log?level=&component=&n=`` -> RunLog.tail
@@ -24,7 +25,17 @@ anything else gets 415; same-origin is enforced app-wide by the app):
   gateway's outbound CA for the prompts this server sends; ``from_management`` reads the
   public certificate with show-outbound-inspection-certificate), ``POST tls-check``
   {provider} (TLS handshake towards a provider, no prompt), ``POST discard`` (drop this
-  session's unpublished changes).
+  session's unpublished changes), ``POST results/clear`` (start a new demo: forget the
+  prompts sent so far).
+
+``plan.consent`` (also in ``status.plan``, ``status.https_plan`` and each rollback point) is
+what the user agrees to, built from the plan by :mod:`gateway_mode.consent`. A job has
+``target`` (the plan or rollback point), ``may_change`` and ``state``: what is known about
+the change, for a page that lost its connection.
+
+The Guard API key saved in Settings is only used (``use_saved``) while connected to
+``AIGUARD_MGMT_SERVER``; ``status.web.saved_key`` says why not. With ``AIGUARD_MGMT_LOCK``
+the console connects to no other server.
 
 Every JSON response passes through ``aiguard.redact.redact_obj``; secrets are never
 returned or rendered (only masked hints such as ``****abcd``). It then passes through
@@ -33,8 +44,8 @@ diagnoses becomes the console's own (fields and buttons), and errors get ``actio
 (rollback, HTTPS Inspection fix, outbound CA) the pages render as buttons. The run log
 (``GET log``) and the report are returned verbatim.
 
-``POST connect``, ``domain``, ``lakera`` and ``apply`` are rate limited per signed-in user
-and client address (:data:`gateway_mode.limits.RATE_LIMITS`) through the app's Flask-Limiter storage when it
+The requests that reach another server are rate limited per signed-in user and client
+address (:data:`gateway_mode.limits.RATE_LIMITS`) through the app's Flask-Limiter storage when it
 is registered in ``current_app.extensions["limiter"]`` (an in-process window otherwise).
 
 Defaults from the environment (:mod:`aiguard.envdefaults`, written to ``.env`` by the lab
