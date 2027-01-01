@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+# The pages of the header.
 PAGES = {
     "playground": "/",
     "gateway": "/gateway/",
@@ -13,10 +14,19 @@ PAGES = {
     "settings": "/settings",
     "apidocs": "/apidocs/",
 }
-# Built on the components. The others still use static/css/legacy.
-REBUILT = {"login": "/login", "playground": "/", "settings": "/settings", "apidocs": "/apidocs/", "error": "/no-such-page",
-           "run": "/runs/no-such-run", "logs": "/logs", "dashboard": "/dashboard", "benchmarking": "/benchmarking",
-           "gateway": "/gateway/"}
+OTHER_PAGES = {
+    "login": "/login",
+    "error": "/no-such-page",
+    "run": "/runs/no-such-run",  # test_run_page.py opens a real run
+    **{"gateway-" + step: "/gateway/" + step for step in ("preflight", "configure", "install", "demo", "diagnostics")},
+}
+
+
+def open_named(open_page, name):
+    page = open_page({**PAGES, **OTHER_PAGES}[name], signed_in=name != "login")
+    if name in ("error", "run"):
+        page.watch.expected = ["404"]  # the browser logs the status itself
+    return page
 
 
 def fits(page):
@@ -34,23 +44,21 @@ def test_page_starts(open_page, name):
         assert fits(page), width
 
 
-@pytest.mark.parametrize("name", ["login", "playground", "settings", "apidocs", "dashboard", "benchmarking"])
+@pytest.mark.parametrize("name", [*PAGES, *OTHER_PAGES])
 def test_presentation_mode_fits(open_page, name):
-    page = open_page(REBUILT[name], signed_in=name != "login")
+    page = open_named(open_page, name)
     page.click("#present-toggle")
     for width in (1366, 800):
         page.set_viewport_size({"width": width, "height": 768})
         assert fits(page), width
 
 
-@pytest.mark.parametrize("name", REBUILT)
-def test_rebuilt_page_shows_its_heading(open_page, name):
-    page = open_page(REBUILT[name], signed_in=name != "login")
+@pytest.mark.parametrize("name", [*PAGES, *OTHER_PAGES])
+def test_every_page_has_one_heading(open_page, name):
+    page = open_named(open_page, name)
     if name == "apidocs":
         page.click(".opblock-post .opblock-summary-control")
         page.wait_for_selector(".opblock-body")
-    if name in ("error", "run"):  # test_run_page.py opens a real run
-        page.watch.expected = ["404"]  # the browser logs the status itself
     assert page.locator("main h1:visible").count() == 1
 
 

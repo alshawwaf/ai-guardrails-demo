@@ -167,7 +167,7 @@ def test_playground_has_its_places_and_one_heading(logged_in_client):
     assert html.count("<h1") == 1 and "<noscript" in html
     for place in ("readiness", "library", "composer", "result"):
         assert 'id="%s"' % place in html
-    assert "css/pages/playground.css" in html and "css/legacy" not in html
+    assert "css/pages/playground.css" in html
 
 
 def test_playground_page_holds_no_settings(logged_in_client, clean_settings, monkeypatch):

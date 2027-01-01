@@ -3,16 +3,8 @@
 from __future__ import annotations
 
 import pytest
+from browser import eventually
 from test_playground import app, button, playground, send, session_state  # noqa: F401  (fixtures)
-
-
-def eventually(page, expression):
-    """Not wait_for_function: it needs eval(), which the content security policy refuses."""
-    for _ in range(60):
-        if page.evaluate(expression):
-            return
-        page.wait_for_timeout(50)
-    raise AssertionError(expression)
 
 
 @pytest.fixture

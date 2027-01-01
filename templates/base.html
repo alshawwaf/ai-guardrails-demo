@@ -22,7 +22,7 @@
                      "components/pipeline"] -%}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/' ~ sheet ~ '.css') }}" />
     {% endfor -%}
-    {#- Styles of one page, and legacy/legacy.css on the pages that are not rebuilt yet. -#}
+    {#- Styles of one page. -#}
     {% block head_styles %}{% endblock %}
     {#- Classic scripts a page needs. No inline scripts or style attributes: the CSP allows 'self' only. -#}
     {% block head_scripts %}{% endblock %}

@@ -1,7 +1,4 @@
 /* The order of the cascade layers, loaded before every other style sheet.
    A later layer wins over an earlier one, whatever the selectors look like.
-   Each file puts its rules into one of these layers; templates/base.html links the files.
-
-   "legacy" holds the old styles of the pages that are not rebuilt yet (static/css/legacy/).
-   Delete the layer together with that folder. */
-@layer tokens, base, legacy, components, pages, utilities;
+   Each file puts its rules into one of these layers; templates/base.html links the files. */
+@layer tokens, base, components, pages, utilities;

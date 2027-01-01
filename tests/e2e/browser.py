@@ -33,3 +33,13 @@ def signed_in_state(browser, app):
     state = context.storage_state()
     context.close()
     return state
+
+
+def eventually(page, expression):
+    """Wait until a JavaScript expression is true. Not wait_for_function: when its first try
+    comes too early it needs eval(), which the content security policy refuses."""
+    for _ in range(300):
+        if page.evaluate(expression):
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError(expression)

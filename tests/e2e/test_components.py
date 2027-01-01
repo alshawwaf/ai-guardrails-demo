@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from browser import eventually
 
 
 def focused(page, expression):
@@ -34,7 +35,7 @@ def test_text_has_enough_contrast(open_gallery):
                 return 0.2126 * r + 0.7152 * g + 0.0722 * b;
               };
               const out = [];
-              const wanted = ".pill, .tag, .verdict__word, .verdict__text, .callout p, .btn:not(:disabled), .help, .field__error, .tab, .nav-link, th, td, .card__lead, .stat__note, .page-head__lead";
+              const wanted = ".pill, .tag, .verdict__word, .verdict__text, .callout p, .btn:not(:disabled), .help, .field__error, .tab, .nav-link, th, td, .card__lead, .page-head__lead";
               for (const node of document.querySelectorAll(wanted)) {
                 if (!node.textContent.trim() || !node.getClientRects().length || node.closest("[data-state=off]")) continue;
                 const layers = [];
@@ -143,7 +144,7 @@ def test_confirm_needs_a_clear_yes(open_gallery):
     page.mouse.click(5, 5)
     page.click("#ask")
     page.click("dialog .btn--danger-solid")
-    page.wait_for_function("gallery.answers.length === 4")
+    eventually(page, "gallery.answers.length === 4")
     assert page.evaluate("gallery.answers") == [False, False, False, True]
 
 
@@ -216,7 +217,7 @@ def test_pipeline_result_and_details(open_gallery):
 def test_chart_is_drawn_again_in_the_new_theme(open_gallery):
     page = open_gallery(color_scheme="dark")
     canvas = "document.querySelector('.chart canvas')"
-    page.wait_for_function("window.Chart && Chart.getChart(%s)" % canvas)
+    eventually(page, "Boolean(window.Chart && Chart.getChart(%s))" % canvas)
     color = "Chart.getChart(%s).data.datasets[0].backgroundColor[0]" % canvas
     before = page.evaluate(color)
     page.click("#theme-toggle")

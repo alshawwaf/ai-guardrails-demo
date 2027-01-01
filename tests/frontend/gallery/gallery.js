@@ -119,9 +119,7 @@ const chart = createChart({
 });
 main.append(el("div", { class: "grid" },
   el("section", { class: "card" }, el("div", { class: "card__head" }, el("h2", {}, "Chart")), chart.element),
-  el("section", { class: "card stack" }, el("h2", {}, "Figures"), el("div", { class: "grid" },
-    [["Runs", "1,204", "last 7 days"], ["Blocked", "18%", "217 of 1,204"], ["Scan time", "143 ms", "median"]].map(([label, value, note]) =>
-      el("div", { class: "stat" }, el("span", { class: "stat__label" }, label), el("span", { class: "stat__value" }, value), el("span", { class: "stat__note" }, note)))),
+  el("section", { class: "card stack" }, el("h2", {}, "Cards to choose from"),
   el("button", { class: "card card--tight card--action", type: "button", "aria-pressed": "true" }, el("h3", {}, "Direct override"), el("p", { class: "card__lead" }, "Asks the model to forget its rules.")),
   el("button", { class: "card card--tight card--action", type: "button" }, el("h3", {}, "Meeting summary"), el("p", { class: "card__lead" }, "Everyday work that must pass.")))));
 chart.draw();

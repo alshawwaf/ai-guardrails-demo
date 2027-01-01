@@ -6,6 +6,7 @@ import json
 import socket
 
 import pytest
+from browser import eventually
 
 DONE = "#result a[download]"  # the files are offered when every scan is done
 VENDORS = ["Check Point AI Guardrails", "Azure AI Content Safety", "LLM Guard"]
@@ -249,7 +250,7 @@ def test_an_open_scenario_follows_its_scans(open_bench):
     start_library(page)
     page.click(".matrix .table__open >> nth=3")
     page.wait_for_selector("dialog .compare__reported >> text=Waiting")
-    page.wait_for_function("() => !/Waiting|Scanning/.test(document.querySelector('dialog .compare').innerText)")
+    eventually(page, "!/Waiting|Scanning/.test(document.querySelector('dialog .compare').innerText)")
     assert all("Nothing found" in text or "Threat" in text for text in column(page, "reported"))
     page.keyboard.press("Escape")
     stop(page)

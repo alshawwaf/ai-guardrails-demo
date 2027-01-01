@@ -600,11 +600,6 @@ class SessionStore(object):
                 pass
         return alive
 
-    def busy_keys(self) -> List[Key]:
-        """Keys whose engine Session is in the middle of an operation."""
-        with self._lock:
-            return [k for k, e in self._entries.items() if session_busy(e.session) is not None]
-
     def close_all(self, *, discard_busy: bool = False) -> None:
         """Close every entry (``discard_busy``: first discard the unpublished changes of a
         session that is still in the middle of an operation)."""

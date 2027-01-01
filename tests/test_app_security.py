@@ -93,13 +93,6 @@ def pre_upgrade_install(monkeypatch, tmp_path):
     return marker
 
 
-@pytest.fixture
-def no_model_lists(monkeypatch):
-    """Settings/playground pages must not try to reach model providers."""
-    for provider in ("openai", "gemini", "ollama", "anthropic"):
-        monkeypatch.setattr("guardrails.providers.%s.list_models" % provider, list)
-
-
 def _url_for_rule(rule):
     return re.sub(r"<(?:[^:<>]+:)?([^<>]+)>", "x", rule.rule)
 
@@ -515,7 +508,7 @@ def test_api_settings_when_nothing_configured(logged_in_client, clean_settings):
     assert all(v == "" for v in data["masked"].values())
 
 
-def test_settings_page_never_renders_secrets(app_module, logged_in_client, clean_settings, no_model_lists):
+def test_settings_page_never_renders_secrets(app_module, logged_in_client, clean_settings):
     values = {field: fake_key() for field in SECRET_FIELDS}
     form = dict(values)
     form.update(
@@ -556,7 +549,7 @@ def test_settings_page_never_renders_secrets(app_module, logged_in_client, clean
         assert app_module.get_setting("GEMINI_API_KEY") == values["gemini_api_key"]
 
 
-def test_settings_validation_rejects_bad_input(app_module, logged_in_client, clean_settings, no_model_lists):
+def test_settings_validation_rejects_bad_input(app_module, logged_in_client, clean_settings):
     response = logged_in_client.post(
         "/settings", data={"ollama_api_url": "file:///etc/passwd", "ollama_timeout": "abc", "api_key": fake_key()}
     )
@@ -1023,7 +1016,7 @@ def test_secret_file_creation_is_race_safe(secure_settings_mod, tmp_path):
 
 
 @pytest.mark.parametrize("path", ["/", "/playground", "/dashboard", "/logs", "/benchmarking", "/settings", "/apidocs/"])
-def test_pages_render_when_signed_in(logged_in_client, no_model_lists, path):
+def test_pages_render_when_signed_in(logged_in_client, path):
     response = logged_in_client.get(path)
     assert response.status_code == 200, path
 
@@ -1470,7 +1463,7 @@ def test_migration_leaves_no_plaintext_in_the_database_file(app_module, clean_se
 # ---------------------------------------------------------------------------
 
 
-def test_settings_refuse_http_for_keyed_endpoints(logged_in_client, clean_settings, no_model_lists):
+def test_settings_refuse_http_for_keyed_endpoints(logged_in_client, clean_settings):
     for field in ("azure_openai_endpoint", "azure_cs_endpoint"):
         response = logged_in_client.post("/settings", data={field: "http://contoso.cognitiveservices.azure.com"})
         assert response.status_code == 400, field
@@ -1479,7 +1472,7 @@ def test_settings_refuse_http_for_keyed_endpoints(logged_in_client, clean_settin
     assert logged_in_client.post("/settings", data={"ollama_api_url": "http://127.0.0.1:9"}).status_code == 302
 
 
-def test_http_endpoint_never_receives_a_key(app_module, logged_in_client, clean_settings, no_model_lists, monkeypatch):
+def test_http_endpoint_never_receives_a_key(app_module, logged_in_client, clean_settings, monkeypatch):
     with app_module.app.app_context():
         # As saved by an older version (set_setting skips the form's validation).
         app_module.set_setting("AZURE_CONTENT_SAFETY_KEY", fake_key("cs"))
@@ -1529,7 +1522,7 @@ def _form_fields(page):
     return fields
 
 
-def test_saved_out_of_range_timeout_does_not_block_saving(app_module, logged_in_client, clean_settings, no_model_lists):
+def test_saved_out_of_range_timeout_does_not_block_saving(app_module, logged_in_client, clean_settings):
     with app_module.app.app_context():
         app_module.set_setting("OLLAMA_TIMEOUT", "7200")  # accepted by older versions
     page = logged_in_client.get("/settings").get_data(as_text=True)
@@ -1545,7 +1538,7 @@ def test_saved_out_of_range_timeout_does_not_block_saving(app_module, logged_in_
         assert app_module.get_setting("OLLAMA_TIMEOUT") == "3600"  # the saved value is repaired
 
 
-def test_unchanged_invalid_value_does_not_block_saving(app_module, logged_in_client, clean_settings, no_model_lists, monkeypatch):
+def test_unchanged_invalid_value_does_not_block_saving(app_module, logged_in_client, clean_settings, monkeypatch):
     monkeypatch.setenv("AZURE_CONTENT_SAFETY_ENDPOINT", "http://cs-env.example.invalid")
     monkeypatch.setenv("OLLAMA_TIMEOUT", "7200")
     page = logged_in_client.get("/settings").get_data(as_text=True)
@@ -1609,7 +1602,7 @@ def _assert_first_party_scripts_only(response, path):
     assert csp.get("object-src") == "'none'" and csp.get("base-uri") == "'self'"
 
 
-def test_credential_pages_load_no_third_party_script(logged_in_client, no_model_lists, gateway_store):
+def test_credential_pages_load_no_third_party_script(logged_in_client, gateway_store):
     for path in ("/settings", "/gateway/connect", "/gateway/configure"):
         _assert_first_party_scripts_only(logged_in_client.get(path), path)
 
@@ -1618,14 +1611,14 @@ def test_login_page_loads_no_third_party_script(client):
     _assert_first_party_scripts_only(client.get("/login"), "/login")
 
 
-def test_chartjs_is_served_by_the_app_itself(logged_in_client, no_model_lists):
+def test_chartjs_is_served_by_the_app_itself(logged_in_client):
     for path in ("/", "/playground", "/dashboard", "/benchmarking"):
         _assert_first_party_scripts_only(logged_in_client.get(path), path)
 
 
 @pytest.mark.parametrize("path", ["/", "/playground", "/dashboard", "/logs", "/benchmarking", "/settings",
                                   "/apidocs/", "/gateway/connect", "/gateway/configure", "/gateway/demo"])
-def test_pages_have_no_inline_scripts(logged_in_client, no_model_lists, gateway_store, path):
+def test_pages_have_no_inline_scripts(logged_in_client, gateway_store, path):
     response = logged_in_client.get(path)
     assert response.status_code == 200, path
     page = response.get_data(as_text=True)
@@ -1634,7 +1627,7 @@ def test_pages_have_no_inline_scripts(logged_in_client, no_model_lists, gateway_
 
 
 # ---------------------------------------------------------------------------
-# Front end: failures are shown as failures, an ended session goes to /login
+# Front end: an ended session goes to /login
 # ---------------------------------------------------------------------------
 
 
@@ -1645,28 +1638,14 @@ def _js(relative):
     return (JS / relative).read_text(encoding="utf-8")
 
 
-def _js_function(source, signature):
-    body = source.split(signature, 1)[1]
-    return re.split(r"\n(?:export )?function |\n  function ", body, maxsplit=1)[0]
-
-
 def test_frontend_redirects_to_login_on_401():
-    utils = _js("shared/utils.js")
-    api_fetch = _js_function(utils, "export async function apiFetch")
-    assert "response.status === 401" in api_fetch and "redirectToLogin()" in api_fetch
+    """Every call goes through the two modules in core/ that go to the sign-in page on a 401."""
     assert 'window.location.assign("/login")' in _js("core/api.js")
-    # Every call of a page goes through core/, which goes to the sign-in page on a 401.
-    for page in sorted((JS / "pages").rglob("*.js")):
-        assert not re.search(r"(?<![\w.])fetch\(", page.read_text(encoding="utf-8")), page
-
-
-def test_frontend_never_shows_a_failed_scan_as_safe():
-    # The lists show the verdict of the server; they work nothing out from the other fields.
-    # tests/e2e/test_logs.py and test_dashboard.py check the same for those pages in a browser.
-    assert "trace.verdict" in _js_function(_js("shared/pipeline.js"), "export function scanToStages")
-    display = _js_function(_js("shared/traffic-flow.js"), "export function displayResults")
-    assert "data.guardrails_outbound_error" in display and "scanToStages(" in display
-    assert "data.request_failed" in display
+    callers = {p.relative_to(JS).as_posix() for p in JS.rglob("*.js")
+               if re.search(r"(?<![\w.])fetch\(", p.read_text(encoding="utf-8"))}
+    assert callers == {"core/api.js", "core/download.js"}
+    for caller in callers:
+        assert re.search(r"response\.status === 401\)[\s{]*redirectToLogin\(\)", _js(caller)), caller
 
 
 def test_quoted_admin_values_from_docker_env_file_are_unquoted(monkeypatch):

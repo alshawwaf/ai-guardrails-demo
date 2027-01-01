@@ -182,10 +182,6 @@ class Job(object):
                 score += s["pct"] / 100.0
         self.progress = max(self.progress, min(99, int(score * 100 / total)))
 
-    def set_message(self, message: str) -> None:
-        with self._lock:
-            self.message = _shown(message)
-
     # ------------------------------------------------------------------ outcome
 
     def _finish(self, status: str, result: Optional[dict], error: Optional[dict]) -> None:

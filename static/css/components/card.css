@@ -28,11 +28,6 @@
   .card--action[aria-pressed="true"],
   .card--action[aria-current="true"] { border-color: var(--accent-text); box-shadow: inset 3px 0 0 var(--accent-text); }
 
-  .stat { display: flex; flex-direction: column; gap: var(--sp-1); }
-  .stat__label { color: var(--text-muted); font-size: var(--fs-sm); font-weight: 500; }
-  .stat__value { font-size: var(--fs-3xl); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
-  .stat__note { color: var(--text-muted); font-size: var(--fs-xs); }
-
   /* Nothing here yet, still loading, or could not load */
   .state { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); padding: var(--sp-7) var(--sp-5); color: var(--text-muted); text-align: center; }
   .state__title { color: var(--text); font-weight: 600; }

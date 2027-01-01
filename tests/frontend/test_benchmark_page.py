@@ -10,7 +10,7 @@ def test_the_page_says_which_parts_the_script_fills(logged_in_client):
     assert html.count("<h1") == 1
     for part in ("vendors", "own-text", "scenario", "groups", "run", "result", "history-table", "clear"):
         assert 'id="%s"' % part in html, part
-    assert "css/pages/benchmarking.css" in html and "css/legacy" not in html
+    assert "css/pages/benchmarking.css" in html
     assert not re.search(r"\sstyle=|<script(?![^>]*\ssrc=)[^>]*>\s*\S", html)
 
 

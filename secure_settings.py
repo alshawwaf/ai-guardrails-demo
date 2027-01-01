@@ -47,7 +47,6 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 ENC_PREFIX_V1 = "enc:v1:"
 ENC_PREFIX_V2 = "enc:v2:"
-ENC_PREFIX = ENC_PREFIX_V2  # what encrypt(value, name) writes
 MAC_PREFIX = "mac:v1:"
 _AAD_PREFIX = b"aiguard-settings:v2:"
 _MAC_INFO = b"aiguard-settings-mac:v1"

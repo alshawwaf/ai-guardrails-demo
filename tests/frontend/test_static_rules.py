@@ -16,8 +16,6 @@ VENDOR = STATIC / "vendor"
 JS = STATIC / "js"
 TEMPLATES = ROOT / "templates"
 
-LEGACY_CSS = {"legacy", "gateway.css"}
-
 NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(NODE is None, reason="node is not installed")
 
@@ -32,10 +30,6 @@ def own_files(folder, pattern):
 
 def without_comments(css):
     return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
-
-
-def new_css():
-    return [p for p in own_files(STATIC / "css", "*.css") if not LEGACY_CSS & {p.name, p.parent.name}]
 
 
 def ids(path):
@@ -66,7 +60,7 @@ def test_pages_load_nothing_from_another_host():
 # ---- CSS ------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", new_css(), ids=ids)
+@pytest.mark.parametrize("path", own_files(STATIC / "css", "*.css"), ids=ids)
 def test_colours_only_in_the_tokens(path):
     if path.name == "tokens.css":
         return
@@ -75,7 +69,7 @@ def test_colours_only_in_the_tokens(path):
     assert re.findall(r":[^;{}]*\b(?:white|black|red|green|blue|gray|grey|orange|yellow|purple|pink)\b[^;{}]*;", css) == []
 
 
-@pytest.mark.parametrize("path", new_css(), ids=ids)
+@pytest.mark.parametrize("path", own_files(STATIC / "css", "*.css"), ids=ids)
 def test_important_only_where_it_must_win(path):
     css = without_comments(text(path))
     css = re.sub(r"@media \(prefers-reduced-motion: reduce\)\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)
@@ -87,8 +81,6 @@ def test_important_only_where_it_must_win(path):
 @pytest.mark.parametrize("path", own_files(STATIC / "css", "*.css"), ids=ids)
 def test_every_rule_is_in_a_cascade_layer(path):
     """One file without a layer would beat every component."""
-    if path.parent.name == "legacy" and path.name not in ("legacy.css", "page-benchmarking.css"):
-        return  # legacy.css imports these into the legacy layer
     assert outside_of_layers(without_comments(text(path))) == []
 
 
@@ -114,10 +106,9 @@ def test_tokens_that_are_used_exist():
     defined = set()
     for path in own_files(STATIC / "css", "*.css"):
         defined |= set(re.findall(r"(--[\w-]+)\s*:", text(path)))
-    set_by_script = {"--attack-color", "--pill-color", "--status-color"}
     for path in own_files(STATIC / "css", "*.css"):
         used = set(re.findall(r"var\((--[\w-]+)\s*\)", without_comments(text(path))))
-        assert used - defined - set_by_script == set(), ids(path)
+        assert used - defined == set(), ids(path)
 
 
 def test_both_themes_define_the_same_colours():
