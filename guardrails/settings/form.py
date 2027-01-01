@@ -5,8 +5,12 @@ from urllib.parse import urlsplit
 
 import secure_settings
 from guardrails.guard_client import guard_credentials
+from guardrails.outbound import base_url_problem
 from guardrails.settings.registry import (
+    AZURE_OPENAI_DEFAULT_DEPLOYMENT,
     HTTPS_ONLY_FIELDS,
+    KEYED_ENDPOINT_FIELDS,
+    OLLAMA_DEFAULT_URL,
     OLLAMA_TIMEOUT_RANGE,
     PLAIN_SETTING_FIELDS,
     SECRET_SETTING_FIELDS,
@@ -59,10 +63,8 @@ def raw_plain_setting_values():
     return {
         "project_id": project_id,
         "azure_openai_endpoint": setting_or_env("AZURE_OPENAI_ENDPOINT"),
-        "azure_openai_deployment": setting_or_env("AZURE_OPENAI_DEPLOYMENT", "gpt-4o-mini-2024-07-18"),
-        # Same display default as before (resolve_ollama_url maps localhost to
-        # the ollama-cpu container when that name resolves).
-        "ollama_api_url": setting_or_env("OLLAMA_API_URL", "http://localhost:11434"),
+        "azure_openai_deployment": setting_or_env("AZURE_OPENAI_DEPLOYMENT", AZURE_OPENAI_DEFAULT_DEPLOYMENT),
+        "ollama_api_url": setting_or_env("OLLAMA_API_URL", OLLAMA_DEFAULT_URL),
         "ollama_timeout": setting_or_env("OLLAMA_TIMEOUT", "120"),
         "azure_cs_endpoint": setting_or_env("AZURE_CONTENT_SAFETY_ENDPOINT"),
     }
@@ -89,6 +91,9 @@ def validate_plain_setting(field, value):
                 )
         elif parts.scheme.lower() not in ("http", "https") or not parts.hostname:
             return None, "%s must be an http:// or https:// URL." % label
+        problem = base_url_problem(value, has_key=field in HTTPS_ONLY_FIELDS)
+        if problem:
+            return None, "%s cannot be used: %s." % (label, problem)
     if field == "ollama_timeout":
         try:
             seconds = int(value)
@@ -150,13 +155,49 @@ def read_secret_fields(form):
     return cleared, updates, errors
 
 
+def moved_key_errors(form, updates):
+    """Refuse a new server for a key that the same form does not enter again.
+
+    Without this, anybody who is signed in could send a saved key, which the page never
+    shows, to a server of their own.
+    """
+    errors = []
+    for field, endpoint_key, secret_field, secret_key in KEYED_ENDPOINT_FIELDS:
+        removes_key = bool(form.get("clear_" + secret_field))
+        types_key = bool((form.get(secret_field) or "").strip()) and not removes_key
+        from_environment = os.getenv(endpoint_key) or ""
+        target = updates.get(endpoint_key, get_setting(endpoint_key)) or from_environment
+        saved_key = get_setting(secret_key)
+        kept_key = (None if removes_key else saved_key) or _secret_env_value(secret_key)
+        if types_key or not target or not kept_key:
+            continue
+        if _server(target) == _server(from_environment):
+            continue  # the operator of this server chose both
+        moved = _server(target) != _server(setting_or_env(endpoint_key))
+        # Removing the saved key brings back the one from the environment.
+        if moved or (removes_key and saved_key):
+            errors.append(
+                "%s names another server than the saved key was entered for. Enter the %s "
+                "again to use it there." % (SETTING_LABELS[field], SETTING_LABELS[secret_field]))
+    return errors
+
+
+def _server(url):
+    """(host, port) of an https address, None when it cannot be read."""
+    try:
+        parts = urlsplit(url.strip())
+        return ((parts.hostname or "").rstrip("."), parts.port or 443) if parts.hostname else None
+    except ValueError:
+        return None
+
+
 def read_plain_fields(form):
     """({key: new value}, values to show again, errors) from a submitted Settings form.
 
-    Values are saved as submitted (blank = use the env default). A field submitted
-    unchanged is never a reason to refuse the save: if its current value does not
-    pass validation (saved by an older version, or set in the environment) it is
-    left as it is and the rest is saved.
+    Only changed values are saved: the form also shows values of the environment and
+    defaults, and saving those would hide every later change of the environment. Blank
+    means "use the environment". A field submitted unchanged is never a reason to refuse
+    the save, also when an older version saved something that is not valid any more.
     """
     updates, errors = {}, []
     form_values = plain_setting_values()  # what the form showed (timeout clamped)
@@ -167,12 +208,13 @@ def read_plain_fields(form):
             continue
         submitted = (form.get(field) or "").strip()
         shown_again[field] = submitted
+        if submitted == (raw_values.get(field) or "").strip():
+            continue
+        if submitted == form_values.get(field) and not get_setting(key):
+            continue  # an environment value, shown within the allowed range
         clean, error = validate_plain_setting(field, submitted)
         if error is None:
             updates[key] = clean
-        elif submitted not in (
-            (form_values.get(field) or "").strip(),
-            (raw_values.get(field) or "").strip(),
-        ):
+        else:
             errors.append(error)
     return updates, shown_again, errors

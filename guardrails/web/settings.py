@@ -3,9 +3,9 @@
 from flask import Blueprint, redirect, render_template, request, url_for
 from flask_login import login_required
 
-from guardrails.providers import gemini, ollama
 from guardrails.providers.base import forget_models
 from guardrails.settings.form import (
+    moved_key_errors,
     plain_setting_values,
     read_plain_fields,
     read_secret_fields,
@@ -30,8 +30,6 @@ def _render_settings(success=False, errors=None, values=None, status=200):
             warnings=settings_warnings(),
             secrets=secrets_status,
             values=values if values is not None else plain_setting_values(),
-            gemini_models=gemini.list_models(),
-            ollama_models=ollama.list_models(),
         ),
         status,
     )
@@ -46,7 +44,7 @@ def form():
 
     cleared_keys, secret_updates, secret_errors = read_secret_fields(request.form)
     plain_updates, shown_values, plain_errors = read_plain_fields(request.form)
-    errors = secret_errors + plain_errors
+    errors = secret_errors + plain_errors + moved_key_errors(request.form, plain_updates)
     if errors:
         return _render_settings(errors=errors, values=shown_values, status=400)
 
@@ -54,5 +52,5 @@ def form():
         delete_setting(key)
     for key, value in {**secret_updates, **plain_updates}.items():
         set_setting(key, value)
-    forget_models("gemini", "ollama")  # new keys and addresses may offer other models
+    forget_models()  # new keys and addresses may offer other models
     return redirect(url_for("settings.form", saved=1))
