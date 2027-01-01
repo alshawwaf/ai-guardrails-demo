@@ -4,7 +4,7 @@ import { icon } from "../../components/icons.js";
 import { qs, qsa } from "../../core/dom.js";
 import { plural } from "../../core/format.js";
 import { isPlanOutdated } from "./state.js";
-import { blockingChecks, countResults, isDemoPlan, rollbackState, warningChecks } from "./words.js";
+import { blockingChecks, countResults, halfRollback, isDemoPlan, rollbackState, warningChecks } from "./words.js";
 
 const WAY = { done: "done", attention: "needs attention", blocked: "not possible yet", running: "running", "": "" };
 const ICONS = { done: "check", attention: "alert", blocked: "off" };
@@ -68,7 +68,11 @@ function demoStep(status) {
   return { state: "", note: { installed: "Ready to run", not_installed: "Policy not installed" }[(status.demo_policy || {}).state] || "Policy not known" };
 }
 
-const logsStep = (status) => (status.web.last_error ? { state: "attention", note: "1 error to read" } : { state: "", note: "No errors" });
+function logsStep(status) {
+  if (status.web.last_error) return { state: "attention", note: "1 error to read" };
+  const point = halfRollback(status);
+  return point ? { state: "attention", note: rollbackState(point).label } : { state: "", note: "No errors" };
+}
 
 /** What each step says: {connect: {state, note}, ...}. `planOutdated`: the form on Configure was edited. */
 export function railSteps(status, planOutdated = false) {

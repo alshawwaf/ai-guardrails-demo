@@ -5,14 +5,15 @@ import { toast } from "../../components/toast.js";
 import { copyButton } from "../../components/trace/copy.js";
 import { callout } from "../../components/status.js";
 import { el, setBusy } from "../../core/dom.js";
+import { fileStamp, plural } from "../../core/format.js";
 import { saveFile } from "../../core/download.js";
-import { poll } from "../../core/poll.js";
+import { latestOnly, poll } from "../../core/poll.js";
 import { get } from "./api.js";
 import { errorBlock, factList, showError } from "./blocks.js";
 import { installCheck } from "./checks.js";
 import { errorText, logFields, logText, sessionFacts } from "./logwords.js";
 import { currentStatus, hook, onStatus, pageUrl, refreshStatus } from "./state.js";
-import { clockTime, findCheck } from "./words.js";
+import { clockTime, findCheck, halfRollback, rollbackState } from "./words.js";
 
 const FOLLOW_MS = 2000;
 const PARTS = {
@@ -28,10 +29,22 @@ const ERROR_PAGES = [
   [/plan|approv|apply|install|publish|script|rollback/i, "install", "Go to Approve and install"], [/scene|probe/i, "demo", "Go to the demo"],
 ];
 
-function drawLastError(status) {
+/** What to say when nothing failed: a rollback can still be half done, and the log can still have errors. */
+function noLastError(status, logged) {
+  const point = halfRollback(status);
+  if (point) {
+    const { label, text } = rollbackState(point);
+    return callout("warn", label, el("p", {}, `${text} `, el("a", { href: pageUrl("install") }, "Go to the rollback points")));
+  }
+  if (logged) return callout("info", "No open error", el("p", {}, `The log of this session has ${plural(logged, "line")} marked as an error. Choose Errors below to read ${logged === 1 ? "it" : "them"}.`));
+  return callout("ok", "No errors in this session");
+}
+
+/** `logged`: how many lines of the log are errors */
+function drawLastError(status, logged) {
   const error = status.web.last_error || (status.job && status.job.status === "failed" ? status.job.error : null);
   if (!error) {
-    hook("diag-error").replaceChildren(callout("ok", "No errors in this session"));
+    hook("diag-error").replaceChildren(noLastError(status, logged));
     return;
   }
   const page = ERROR_PAGES.find(([pattern]) => pattern.test(`${error.code || ""} ${error.type || ""}`));
@@ -55,6 +68,9 @@ function drawInstall(status) {
 }
 
 // ------------------------------------------------------------------ log
+
+/** The same line again has the same key. Its number is the one in the log file. */
+const lineKey = (record) => `${record.line ?? ""} ${logText(record)}`;
 
 function logLine(record) {
   const level = String(record.level || "").toUpperCase();
@@ -93,7 +109,7 @@ async function saveReport(button) {
       toast("There is no report yet. Connect and run the demo first.", "info");
       return;
     }
-    saveFile(`ai-guard-report-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`, new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));
+    saveFile(`ai-guard-report-${fileStamp()}.json`, new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));
   } catch (error) {
     toast(error.message, "error");
   } finally {
@@ -110,17 +126,45 @@ export function startDiagnostics() {
   const refresh = document.getElementById("gw-log-refresh");
 
   let records = [];
+  let lines = new Map(); // the text of a record -> its line on the page
+  let shown = null; // what was asked for in the list on the page
+  let logged = 0;
+  let problem = null; // stands above the lines that are still there
+
+  const drawLog = (data, asked) => {
+    const isSame = shown === JSON.stringify(asked);
+    const atEnd = !isSame || view.scrollHeight - view.scrollTop - view.clientHeight < 8;
+    const before = isSame ? lines : new Map();
+    shown = JSON.stringify(asked);
+    records = data.records || [];
+    // A line that is already there stays the same element: it may be open, or have the focus.
+    lines = new Map(records.map((record) => [lineKey(record), record]).map(([key, record]) => [key, before.get(key) ?? logLine(record)]));
+    const wanted = lines.size ? [...lines.values()] : [emptyState("No lines", asked.level || asked.component ? "Nothing matches this choice." : "The log starts when you connect.")];
+    const kept = new Set(wanted);
+    for (const node of [...view.children]) if (!kept.has(node)) node.remove();
+    wanted.forEach((node, index) => { if (view.children[index] !== node) view.insertBefore(node, view.children[index] ?? null); });
+    if (atEnd) view.scrollTop = view.scrollHeight;
+  };
+  const read = latestOnly((signal, asked) => get("log", { n: 500, ...asked }, { signal }));
   const load = async () => {
+    const asked = { level: level.value, component: part.value };
     try {
-      const data = await get("log", { n: 500, level: level.value, component: part.value });
-      records = data.records || [];
-      view.replaceChildren(...(records.length ? records.map(logLine) : [emptyState("No lines", level.value || part.value ? "Nothing matches this choice." : "The log starts when you connect.")]));
-      view.scrollTop = view.scrollHeight;
+      const data = await read(asked);
+      if (!data) return; // another choice was made meanwhile
+      problem?.remove();
+      problem = null;
+      drawLog(data, asked);
       drawParts(part, data.components);
       drawLevels(level, data.counts);
+      logged = (data.counts || {}).ERROR || 0;
+      draw(currentStatus());
       hook("diag-log-path").textContent = data.log_path ? `${data.live ? "" : "Closed session: "}${data.log_path}` : "";
     } catch (error) {
-      showError(view, error);
+      if (!problem) {
+        problem = el("div");
+        view.before(problem);
+      }
+      showError(problem, error);
     }
   };
 
@@ -128,14 +172,16 @@ export function startDiagnostics() {
   hook("log-copy").replaceWith(copyButton("Copy these lines", () => records.map(logText).join("\n"), { small: false }));
   hook("session-copy").replaceWith(copyButton("Copy", () => sessionFacts(currentStatus()).map(([name, value]) => `${name}: ${value}`).join("\n")));
   let drawn = "";
-  onStatus((status) => {
-    const now = JSON.stringify([status.web.last_error, status.job && status.job.error, findCheck(status.preflight, "last_install"), status.web.preflight_outdated, sessionFacts(status)]);
+  function draw(status) {
+    if (!status) return;
+    const now = JSON.stringify([logged, status.web.last_error, halfRollback(status), status.job && status.job.error, findCheck(status.preflight, "last_install"), status.web.preflight_outdated, sessionFacts(status)]);
     if (now === drawn) return;
     drawn = now;
-    drawLastError(status);
+    drawLastError(status, logged);
     drawInstall(status);
     hook("diag-session").replaceChildren(factList(sessionFacts(status)));
-  });
+  }
+  onStatus(draw);
   const showLost = (error) => {
     drawn = "";
     showError(hook("diag-error"), error);

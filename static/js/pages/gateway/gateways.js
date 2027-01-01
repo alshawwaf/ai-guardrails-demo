@@ -1,5 +1,6 @@
 // The list of gateways on Connect, and the way to Preflight.
 
+import { scrollBox } from "../../components/scroll-box.js";
 import { pill } from "../../components/status.js";
 import { emptyState } from "../../components/state.js";
 import { el, setBusy, uniqueId } from "../../core/dom.js";
@@ -27,7 +28,7 @@ function gatewayRow(gateway, isChosen, onChoose) {
 
 const COLUMNS = ["Gateway", "Address", "Version", "Policy package", "AI Security", "HTTPS Inspection"];
 
-const gatewayTable = (rows) => el("div", { class: "table-wrap" }, el("table", { class: "table" },
+const gatewayTable = (rows) => scrollBox("Gateways", el("table", { class: "table" },
   el("thead", {}, el("tr", {}, el("th", { scope: "col" }, el("span", { class: "sr-only" }, "Choose")), COLUMNS.map((name) => el("th", { scope: "col" }, name)))),
   el("tbody", {}, rows)));
 
