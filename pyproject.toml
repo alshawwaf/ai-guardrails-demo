@@ -72,7 +72,6 @@ max-complexity = 10
 "aiguard/gateways.py" = ["C90"]
 "aiguard/lakera.py" = ["C90"]
 "aiguard/mgmt.py" = ["C90"]
-"aiguard/planning/build.py" = ["C90"]
 "aiguard/planning/failures.py" = ["C90"]
 "aiguard/preflight.py" = ["C90"]
 "aiguard/probe.py" = ["C90"]
