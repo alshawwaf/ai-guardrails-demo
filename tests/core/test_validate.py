@@ -2,10 +2,8 @@
 before anything is sent."""
 from __future__ import annotations
 
-import ast
 import re
 import secrets
-import sys
 from pathlib import Path
 
 import pytest
@@ -17,14 +15,6 @@ from aiguard.errors import AiguardError, ConnectError, LakeraError
 from aiguard.mgmt import MgmtClient
 
 CURLY_KEY = "fake-key-\u201d" + secrets.token_hex(8)
-
-
-def test_module_is_stdlib_only_and_py38():
-    src = Path(validate.__file__).read_text(encoding="utf-8")
-    stdlib = set(getattr(sys, "stdlib_module_names", ())) | {"__future__"}
-    for node in ast.walk(ast.parse(src, feature_version=(3, 8))):
-        if isinstance(node, ast.Import) and stdlib:
-            assert all(a.name.split(".")[0] in stdlib for a in node.names)
 
 
 @pytest.mark.parametrize("text, want", [

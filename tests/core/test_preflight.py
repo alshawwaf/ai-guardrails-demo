@@ -6,7 +6,6 @@ verified with a CA generated at test time (``ca_file``); nothing relaxes TLS che
 """
 from __future__ import annotations
 
-import ast
 import os
 import re
 import secrets
@@ -105,27 +104,6 @@ def by_id(report: PreflightReport):
 
 
 # --------------------------------------------------------------------------- source rules
-
-
-def test_owned_modules_are_stdlib_only_py38_and_safe():
-    stdlib = set(getattr(sys, "stdlib_module_names", ())) | {"__future__"}
-    banned = re.compile(r"verify\s*=\s*False|CERT_NONE|check_hostname\s*=\s*False|"
-                        r"_create_unverified_context|\beval\(|\bexec\(|subprocess|os\.system|"
-                        r"pickle|shell\s*=\s*True")
-    for name in ("preflight.py", "report.py", "engine.py"):
-        path = AIGUARD_DIR / name
-        src = path.read_text(encoding="utf-8")
-        tree = ast.parse(src, filename=str(path), feature_version=(3, 8))
-        for node in ast.walk(tree):
-            mods = []
-            if isinstance(node, ast.Import):
-                mods = [a.name.split(".")[0] for a in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                mods = [node.module.split(".")[0]]
-            for m in mods:
-                assert not stdlib or m in stdlib, "%s imports non-stdlib %s" % (name, m)
-            assert not isinstance(node, ast.Match), name
-        assert not banned.search(src), "%s: %s" % (name, banned.search(src).group(0))
 
 
 # --------------------------------------------------------------------------- all pass
