@@ -2,6 +2,8 @@
 
 import json
 import shlex
+import socket
+import threading
 
 import pytest
 import requests
@@ -87,6 +89,29 @@ def test_a_slow_answer_ends_at_the_timeout(monkeypatch):
     monkeypatch.setattr(requests, "get", lambda url, **kwargs: make_response(200, {"a": "b"}))
     with pytest.raises(OutboundError) as failed:
         send("GET", URL, timeout=15)
+    assert failed.value.code == "timed_out"
+
+
+def test_an_answer_that_stops_in_the_middle_is_a_timeout():
+    """requests reports this one as a lost connection."""
+    done = threading.Event()
+    with socket.create_server(("127.0.0.1", 0)) as server:
+
+        def answer_half():
+            connection, _ = server.accept()
+            with connection:
+                connection.recv(65536)
+                connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{")
+                done.wait(20)
+
+        thread = threading.Thread(target=answer_half, daemon=True)
+        thread.start()
+        try:
+            with pytest.raises(OutboundError) as failed:
+                send("GET", "http://127.0.0.1:%d/" % server.getsockname()[1], timeout=0.5)
+        finally:
+            done.set()
+            thread.join(20)
     assert failed.value.code == "timed_out"
 
 

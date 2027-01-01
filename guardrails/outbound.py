@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import requests
+from urllib3.exceptions import ReadTimeoutError
 
 from guardrails.textsafe import CONTROL_CHARS, clean_log_text
 
@@ -182,11 +183,19 @@ def send(method, url, *, body=None, key=None, headers=None, timeout=30,
             "timed_out", "no answer within %s seconds (%s)" % (timeout, type(exc).__name__), exchange
         ) from exc
     except (requests.exceptions.RequestException, ValueError) as exc:
+        if _stopped_in_the_middle(exc):
+            raise OutboundError(
+                "timed_out", "the answer stopped for %s seconds" % timeout, exchange) from exc
         text = "%s: %s" % (type(exc).__name__, _without_key(str(exc), key))
         raise OutboundError("unreachable", clean_log_text(text), exchange) from exc
     finally:
         exchange.ms = int((time.monotonic() - started) * 1000)
     return exchange
+
+
+def _stopped_in_the_middle(exc):
+    """True for a read timeout after the headers. requests calls it a ConnectionError."""
+    return bool(exc.args) and isinstance(exc.args[0], ReadTimeoutError)
 
 
 def _read_answer(exchange, response, key, deadline, max_bytes):
