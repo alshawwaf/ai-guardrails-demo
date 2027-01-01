@@ -156,6 +156,18 @@ def test_a_find_counts_also_when_a_later_step_failed(add, numbers):
     assert sum(point["detected"] for point in data["timeline_points"]) == 2
 
 
+def test_all_spellings_of_a_detector_are_one_line(add, numbers, signed_in):
+    """A gateway writes some names in another way. The number has to be the one of its link to Logs."""
+    add(verdict="blocked", attack_vectors=["prompt_injection", "Prompt Injection", "hate"])
+    add(verdict="blocked", attack_vectors=["Prompt Injection"], kind="gateway")
+    data = numbers()
+    assert data["top_threats"] == [{"name": "prompt_injection", "runs": 2}, {"name": "hate", "runs": 1}]
+    assert data["attack_vector_distribution"] == {"prompt_injection": 2, "hate": 1}
+    for threat in data["top_threats"]:
+        listed = signed_in.get("/api/logs", query_string={"attack_vector": threat["name"]}).get_json()
+        assert listed["pagination"]["total_logs"] == threat["runs"]
+
+
 @pytest.mark.parametrize("failed_step, scans", [("step_1", 0), ("step_3", 1)])
 def test_an_agent_run_was_scanned_when_a_step_before_the_error_was(add, numbers, failed_step, scans):
     add({"stopped_at": failed_step, "stages": []}, verdict="scan_error")

@@ -10,7 +10,13 @@ from datetime import datetime, timedelta, tzinfo
 
 from guardrails.extensions import db
 from guardrails.models import Log
-from guardrails.runs.search import TIME_SPANS, UNKNOWN, has_vectors
+from guardrails.runs.search import (
+    TIME_SPANS,
+    UNKNOWN,
+    has_vectors,
+    one_spelling_each,
+    spelling_key,
+)
 from guardrails.runs.timing import model_times, step_times
 from guardrails.verdicts import VERDICTS
 
@@ -173,9 +179,12 @@ def _count_blocked_at(period):
 
 
 def _count_threats(period):
-    """In how many runs each detector fired."""
-    lists = db.session.scalars(db.select(Log.attack_vectors).where(*_in(period)))
-    return Counter(name for names in lists for name in set(names or []))
+    """In how many runs each detector fired. All spellings of a name are one detector, as in the
+    filter of Logs that the number leads to."""
+    lists = [names or [] for names in
+             db.session.scalars(db.select(Log.attack_vectors).where(*_in(period)))]
+    shown = one_spelling_each({name for names in lists for name in names})
+    return Counter(shown[key] for names in lists for key in {spelling_key(name) for name in names})
 
 
 def _count_kinds(period):

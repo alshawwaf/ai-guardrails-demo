@@ -101,7 +101,7 @@ def _conditions(wanted):
         yield Log.model == wanted.model
     if wanted.attack_vector:
         # The column holds a JSON list of names. The quotes keep "hate" from finding "hated".
-        quoted = _spelling_key(json.dumps(wanted.attack_vector))
+        quoted = spelling_key(json.dumps(wanted.attack_vector))
         names = db.func.lower(cast(Log.attack_vectors, Text))
         for mark in " _-":
             names = db.func.replace(names, mark, "")
@@ -132,22 +132,22 @@ def filter_choices():
         "verdicts": _distinct(Log.verdict) + ([UNKNOWN] if _any_without_verdict() else []),
         "providers": _distinct(Log.provider),
         "models": _distinct(Log.model),
-        "attack_vectors": sorted(_one_spelling_each(found), key=str.lower),
+        "attack_vectors": sorted(one_spelling_each(found).values(), key=str.lower),
     }
 
 
-def _spelling_key(text):
+def spelling_key(text):
     """The same for "Hate" and "hate", and for "Prompt Injection" and "PromptInjection"."""
     return text.lower().replace(" ", "").replace("_", "").replace("-", "")
 
 
-def _one_spelling_each(names):
-    """Vendors write the name of one detector in different ways. One of them stands for all:
-    the one in lower case, as AI Guardrails writes it, when there is one."""
+def one_spelling_each(names):
+    """{spelling_key: name}. Vendors write the name of one detector in different ways. One of them
+    stands for all: the one in lower case, as AI Guardrails writes it, when there is one."""
     chosen = {}
     for name in sorted(names, key=lambda name: (not name.islower(), name)):
-        chosen.setdefault(_spelling_key(name), name)
-    return chosen.values()
+        chosen.setdefault(spelling_key(name), name)
+    return chosen
 
 
 def has_vectors():
