@@ -158,6 +158,7 @@ def test_sign_in_and_out(open_page, app):
     page.keyboard.type(app.password)
     page.keyboard.press("Enter")
     page.wait_for_url("**/playground")
+    page.wait_for_load_state("networkidle")  # a request that is still on its way would get a 401
     page.get_by_role("button", name="Sign out").click()
     page.wait_for_url("**/login")
     page.goto(app.url + "/settings")
