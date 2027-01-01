@@ -3,9 +3,7 @@
 The code is in the package guardrails/. Nothing there may import this module.
 """
 
-import os
-
-from guardrails.config import debug_enabled
+from guardrails.config import debug_enabled, env_int, env_text
 from guardrails.extensions import db  # noqa: F401
 from guardrails.factory import create_app
 from guardrails.limits import limiter  # noqa: F401
@@ -25,6 +23,6 @@ if __name__ == "__main__":
     # debugger and reloader run only with FLASK_DEBUG=1 or true.
     app.run(
         debug=debug_enabled(),
-        host=os.getenv("APP_HOST", "127.0.0.1"),
-        port=int(os.getenv("APP_PORT", 9000)),
+        host=env_text("APP_HOST", "127.0.0.1"),
+        port=env_int("APP_PORT", 9000, minimum=0, maximum=65535),
     )

@@ -7,8 +7,19 @@ import os
 from sqlalchemy import event
 from sqlalchemy.engine import make_url
 
+from guardrails.config import database_uri, db_path, env_text, instance_dir
 from guardrails.extensions import db
 from guardrails.textsafe import clean_log_text
+
+
+def report_old_database_place(uri):
+    """Older versions read a relative DB_PATH from the instance folder. Without this message
+    an update would look as if all runs and settings were lost."""
+    old = os.path.join(instance_dir, env_text("DB_PATH"))
+    if uri == database_uri and os.path.isfile(old) and not os.path.exists(db_path):
+        logging.warning("DB_PATH now means %s. The database of the older version is %s. To keep "
+                        "its runs and settings, stop the app and move that file.",
+                        clean_log_text(db_path), clean_log_text(old))
 
 
 def ensure_sqlite_parent_dir(uri):

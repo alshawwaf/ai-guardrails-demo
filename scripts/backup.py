@@ -65,12 +65,17 @@ def _setting(name):
     return os.environ.get(name, "").strip()
 
 
+def _path(name, default):
+    """A relative value is next to app.py, as in the app, wherever this script is started."""
+    return (ROOT / (_setting(name) or default)).resolve()
+
+
 def instance_dir():
-    return Path(_setting("INSTANCE_DIR") or ROOT / "instance").resolve()
+    return _path("INSTANCE_DIR", "instance")
 
 
 def backup_dir():
-    return Path(_setting("BACKUP_DIR") or ROOT / "backups").resolve()
+    return _path("BACKUP_DIR", "backups")
 
 
 def database_path():
@@ -83,7 +88,7 @@ def database_path():
         if parts.scheme.split("+")[0] != "sqlite" or not path:
             raise BackupError("DATABASE_URL is not a SQLite file. Use your database's own backup tool.")
         return (instance_dir() / path).resolve()  # the app resolves relative names the same way
-    return Path(_setting("DB_PATH") or instance_dir() / DATABASE).resolve()
+    return _path("DB_PATH", instance_dir() / DATABASE)
 
 
 def state_files():
