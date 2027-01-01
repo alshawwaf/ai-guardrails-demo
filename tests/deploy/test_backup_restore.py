@@ -47,6 +47,7 @@ def home(tmp_path, monkeypatch):
         db.executemany("INSERT INTO logs (prompt) VALUES (?)", [("one",), ("two",)])
         db.commit()
     (tmp_path / "instance" / ".settings_key").write_text("old key")
+    (tmp_path / "instance" / ".logs_imported").write_text("done")
     (tmp_path / "aiguard" / "state.json").write_text('{"rollbacks": ["old"]}')
     return tmp_path
 
@@ -62,6 +63,7 @@ def change_everything(home):
         db.execute("INSERT INTO logs (prompt) VALUES ('later')")
         db.commit()
     (home / "instance" / ".settings_key").write_text("new key")
+    (home / "instance" / ".logs_imported").unlink()
     (home / "instance" / ".settings_format").write_text("marker from a newer version")
     (home / "aiguard" / "state.json").write_text('{"rollbacks": ["new"]}')
 
@@ -76,6 +78,8 @@ def test_a_backup_brings_back_the_database_the_keys_and_the_rollback_points(tool
     assert prompts(home) == ["one", "two"]
     assert (home / "instance" / ".settings_key").read_text() == "old key"
     assert json.loads((home / "aiguard" / "state.json").read_text()) == {"rollbacks": ["old"]}
+    # The app does not read the old log file into the restored database again.
+    assert (home / "instance" / ".logs_imported").exists()
     # Not in the backup: a marker from a newer version would make the app refuse the older rows.
     assert not (home / "instance" / ".settings_format").exists()
 

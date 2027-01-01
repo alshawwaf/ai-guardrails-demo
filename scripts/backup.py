@@ -34,6 +34,9 @@ FORMAT = 1
 MANIFEST = "manifest.json"
 DATABASE = "demo_logs.db"
 KEY_FILES = (".settings_key", ".flask_secret", ".settings_format")
+# Says that the log file of a very old version was read into the database. Without it, a
+# restore would read that file again and store its runs twice.
+IMPORT_MARKER = ".logs_imported"
 GATEWAY_STATE = "gateway/state.json"
 ARCHIVE_NAME = re.compile(r"^guardrails-\d{8}-\d{6}\.tar\.gz$")
 COUNTED_TABLES = ("logs", "settings")
@@ -87,7 +90,7 @@ def state_files():
     """Name in the archive -> file on disk, for everything that is backed up."""
     gateway_home = Path(_setting("AIGUARD_HOME") or ROOT / "logs" / "aiguard").expanduser()
     files = {DATABASE: database_path()}
-    files.update({name: instance_dir() / name for name in KEY_FILES})
+    files.update({name: instance_dir() / name for name in (*KEY_FILES, IMPORT_MARKER)})
     files[GATEWAY_STATE] = gateway_home / "state.json"
     return files
 
