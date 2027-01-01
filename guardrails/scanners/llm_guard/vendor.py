@@ -4,11 +4,12 @@ import logging
 import time
 import traceback
 
+from guardrails.local_models import LLM_GUARD, ModelIsBusy
 from guardrails.scanners.llm_guard import service
 from guardrails.scanners.llm_guard.catalogue import SCANNERS
 from guardrails.scanners.llm_guard.store import is_downloaded
 from guardrails.scanners.messages import whole_text
-from guardrails.scanners.result import empty_result, finish, make_check, not_set_up
+from guardrails.scanners.result import empty_result, failed, finish, make_check, not_set_up
 from guardrails.textsafe import clean_log_text
 
 ID = "llmguard"
@@ -19,6 +20,7 @@ NOTE = ("Runs on this server. Its models read the first 512 tokens of a text and
         "English. It gets the messages of a conversation as one text.")
 # Loading the models for the first scan can take minutes on a small server.
 TIMEOUT_SECONDS = 300
+BUSY = "LLM Guard is busy with another scan. Wait a moment, then try again."
 NOT_INSTALLED = "LLM Guard is not installed on this server"
 
 
@@ -43,10 +45,18 @@ def scan(messages, config, tools=()):
     problem = setup_problem(config)
     if problem:
         return not_set_up(empty_result(ID, NAME), problem)
+    waiting = time.monotonic()
+    try:
+        with LLM_GUARD.take():
+            return _scan(whole_text(messages), config["active"])
+    except ModelIsBusy:
+        return failed(empty_result(ID, NAME), waiting, BUSY)
+
+
+def _scan(text, active):
     loading = time.monotonic()
-    ready, problems = service.load_scanners(config["active"])
+    ready, problems = service.load_scanners(active)
     started = time.monotonic()  # the first load is not the time of a scan
-    text = whole_text(messages)
     breakdown = [_run(key, scanner, text) for key, scanner in ready.items()]
     breakdown += [_failed_entry(key, reason) for key, reason in problems.items()]
     found = [entry["detector_type"] for entry in breakdown if entry["detected"]]

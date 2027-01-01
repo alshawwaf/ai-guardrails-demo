@@ -5,6 +5,7 @@ import socket
 import time
 from urllib.parse import urlsplit
 
+from guardrails.local_models import OLLAMA, ModelIsBusy
 from guardrails.outbound import base_url_problem
 from guardrails.providers.base import (
     ChatResult,
@@ -111,7 +112,14 @@ def complete(messages, model=None, tools=None):
     }
     if tools:
         body["tools"] = tools
-    exchange = post_chat(NAME, _base_url() + "/api/chat", body, timeout=ollama_timeout_seconds())
+    url = _base_url() + "/api/chat"
+    try:
+        with OLLAMA.take():
+            exchange = post_chat(NAME, url, body, timeout=ollama_timeout_seconds())
+    except ModelIsBusy:
+        raise ProviderError(
+            "busy", "Ollama is still answering other prompts. Wait a moment, then try again."
+        ) from None
     return _read_answer(exchange, body["model"])
 
 

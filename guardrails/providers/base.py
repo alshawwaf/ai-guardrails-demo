@@ -55,7 +55,7 @@ class ChatResult:
 class ProviderError(Exception):
     """A model call that gave no usable reply.
 
-    ``code`` is not_configured, unauthorized, rate_limited, refused, timed_out,
+    ``code`` is not_configured, unauthorized, rate_limited, busy, refused, timed_out,
     call_failed or empty_reply. The error travels separately from reply text, so
     nothing has to guess from the wording whether a model answered.
     """
