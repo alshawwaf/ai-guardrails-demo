@@ -319,7 +319,7 @@ def _build_step(client: Any, raw: dict, ctx: _Context, secrets: Dict[str, str], 
                 (c["setting"], "%s -> %s" % (_shown(c["before"]), _shown(c["after"])))
                 for c in step.changes)
         if step.rollback:
-            step.rollback = _restore_for(step, current)
+            step.rollback = _restore_for(step)
             if step.rollback["unknown"]:
                 warnings.append(_not_restored(step.rollback["unknown"], gw.name)
                                 + " Write down the present value before you apply the plan.")

@@ -315,7 +315,7 @@ def _commands(client: Any) -> set:
         return set()
 
 
-def _has(client: Any, cmds: set, command: str) -> Optional[bool]:
+def _has(cmds: set, command: str) -> Optional[bool]:
     """True / False when the command list is known, None when it is not."""
     if not cmds:
         return None
@@ -381,7 +381,7 @@ def _check_api_write(client: Any, cmds: set) -> CheckResult:
                        blocking=True, evidence=_evidence(read_only=True,
                                                          standby=True if standby else None),
                        fix=fix)
-    missing = [c for c in ("add-threat-rule", "install-policy") if _has(client, cmds, c) is False]
+    missing = [c for c in ("add-threat-rule", "install-policy") if _has(cmds, c) is False]
     if missing:
         return _result("api_write", "fail",
                        "This login cannot use %s." % " and ".join(missing),
@@ -558,7 +558,7 @@ _NO_CA = "No outbound inspection certificate"
 
 def _check_outbound_ca(client: Any, gw: Any, cmds: set) -> CheckResult:
     command = "show-outbound-inspection-certificate"
-    if _has(client, cmds, command) is False:
+    if _has(cmds, command) is False:
         return _result("outbound_ca", "skip",
                        "This management server has no %s command." % command)
     cert = _show_outbound(client)
@@ -966,7 +966,7 @@ def _check_last_install(client: Any, gw: Any, cmds: set, *,
     def skip(text: str) -> CheckResult:
         return not_installed or _result("last_install", "skip", text, evidence=evidence)
 
-    if _has(client, cmds, "show-tasks") is False:
+    if _has(cmds, "show-tasks") is False:
         return skip("This management server has no show-tasks command, so the last policy "
                     "installation on %s could not be checked." % name)
     try:

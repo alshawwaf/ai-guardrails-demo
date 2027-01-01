@@ -258,10 +258,6 @@ class JobRegistry(object):
     def is_busy(self, owner: Hashable) -> bool:
         return self.running(owner) is not None
 
-    def any_running(self) -> bool:
-        with self._lock:
-            return any(j.running for j in self._jobs.values())
-
     def wait_all(self, timeout: float) -> bool:
         """Wait at most ``timeout`` seconds in total for every running job to finish
         (shutdown). True when none is left running."""

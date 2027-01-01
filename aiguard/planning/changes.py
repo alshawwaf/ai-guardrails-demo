@@ -123,7 +123,7 @@ def _changes(current: dict, payload: dict, _prefix: str = "") -> List[dict]:
     return out
 
 
-def _restore_for(step: PlanStep, current: dict) -> dict:
+def _restore_for(step: PlanStep) -> dict:
     """The rollback of a ``set`` step: write back the values the server had when the plan was
     built, and only for the settings the plan changes. (The template cannot know them: a
     fixed "off" turned HTTPS Inspection off on gateways that had it on before the demo.)

@@ -402,10 +402,6 @@ class SessionStore(object):
         with self._lock:
             return dict(self._history.get(key) or {})
 
-    def history_count(self) -> int:
-        with self._lock:
-            return len(self._history)
-
     # ------------------------------------------------------------------ CA files
 
     def is_protected(self, path: Any) -> bool:
