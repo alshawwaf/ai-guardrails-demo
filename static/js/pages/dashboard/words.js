@@ -55,14 +55,15 @@ export function headline(data) {
   return { count: blocked, title, tone, icon, text: [said, ...otherEndings(verdicts)].join(" ") };
 }
 
-/** What must not be overlooked next to the blocked runs. A failure is never counted as a pass. */
-function otherEndings({ masked, detected_only: reported, model_error: unanswered, scan_error: failed }) {
+/** What must not be overlooked. Without a blocked run also the failures, so that the 0 does not
+    look like a good result. Otherwise the list of all results beside it has them. */
+function otherEndings({ blocked, masked, detected_only: reported, model_error: unanswered, scan_error: failed }) {
   const went = (count) => (count === 1 ? "was" : "were");
   return [
     masked && `Sensitive data was masked in ${formatCount(masked)}.`,
     reported && `In ${formatCount(reported)}, a threat was only reported.`,
-    unanswered && `${plural(unanswered, "run")} got no answer from the model.`,
-    failed && `${plural(failed, "run")} ${went(failed)} stopped because a scan failed.`,
+    !blocked && unanswered && `${plural(unanswered, "run")} got no answer from the model.`,
+    !blocked && failed && `${plural(failed, "run")} ${went(failed)} stopped because a scan failed.`,
   ].filter(Boolean);
 }
 
@@ -130,7 +131,7 @@ export function findingsText(threats) {
 export function scanCost({ steps, scan_share: percent }) {
   const { scans, run } = steps;
   if (!scans.runs) return null;
-  const whole = run.median_ms === null ? "" : ` A whole run took ${formatMs(run.median_ms)}.`;
+  const whole = run.median_ms === null ? "" : ` A whole run took ${formatMs(run.median_ms).replace(" ", "\u00a0")}.`;
   const part = percent === null ? "" : ` Scanning was ${share(percent, 100)} of the waiting time.`;
   return { value: formatMs(scans.median_ms), text: `added by scanning to a typical run.${whole}${part}` };
 }

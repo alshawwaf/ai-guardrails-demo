@@ -50,7 +50,7 @@ export function init() {
     event.preventDefault();
     tabs.select(`tab-${pane}`);
     if (link.dataset.use) defaultModel.choose(link.dataset.use);
-    qs(`#pane-${pane} :is(input, select)`).focus();
+    (document.getElementById(link.dataset.field) ?? qs(`#pane-${pane} :is(input, select)`)).focus();
   });
 
   // The browser cannot show a message on a field in a hidden pane and would stop Save without a

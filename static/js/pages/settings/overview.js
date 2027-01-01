@@ -3,7 +3,7 @@
 import { icon } from "../../components/icons.js";
 import { pill } from "../../components/status.js";
 import { el, qs, setBusy } from "../../core/dom.js";
-import { lookOf, otherModel, splitDetail, summary, testsOnTop } from "./words.js";
+import { isAboutProject, lookOf, otherModel, splitDetail, summary, testsOnTop } from "./words.js";
 
 const PARTS = ["guard", "project_mode", "model"];
 
@@ -55,12 +55,13 @@ export function createOverview(root, { nameOf, onTest, onRetry }) {
 function cell(check, other, nameOf) {
   const name = { guard: "AI Guardrails", project_mode: "Policy", model: check.service && `Model: ${nameOf(check.service)}` }[check.id];
   const { action } = check;
+  const field = check.id === "guard" && isAboutProject(check.code) ? "project_id" : null;
   const { text, tone, icon: symbol } = lookOf(check);
   return [
     el("p", { class: "needs__title" }, name, pill(text, { tone, icon: symbol })),
     el("p", { class: "needs__text" }, splitDetail(check.message).reason, action?.kind === "portal" && ` ${action.text}.`),
     (action?.kind === "settings" || other) && el("p", { class: "needs__links" },
-      action?.kind === "settings" && el("a", { href: `#${action.service}` }, action.text),
+      action?.kind === "settings" && el("a", { href: `#${action.service}`, dataset: field ? { field } : {} }, action.text),
       other && el("a", { href: "#default-model", dataset: { use: other } }, `Use ${nameOf(other)} instead`)),
   ].filter(Boolean);
 }

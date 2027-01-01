@@ -87,7 +87,7 @@ test("without a block it does not claim one, and without a scan it does not say 
 test("a run that failed after its scan is scanned, and is never one that passed", () => {
   const some = headline(numbers({ passed: 1, model_error: 1 }, 1));
   assert.deepEqual([some.count, some.text], [0, "None of 2 scanned runs. 1 run got no answer from the model."]);
-  assert.match(headline(numbers({ blocked: 1, scan_error: 2 })).text, /2 runs were stopped because a scan failed\.$/);
+  assert.match(headline(numbers({ passed: 1, scan_error: 2 })).text, /2 runs were stopped because a scan failed\.$/);
 });
 
 test("an empty list of detectors does not claim more than is known", () => {
@@ -147,7 +147,7 @@ test("what was found and what scanning costs", () => {
   assert.equal(findingsText([{ name: "prompt_attack", runs: 1 }]), "Most often: Prompt attack, in 1 run. A run can have several.");
   const step = (runs, median) => ({ runs, median_ms: median, p95_ms: median });
   assert.deepEqual(scanCost({ steps: { scans: step(3, 292), run: step(3, 1300) }, scan_share: 18.6 }),
-    { value: "292 ms", text: "added by scanning to a typical run. A whole run took 1.3 s. Scanning was 19% of the waiting time." });
+    { value: "292 ms", text: "added by scanning to a typical run. A whole run took 1.3\u00a0s. Scanning was 19% of the waiting time." });
   assert.equal(scanCost({ steps: { scans: step(0, null), run: step(0, null) }, scan_share: null }), null);
   assert.equal(slowEndText(3), "Slowest run");
   assert.match(slowEndText(20), /95 of 100/);

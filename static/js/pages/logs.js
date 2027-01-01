@@ -49,6 +49,7 @@ export function init() {
   const perPage = el("select", { class: "select logs-size", id: uniqueId("logs"), onchange: () => go({ per_page: Number(perPage.value), page: 1 }) },
     PAGE_SIZES.map((size) => el("option", { value: size }, size)));
   pagination.element.firstElementChild.after(el("label", { class: "logs-per-page" }, "Runs per page", perPage));
+  pagination.element.hidden = true; // until there are runs
   const actions = createActions({ onExport: exportRuns, onDelete: removeMatching });
 
   qs("#logs-actions").append(...actions.nodes);

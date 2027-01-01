@@ -106,7 +106,7 @@ def test_a_wrong_project_leads_to_its_field(open_page):
     page.click("#tab-gemini")
     page.click("text=Check the project ID >> visible=true")
     expect(page.locator("#pane-guardrails")).to_be_visible()
-    expect(page.locator("#api_key")).to_be_focused()
+    expect(page.locator("#project_id")).to_be_focused()
 
 
 def test_a_service_without_a_key_has_no_test_button(open_page):

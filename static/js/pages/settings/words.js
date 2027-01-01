@@ -36,11 +36,14 @@ export function testText(service, model) {
 const SERVER_ONLINE = "Check that this server can reach the internet, then test again.";
 const WAIT = "Wait a minute, then test again.";
 
+/** AI Guardrails answered, and the project is what it did not accept. */
+export const isAboutProject = (code) => code === 400 || code === 404 || code === 422;
+
 /** What to do after a failed test, or "" when the message of the server already says it. */
 export function nextStep(service, code) {
   if (service === "guardrails") {
     if (code === 401 || code === 403) return "Enter the key again and save. Keys are made in the AI Guardrails portal.";
-    if (code === 400 || code === 404 || code === 422) return "Check the project ID. Leave it empty to use the default policy of your account.";
+    if (isAboutProject(code)) return "Check the project ID. Leave it empty to use the default policy of your account.";
     return code ? WAIT : SERVER_ONLINE;
   }
   if (service === "azure-cs") return "Check the key and the endpoint URL.";

@@ -170,7 +170,8 @@
     .dash-report__title { color: var(--text); font-size: var(--fs-2xl); font-weight: 700; }
     .dash { gap: var(--sp-3); }
     .dash .card { box-shadow: none; break-inside: avoid; }
-    .dash-run { grid-template-columns: 6.5rem 11.5rem minmax(0, 1fr) 4rem; gap: var(--sp-1) var(--sp-4); align-items: start; }
+    .dash-result { min-height: 1.75rem; } /* leaves room for the chart on the first page */
+    .dash-run { grid-template-columns: 6.5rem 11.5rem minmax(0, 1fr) 4rem; gap: var(--sp-1) var(--sp-4); align-items: start; min-height: 0; padding-block: var(--sp-1); }
     .dash-run__prompt { white-space: normal; }
     .dash-run__ms { grid-area: 1 / 4; }
     .dash-run__tags { grid-column: 3; flex-wrap: wrap; justify-content: flex-start; }
