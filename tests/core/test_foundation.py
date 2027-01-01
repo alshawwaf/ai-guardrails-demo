@@ -484,7 +484,7 @@ def test_runlog_redacts_everything(aiguard_home):
                 assert s not in content, f.name
         rec = _read_jsonl(log.jsonl_path)[1]
         assert rec["fields"]["body"]["user"] == "admin"
-        assert rec["fields"]["path"] == "/tmp/x"
+        assert rec["fields"]["path"] == str(Path("/tmp/x"))   # backslashes on Windows
     finally:
         log.close()
 
@@ -844,7 +844,7 @@ def test_state_default_path_and_last(aiguard_home):
                 user="admin")
     last = st.last()
     assert last["server"] == "10.1.1.101" and last["port"] == 443
-    assert last["ca_file"] == "/certs/mgmt.pem" and last["auth"] == "api-key"
+    assert last["ca_file"] == str(Path("/certs/mgmt.pem")) and last["auth"] == "api-key"
     assert "domain" not in last and "updated_at" in last
     st.set_last(gateway=None, auth="password")
     last = state.State().last()  # fresh instance reads the file

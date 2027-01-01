@@ -231,8 +231,9 @@ def test_tls_probe_inspected_untrusted_and_unreachable(pki):
 
 def test_connection_refused_is_error(pki):
     port = _free_port()
+    # Windows repeats the SYN and reports "refused" only after about two seconds.
     r = probe.send_prompt("openai", BENIGN, base_url="https://127.0.0.1:%d" % port,
-                          ca_file=pki.ca_pem_path, timeout=2)
+                          ca_file=pki.ca_pem_path, timeout=10)
     assert r.verdict == "ERROR" and r.inspected is None
     assert r.error["code"] == "probe.connect" and "refused" in r.reason.lower()
     assert r.error["fix"]

@@ -577,7 +577,8 @@ def test_report_escapes_and_redacts(tmp_path):
     assert "<script>" not in html and "&lt;script&gt;" in html
     assert "&lt;b&gt;page&lt;/b&gt;" in html
     assert secret not in html and secret not in json_path.read_text(encoding="utf-8")
-    assert oct(json_path.stat().st_mode & 0o777) == oct(0o600)
+    if os.name == "posix":      # Windows has no permission bits to check
+        assert oct(json_path.stat().st_mode & 0o777) == oct(0o600)
     j2, h2 = report_mod.write_report(data, directory=tmp_path)
     assert j2 != json_path and h2 != html_path       # never overwrites
 
