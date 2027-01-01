@@ -9,7 +9,10 @@ from __future__ import annotations
 import argparse
 import ast
 import fnmatch
+import html
+import json
 import re
+import runpy
 import shutil
 import subprocess
 from pathlib import Path
@@ -21,13 +24,6 @@ from aiguard.cli.args import build_parser
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Documents that are still to be written for the rebuilt pages. Remove a line with its document.
-NOT_YET = {
-    "README.md": "it is written when the rebuilt pages exist",
-    "docs/DEMO.md": "it is written when the rebuilt pages exist",
-    "docs/guides/": "the guides are written when the rebuilt pages exist",
-    "demo_guides/": "these old guides are replaced by docs/guides",
-}
 # Names in capitals that are not settings of the app.
 NOT_SETTINGS = {
     "RUN_E2E": "a switch of the browser tests",
@@ -77,14 +73,10 @@ def tracked_files():
 FILES = tracked_files()
 
 
-def documents():
-    for name in sorted(FILES):
-        if name.endswith(".md"):
-            reason = next((why for start, why in NOT_YET.items() if name.startswith(start)), None)
-            yield pytest.param(name, marks=pytest.mark.skip(reason=reason) if reason else ())
-
-
-each_document = pytest.mark.parametrize("name", list(documents()))
+DOCUMENTS = sorted(name for name in FILES if name.endswith(".md"))
+# These name buttons and pages of the app in bold.
+WALK_THROUGHS = [name for name in DOCUMENTS if name == "docs/DEMO.md" or name.startswith("docs/guides/")]
+each_document = pytest.mark.parametrize("name", DOCUMENTS)
 
 
 def read(name):
@@ -184,6 +176,18 @@ def test_named_files_exist(name):
 
 
 @each_document
+def test_no_long_dashes(name):
+    assert re.findall("[\u2013\u2014]", read(name)) == []
+
+
+@each_document
+def test_links_to_other_repositories_of_the_owner_are_not_used(name):
+    """Some of them are private, and a reader would get an error page."""
+    owned = set(re.findall(r"github(?:usercontent)?\.com/alshawwaf/([\w.-]+)", read(name)))
+    assert {repository.removesuffix(".git") for repository in owned} <= {"ai-guardrails-demo"}
+
+
+@each_document
 def test_make_targets_exist(name):
     targets = set(re.findall(r"^([a-z][a-z-]*):", read("Makefile"), re.M))
     used = {target for piece in code(read(name)) for target in re.findall(r"(?:^|[\s;&|])make ([a-z][a-z-]*)", piece)}
@@ -234,6 +238,111 @@ def test_named_settings_exist(name):
 
 
 # ---------------------------------------------------------------------------
+# README.md and the pictures
+# ---------------------------------------------------------------------------
+
+
+def test_the_readme_stays_short():
+    assert len(read("README.md").splitlines()) <= 180
+
+
+SCREENS = "docs/images/screens/"
+
+
+def captured_pictures():
+    """Every picture that tests/e2e/capture_docs.py makes. Its views are the keys of its dictionaries."""
+    command = ast.parse(read("tests/e2e/capture_docs.py"))
+    names = {key.value for node in ast.walk(command) if isinstance(node, ast.Dict)
+             for key, value in zip(node.keys, node.values, strict=True)
+             if isinstance(key, ast.Constant) and isinstance(value, ast.Call) and getattr(value.func, "id", "") == "Shot"}
+    return {"%s%s-%s.png" % (SCREENS, name, theme) for name in names for theme in ("dark", "light")}
+
+
+def pictures_in(name, text):
+    """The PNG pictures a document shows, as paths from the root."""
+    return {((ROOT / name).parent / unquote(target)).resolve().relative_to(ROOT).as_posix()
+            for target in links(text) if target.endswith(".png") and "://" not in target}
+
+
+def other_theme(picture):
+    return picture.replace("-dark.", "-light.") if "-dark." in picture else picture.replace("-light.", "-dark.")
+
+
+@each_document
+def test_every_screenshot_comes_from_the_command_in_both_themes(name):
+    shown = pictures_in(name, read(name))
+    assert shown - captured_pictures() == set(), "tests/e2e/capture_docs.py does not make these"
+    assert {other_theme(picture) for picture in shown} == shown, "a picture is there for one theme only"
+
+
+def test_no_screenshot_is_left_over():
+    shown = set().union(*(pictures_in(name, read(name)) for name in DOCUMENTS))
+    assert {name for name in FILES if name.startswith(SCREENS)} == shown == captured_pictures()
+
+
+def test_the_pictures_of_the_readme_are_up_to_date():
+    draw = runpy.run_path(str(ROOT / "docs" / "readme" / "draw.py"))
+    spec = json.loads(read("docs/readme/art.json"))
+    for theme in ("light", "dark"):
+        assert draw["banner"](spec, theme) == read("docs/readme/banner-%s.svg" % theme), "run docs/readme/draw.py"
+
+
+def test_the_numbers_of_the_readme_are_those_of_the_app():
+    from guardrails.providers.registry import MODEL_PROVIDERS
+    from guardrails.scanners.registry import VENDORS
+
+    scenarios = json.loads(read("guardrails/scenarios/library.json"))["scenarios"]
+    stories = json.loads(read("guardrails/scenarios/walkthroughs.json"))
+    blocked = sum(scenario["expect"] == "block" for scenario in scenarios)
+    shown = {what: (number, more) for number, what, more in json.loads(read("docs/readme/art.json"))["stats"]}
+    assert shown["scenarios"] == (str(len(scenarios)), "%d to stop, %d to pass" % (blocked, len(scenarios) - blocked))
+    assert shown["agent stories"][0] == str(len(stories))
+    assert shown["model providers"][0] == str(len(MODEL_PROVIDERS))
+    assert shown["vendors"][0] == str(len(VENDORS))
+    for document in ("README.md", "docs/DEMO.md"):
+        assert set(re.findall(r"(\d+) scenarios", read(document))) == {str(len(scenarios))}
+
+
+# ---------------------------------------------------------------------------
+# docs/DEMO.md and docs/guides: buttons and pages have the names they have on the screen
+# ---------------------------------------------------------------------------
+
+# Bold words that are not on a page of the app.
+NOT_ON_A_PAGE = {
+    "Ten minutes:", "Thirty minutes:", "With a lab:", "In trouble:",
+    "Do:", "Say:", "They see:", "If not:", "If they doubt it:", "If the model on the left keeps the secret:", "To show more:",
+    "If nothing is stopped:", "If some are not as expected:", "Good to know:", "If the numbers are too high:", "Be honest:",
+    "If a vendor is not set up:", "Be fair:",
+    "Resource Management",  # the Azure portal
+    "Logs & Events", "Integration & Services", "Install Policy Details",  # SmartConsole
+}
+
+
+def bold_names(text):
+    """The names in bold. "Setup > Settings" is two names, and a full sentence is emphasis."""
+    for words in re.findall(r"\*\*(.+?)\*\*", without_code(text), re.S):
+        words = " ".join(words.split())
+        if not words.endswith("."):
+            yield from words.split(" > ")
+
+
+def words_of_the_app():
+    """The sources that hold the texts of the pages, with entities and line breaks resolved."""
+    sources = [name for name in FILES if re.match(r"(?:templates/.+\.html|static/js/.+\.js|(?:guardrails|gateway_mode|aiguard)/.+\.(?:py|json))$", name)]
+    return " ".join(html.unescape(" ".join(read(name).split())) for name in sources)
+
+
+def unknown_names(text, app):
+    """Names in bold that no source has with a word border on both sides."""
+    return sorted({name for name in bold_names(text) if not re.search(r"(?<!\w)%s(?!\w)" % re.escape(name), app)})
+
+
+@pytest.mark.parametrize("name", WALK_THROUGHS)
+def test_named_buttons_and_pages_exist(name):
+    assert set(unknown_names(read(name), words_of_the_app())) - NOT_ON_A_PAGE == set()
+
+
+# ---------------------------------------------------------------------------
 # docs/CONFIGURATION.md
 # ---------------------------------------------------------------------------
 
@@ -275,7 +384,7 @@ def test_the_data_move_quotes_the_script():
     assert {name.rpartition("-")[2] for name in removed} <= volumes
 
 
-@pytest.mark.parametrize("name", ["CHANGELOG.md", "docs/DEPLOYMENT.md", "docs/README.md"])
+@pytest.mark.parametrize("name", ["README.md", "CHANGELOG.md", "docs/DEPLOYMENT.md", "docs/README.md"])
 def test_who_updates_is_sent_to_the_data_move(name):
     assert any(target.endswith("MOVE_DATA.md") for target in links(read(name)))
 
@@ -401,3 +510,15 @@ def test_an_unknown_error_code_is_found():
     named = error_codes_named_in("`web.no_plan`, `web.gone` and `app.py`, but not web.not_code")
     assert named == {"web.no_plan", "web.gone"}
     assert named - error_codes_in_the_code() == {"web.gone"}
+
+
+def test_a_picture_from_elsewhere_is_found():
+    text = '![a](../images/screens/gone-dark.png) <img src="../images/screens/start-light.png"> ![b](https://example.com/c.png)'
+    shown = pictures_in("docs/guides/playground.md", text)
+    assert shown == {SCREENS + "gone-dark.png", SCREENS + "start-light.png"}
+    assert shown - captured_pictures() == {SCREENS + "gone-dark.png"}
+
+
+def test_an_unknown_button_is_found():
+    text = "**Setup > Settings**, **Save\nchanges**, **Update Settings**, **Sen**, `**code**` and **This is a sentence.**"
+    assert unknown_names(text, words_of_the_app()) == ["Sen", "Update Settings"]

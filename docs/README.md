@@ -4,6 +4,12 @@ For anyone who looks for the right page. To start the app, read the [README](../
 
 | Document | For |
 |---|---|
+| [DEMO.md](DEMO.md) | Whoever presents: a demo of ten or thirty minutes, step by step. |
+| [Settings and models](guides/settings-and-models.md) | Whoever sets up the app: keys, a model, Ollama, Azure AI Content Safety. |
+| [The Playground](guides/playground.md) | Anyone who sends a prompt and wants to understand the result. |
+| [Logs and Dashboard](guides/logs-and-dashboard.md) | Anyone who looks back at runs, hands them out or deletes them. |
+| [Compare vendors](guides/benchmarking.md) | Anyone who sends the same text to several vendors. |
+| [Gateway Mode in a lab](guides/gateway-mode-lab.md) | Whoever presents Gateway Mode: the walk-through of one lab demo. |
 | [CONFIGURATION.md](CONFIGURATION.md) | Whoever runs the app: every setting with its default. |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Whoever puts it on a server: HTTPS, updates, backup and restore. |
 | [MOVE_DATA.md](MOVE_DATA.md) | Whoever updates an installation that keeps its data next to the code: the one-time move. |

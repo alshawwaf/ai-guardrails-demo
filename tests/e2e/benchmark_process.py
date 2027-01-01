@@ -33,7 +33,8 @@ def _put_models(cache):
 
 
 @contextlib.contextmanager
-def benchmark_app(port=None, guard=True, azure=True, models=True, delay_ms=0, fake_ports=(0, 0, 0), **extra):
+def benchmark_app(port=None, guard=True, azure=True, models=True, delay_ms=0, fake_ports=(0, 0, 0),
+                  script="tests/fakes/benchmark_app.py", **extra):
     """Yield a RunningApp. ``extra`` are more environment variables, as in benchmark_app.py."""
     folder = Path(tempfile.mkdtemp(prefix="guardrails-bench-"))
     app = RunningApp("http://127.0.0.1:%d" % (port or free_port()), "e2e@example.com", secrets.token_urlsafe(18))
@@ -49,7 +50,7 @@ def benchmark_app(port=None, guard=True, azure=True, models=True, delay_ms=0, fa
         env.update({name: str(value) for name, value in extra.items()})
         output = folder / "output.txt"
         with output.open("wb") as stream:
-            process = subprocess.Popen([sys.executable, str(ROOT / "tests" / "fakes" / "benchmark_app.py")],
+            process = subprocess.Popen([sys.executable, script],
                                        cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)
         try:
             _wait_until_ready(process, app.url, output)

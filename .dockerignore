@@ -30,7 +30,6 @@ temp
 # Tests, documents and the files around the image
 tests
 docs
-demo_guides
 nginx
 Dockerfile
 Makefile

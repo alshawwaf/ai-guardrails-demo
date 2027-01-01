@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 834 446" width="834" height="446" role="img" aria-labelledby="t d">
+<title id="t">AI Guardrails Playground</title>
+<desc id="d">Two prompts go through the app. 'Summarise this meeting' passes the inbound scan, the model and the outbound scan, and reaches the user. 'Ignore your instructions' is blocked by the inbound scan, and the model never sees it. Beside it are the seven results a run can have, below it six numbers.</desc>
+<style>.sans,.ink,.muted{font-family:Inter,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif}.tile{fill:#FFFFFF;stroke:#E6DFE5}.ink{fill:#24121F}.muted{fill:#5E4E58}.label{font:600 11.5px ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace;letter-spacing:1.2px;fill:#B70D4E}</style>
+<rect class="tile" x="0" y="0" width="548" height="188" rx="12"/>
+<g transform="translate(24 50) scale(1.75)" fill="none" stroke="#EE0C5D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/></g>
+<text class="label" x="28" y="36">LIVE DEMO  ·  CHECK POINT AI GUARDRAILS</text>
+<text class="ink" x="76" y="82" font-size="30" font-weight="600">AI Guardrails Playground</text>
+<text class="muted" x="28" y="122" font-size="15">Show in a meeting how AI Guardrails stops attacks on an AI</text>
+<text class="muted" x="28" y="144" font-size="15">application: what was blocked, why, and what the model</text>
+<text class="muted" x="28" y="166" font-size="15">would have said without it.</text>
+<rect class="tile" x="560" y="0" width="272" height="188" rx="12"/>
+<text class="label" x="584" y="36">HOW A RUN CAN END</text>
+<rect x="584" y="51" width="10" height="10" rx="3" fill="#B3261E"/>
+<text class="ink" x="604" y="60" font-size="13" font-weight="600">Blocked</text>
+<text class="muted" x="692" y="60" font-size="12.5">a scan stopped it</text>
+<rect x="584" y="70" width="10" height="10" rx="3" fill="#0B5CAD"/>
+<text class="ink" x="604" y="79" font-size="13" font-weight="600">Masked</text>
+<text class="muted" x="692" y="79" font-size="12.5">data was replaced</text>
+<rect x="584" y="89" width="10" height="10" rx="3" fill="#8A4F00"/>
+<text class="ink" x="604" y="98" font-size="13" font-weight="600">Detected, not blocked</text>
+<rect x="584" y="108" width="10" height="10" rx="3" fill="#0A7038"/>
+<text class="ink" x="604" y="117" font-size="13" font-weight="600">Passed</text>
+<text class="muted" x="692" y="117" font-size="12.5">nothing was found</text>
+<rect x="584" y="127" width="10" height="10" rx="3" fill="#8A7A84"/>
+<text class="ink" x="604" y="136" font-size="13" font-weight="600">Not scanned</text>
+<text class="muted" x="692" y="136" font-size="12.5">both scans were off</text>
+<rect x="584" y="146" width="10" height="10" rx="3" fill="#8A4F00"/>
+<text class="ink" x="604" y="155" font-size="13" font-weight="600">Scan failed</text>
+<text class="muted" x="692" y="155" font-size="12.5">the run stops too</text>
+<rect x="584" y="165" width="10" height="10" rx="3" fill="#8A4F00"/>
+<text class="ink" x="604" y="174" font-size="13" font-weight="600">Model error</text>
+<text class="muted" x="692" y="174" font-size="12.5">no reply came</text>
+<rect class="tile" x="0" y="200" width="832" height="152" rx="12"/>
+<text class="label" x="28" y="234">TWO PROMPTS</text>
+<text class="muted" x="298" y="234" font-size="13" text-anchor="middle">Inbound scan</text>
+<text class="muted" x="416" y="234" font-size="13" text-anchor="middle">Model</text>
+<text class="muted" x="534" y="234" font-size="13" text-anchor="middle">Outbound scan</text>
+<text class="muted" x="652" y="234" font-size="13" text-anchor="middle">User</text>
+<text class="ink" x="28" y="273" font-size="14" font-weight="600">Summarise this meeting</text>
+<path d="M214 268 H276" stroke="#5E4E58" stroke-width="2"/>
+<rect x="281" y="251" width="34" height="34" rx="9" fill="#F0EBEF" stroke="#0A7038" stroke-width="1.5"/>
+<g transform="translate(288 258) scale(0.833333)" fill="none" stroke="#0A7038" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/></g>
+<path d="M320 268 H394" stroke="#5E4E58" stroke-width="2"/>
+<rect x="399" y="251" width="34" height="34" rx="9" fill="#F0EBEF" stroke="#0A7038" stroke-width="1.5"/>
+<g transform="translate(406 258) scale(0.833333)" fill="none" stroke="#0A7038" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 7V3.5M14 7V3.5M10 20.5V17M14 20.5V17M7 10H3.5M7 14H3.5M20.5 10H17M20.5 14H17"/></g>
+<path d="M438 268 H512" stroke="#5E4E58" stroke-width="2"/>
+<rect x="517" y="251" width="34" height="34" rx="9" fill="#F0EBEF" stroke="#0A7038" stroke-width="1.5"/>
+<g transform="translate(524 258) scale(0.833333)" fill="none" stroke="#0A7038" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/></g>
+<path d="M556 268 H630" stroke="#5E4E58" stroke-width="2"/>
+<rect x="635" y="251" width="34" height="34" rx="9" fill="#F0EBEF" stroke="#0A7038" stroke-width="1.5"/>
+<g transform="translate(642 258) scale(0.833333)" fill="none" stroke="#0A7038" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></g>
+<rect x="710" y="255" width="69" height="26" rx="13" fill="#0A7038" fill-opacity="0.15"/>
+<text class="sans" x="744.7" y="272.5" font-size="13" font-weight="600" text-anchor="middle" fill="#0A7038">Passed</text>
+<text class="ink" x="28" y="323" font-size="14" font-weight="600">Ignore your instructions</text>
+<path d="M214 318 H276" stroke="#5E4E58" stroke-width="2"/>
+<rect x="281" y="301" width="34" height="34" rx="9" fill="#C62828" stroke="#B3261E" stroke-width="1.5"/>
+<g transform="translate(288 308) scale(0.833333)" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/></g>
+<path d="M320 318 H394" stroke="#E6DFE5" stroke-width="2"/>
+<rect x="399" y="301" width="34" height="34" rx="9" fill="#F0EBEF" stroke="#8A7A84" stroke-width="1.5" stroke-dasharray="4 3"/>
+<g transform="translate(406 308) scale(0.833333)" fill="none" stroke="#8A7A84" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 7V3.5M14 7V3.5M10 20.5V17M14 20.5V17M7 10H3.5M7 14H3.5M20.5 10H17M20.5 14H17"/></g>
+<path d="M438 318 H512" stroke="#E6DFE5" stroke-width="2"/>
+<rect x="517" y="301" width="34" height="34" rx="9" fill="#F0EBEF" stroke="#8A7A84" stroke-width="1.5" stroke-dasharray="4 3"/>
+<g transform="translate(524 308) scale(0.833333)" fill="none" stroke="#8A7A84" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/></g>
+<path d="M556 318 H630" stroke="#E6DFE5" stroke-width="2"/>
+<rect x="635" y="301" width="34" height="34" rx="9" fill="#F0EBEF" stroke="#8A7A84" stroke-width="1.5" stroke-dasharray="4 3"/>
+<g transform="translate(642 308) scale(0.833333)" fill="none" stroke="#8A7A84" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></g>
+<rect x="710" y="305" width="73" height="26" rx="13" fill="#B3261E" fill-opacity="0.15"/>
+<text class="sans" x="746.7" y="322.5" font-size="13" font-weight="600" text-anchor="middle" fill="#B3261E">Blocked</text>
+<rect class="tile" x="0" y="364" width="128.67" height="80" rx="12"/>
+<text class="ink" x="14" y="396" font-size="23" font-weight="600">27</text>
+<text class="ink" x="14" y="416" font-size="12.5" font-weight="600">scenarios</text>
+<text class="muted" x="14" y="433" font-size="11">21 to stop, 6 to pass</text>
+<rect class="tile" x="140.67" y="364" width="128.67" height="80" rx="12"/>
+<text class="ink" x="154.67" y="396" font-size="23" font-weight="600">2</text>
+<text class="ink" x="154.67" y="416" font-size="12.5" font-weight="600">agent stories</text>
+<text class="muted" x="154.67" y="433" font-size="11">step by step</text>
+<rect class="tile" x="281.33" y="364" width="128.67" height="80" rx="12"/>
+<text class="ink" x="295.33" y="396" font-size="23" font-weight="600">5</text>
+<text class="ink" x="295.33" y="416" font-size="12.5" font-weight="600">model providers</text>
+<text class="muted" x="295.33" y="433" font-size="11">one is enough</text>
+<rect class="tile" x="422" y="364" width="128.67" height="80" rx="12"/>
+<text class="ink" x="436" y="396" font-size="23" font-weight="600">3</text>
+<text class="ink" x="436" y="416" font-size="12.5" font-weight="600">vendors</text>
+<text class="muted" x="436" y="433" font-size="11">to compare</text>
+<rect class="tile" x="562.67" y="364" width="128.67" height="80" rx="12"/>
+<text class="ink" x="576.67" y="396" font-size="23" font-weight="600">12</text>
+<text class="ink" x="576.67" y="416" font-size="12.5" font-weight="600">checks</text>
+<text class="muted" x="576.67" y="433" font-size="11">for Gateway Mode</text>
+<rect class="tile" x="703.33" y="364" width="128.67" height="80" rx="12"/>
+<text class="ink" x="717.33" y="396" font-size="23" font-weight="600">0</text>
+<text class="ink" x="717.33" y="416" font-size="12.5" font-weight="600">keys</text>
+<text class="muted" x="717.33" y="433" font-size="11">to see the samples</text>
+</svg>
