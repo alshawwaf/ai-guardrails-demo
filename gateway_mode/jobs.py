@@ -32,6 +32,7 @@ from typing import Any, Callable, Dict, Hashable, List, Optional
 
 from aiguard import redact as _redact
 from aiguard.errors import AiguardError
+from aiguard.steps import web_form
 
 __all__ = ["Job", "JobFailure", "JobBusyError", "JobRegistry", "error_dict",
            "result_error", "file_name", "now_iso"]
@@ -42,6 +43,11 @@ FINAL_STEP_STATES = frozenset({"done", "failed", "skipped", "manual", "pass", "f
 
 def now_iso() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _shown(message: Any) -> str:
+    """A progress message for the page: in the console's words, redacted and short."""
+    return _redact.redact(str(web_form(message or "")))[:500]
 
 
 def error_dict(exc: BaseException, *, log_path: Optional[str] = None) -> Dict[str, Any]:
@@ -141,7 +147,7 @@ class Job(object):
     def update(self, step_id: Any, status: Any, pct: Any = None, message: Any = "") -> None:
         sid = str(step_id or "step")
         st = str(status or "running")
-        msg = _redact.redact(str(message or ""))[:500]
+        msg = _shown(message)
         try:
             pct_v: Optional[int] = None if pct is None else max(0, min(100, int(pct)))
         except (TypeError, ValueError):
@@ -178,7 +184,7 @@ class Job(object):
 
     def set_message(self, message: str) -> None:
         with self._lock:
-            self.message = _redact.redact(str(message or ""))[:500]
+            self.message = _shown(message)
 
     # ------------------------------------------------------------------ outcome
 

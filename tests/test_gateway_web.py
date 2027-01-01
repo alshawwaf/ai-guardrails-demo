@@ -774,73 +774,107 @@ def _approve(c, plan_id):
                                          "acknowledge": True})
 
 
-def test_web_wording_replaces_cli_commands():
+_CLI_WORDING = re.compile(
+    r"(?<![\w-])--[a-z]|\bCLI\b|[Ww]eb console:|in the web console|AIGUARD_LOCAL_IP|"
+    r"\b[Tt]his computer\b|\{host\}|(aiguard|AI Guard) (rollback|trust-ca|fix|setup|status|plan|"
+    r"demo|preflight|report)\b")
+
+
+def test_fix_steps_are_shown_in_the_consoles_words():
     from aiguard import preflight as pf
     from aiguard import tlsutil
-    from gateway_mode.webtext import (
-        check_action,
-        web_actions,
-        web_fix,
-        web_text,
-        webify,
-    )
+    from aiguard.steps import Step
+    from gateway_mode.webtext import web_fix
 
-    cli = re.compile(r"aiguard (rollback|trust-ca|fix|setup|status|plan|demo)\b|--ca-file|"
-                     r"--server-name|--package|--scope|--gateway|--profile-name|--rule-name")
-    texts = []
+    fixes = []
     for cat in ("ip_mismatch", "hostname_mismatch", "untrusted", "expired", "strict"):
-        texts += tlsutil._management_text(cat, "10.1.1.1", 443, "10.1.1.1", None, None)[2]
-    texts += tlsutil._provider_text("untrusted", "api.openai.com", 443, "api.openai.com", None)[2]
-    texts += pf.TRUST_CA_FIX + pf.HTTPS_FIX("GW") + pf.MGMT_UPGRADE_FIX
-    texts += ["To undo the published changes: aiguard rollback 8cbdab",
-              "Fix the problem, then run aiguard rollback 8cbdab again.",
-              "content moderation is not turned on (aiguard setup --moderation)",
-              "Step 2: deploy it to the demo computers (aiguard trust-ca shows how)",
-              "Publish, then run aiguard fix https-inspection again",
-              "Check the management version with `aiguard status`",
-              "Choose the package: --package <name> (one of: Standard)",
-              "Pass the id shown after apply: aiguard rollback <id>",
-              "Or choose another scope: --scope any, or --scope <existing object name>",
-              "Pick another name with --profile-name / --rule-name",
-              "Pick a gateway: --gateway <name> (aiguard setup lists them)"]
-    for t in texts:
-        out = web_text(t)
-        assert not cli.search(out), (t, out)
-    assert web_text("Undo: aiguard rollback 8cbdab") == \
-        'Undo: the "Roll back 8cbdab" button on Approve and install'
-    assert "Turn on for me" in web_text(pf.HTTPS_FIX("GW")[0])
-    # CLI-only steps are dropped, "CLI: ...; web console: X" keeps X
-    assert web_fix(["CLI: --api-key-env <VARIABLE> (or --user; the password is asked for)",
-                    "Web console: fill in API key, or username and password"]) == [
-        "fill in API key, or username and password"]
-    assert web_fix(["CLI: aiguard setup asks for it; web console: Configure > Project ID"]) == [
-        "Configure > Project ID"]
-    # paths, object names and the server's own words are left alone
-    keep = "State is in /home/u/.aiguard/state.json for aiguard-client-10-1-1-50"
-    assert web_text(keep) == keep
-    err = {"what": "Install failed", "server_said": "aiguard rollback 8cbdab --ca-file x",
-           "why": "w", "fix": ["To undo the published changes: aiguard rollback 8cbdab",
-                               "aiguard trust-ca  (shows how to trust it)"],
-           "state": "Published 2 objects. Undo: aiguard rollback 8cbdab",
-           "details": {"action": {"id": "https-inspection", "label": "x", "cli": "y"}}}
-    out = webify({"error": err})["error"]
-    assert out["server_said"] == err["server_said"]
-    assert [a["id"] for a in out["actions"]] == ["https_fix", "rollback", "outbound_ca"]
-    assert out["actions"][1] == {"id": "rollback", "label": "Roll back 8cbdab",
-                                 "rollback_id": "8cbdab"}
-    assert not any(cli.search(x) for x in out["fix"] + [out["state"]])
-    assert web_actions({"what": "x", "fix": ["aiguard rollback without an id undoes it"],
-                        "state": ""}) == []
-    # the core's own shape for an error action
-    assert web_actions({"what": "x", "fix": [], "state": "s", "details": {
-        "action": {"id": "rollback", "rollback_id": "a1b2c3", "cli": "aiguard rollback a1b2c3"}}}
-    ) == [{"id": "rollback", "label": "Roll back a1b2c3", "rollback_id": "a1b2c3"}]
-    # preflight checks: the core's machine-readable action becomes a button
+        fixes += tlsutil._management_text(cat, "10.1.1.1", 443, "10.1.1.1", None, None)[2]
+        fixes += tlsutil._provider_text(cat, "api.openai.com", 443, "api.openai.com", None)[2]
+    fixes += pf.TRUST_CA_FIX + pf.HTTPS_FIX("GW") + pf.MGMT_UPGRADE_FIX + [pf.nat_hint("10.0.0.5")]
+    shown = web_fix(fixes)
+    assert [t for t in shown if _CLI_WORDING.search(t)] == []
+    assert web_fix(pf.HTTPS_FIX("GW"))[0] == (
+        'Press "Turn on for me" on Preflight (asks for approval)')
+    # the command line option for the CA is not a second step in the console
+    assert len(web_fix(pf.TRUST_CA_FIX)) == 1
+    # a step is shown as it is: no rule touches the name of an object in it
+    assert web_fix([Step("Rename aiguard (--rule-name)", web="Rename aiguard")]) == [
+        "Rename aiguard"]
+    # a plain string can still name this computer
+    assert web_fix(["Open a shell on this computer"]) == ["Open a shell on this server"]
+
+
+def test_errors_get_the_buttons_of_their_steps():
+    from aiguard import preflight as pf
+    from aiguard import tlsutil
+    from aiguard.errors import PlanError
+    from aiguard.steps import HTTPS_RULE, OUTBOUND_CA, Step, rollback_action
+    from gateway_mode.webtext import web_actions, webify
+
+    err = PlanError("Install failed", server_said="aiguard rollback 8cbdab --ca-file x", why="w",
+                    fix=[Step("aiguard rollback 8cbdab", web="Roll it back",
+                              action=rollback_action("8cbdab"))] + pf.TRUST_CA_FIX,
+                    state="Published 2 objects. Undo: aiguard rollback 8cbdab",
+                    details={"action": {"id": "https-inspection", "label": "x", "cli": "y"}})
+    out = webify({"error": err.to_dict()})["error"]
+    assert out["server_said"] == "aiguard rollback 8cbdab --ca-file x"
+    assert out["state"].endswith('Undo: the "Roll back 8cbdab" button on Approve and install')
+    assert out["fix"][0] == "Roll it back"
+    # the same button from the state and from a step is shown once
+    assert out["actions"] == [
+        {"id": "https_fix", "label": "Turn on for me"},
+        {"id": "rollback", "label": "Roll back 8cbdab", "rollback_id": "8cbdab"},
+        {"id": "outbound_ca", "label": "Export outbound CA"}]
+    for action, button in ((HTTPS_RULE, "https_rule"), (OUTBOUND_CA, "outbound_ca")):
+        found = web_actions({"what": "x", "fix": [Step("x", action=action)], "state": "s"})
+        assert [a["id"] for a in found] == [button]
+    assert web_actions({"what": "x", "fix": ["Roll back by hand"], "state": ""}) == []
+    # the engine's own actions, one or several
+    both = {"what": "x", "fix": [], "state": "s",
+            "details": {"action": [{"id": "https-inspection", "label": "x", "cli": "y"},
+                                   {"id": "outbound-ca", "label": "x", "cli": "y"}]}}
+    assert [a["id"] for a in web_actions(both)] == ["https_fix", "outbound_ca"]
+    untrusted = tlsutil.trust_error(
+        Exception("certificate verify failed: unable to get local issuer certificate"),
+        "api.openai.com", "provider").to_dict()
+    assert [a["id"] for a in web_actions(untrusted)] == ["outbound_ca"]
+
+
+def test_preflight_checks_get_a_button():
+    from gateway_mode.webtext import check_action
+
     chk = {"id": "tls_path", "status": "warn", "blocking": False, "detail": "d", "fix": [],
            "action": {"id": "outbound-ca", "label": "Trust", "cli": "aiguard trust-ca"}}
     assert check_action(chk) == {"id": "outbound_ca", "label": "Export outbound CA"}
     assert check_action(dict(chk, action=None, fixable="https-rule"))["id"] == "https_rule"
     assert check_action(dict(chk, status="pass")) is None
+
+
+def test_progress_and_logs_use_the_consoles_words(tmp_path):
+    from aiguard.steps import Step
+    from gateway_mode.context import GatewayContext
+    from gateway_mode.jobs import Job
+
+    reason = Step("moderation is off (aiguard setup --moderation)",
+                  web="moderation is off (Configure > Content moderation)")
+    job = Job("scene", ("u", "b"))
+    job.update("moderation", "warning", 0, reason)
+    assert job.to_dict()["steps"][0]["message"] == reason.web
+    entries = []
+    ctx = GatewayContext(home=tmp_path, ca_dir=tmp_path / "ca", record_log=entries.append)
+    ctx.record({"verdict": "ALLOWED"}, gateway="GW", kind="prompt", user="u",
+               diagnosis=[reason, "this computer does not trust the outbound CA"])
+    assert entries[0]["result"]["diagnosis"] == [
+        reason.web, "this server does not trust the outbound CA"]
+
+
+def test_sentences_keep_paths_and_names():
+    from gateway_mode.webtext import web_text
+
+    keep = "State is in /home/u/.aiguard/state.json for aiguard-client-10-1-1-50"
+    assert web_text(keep) == keep
+    assert web_text("Fix the problem, then run aiguard rollback 8cbdab again.") == \
+        'Fix the problem, then press "Roll back 8cbdab" on Approve and install again.'
 
 
 def test_connect_is_rate_limited_per_user_and_client(logged_in_client, clean_store,
@@ -1418,56 +1452,6 @@ def test_https_fix_is_reverified_and_applied(logged_in_client, clean_store, engi
 
 
 # --------------------------------------------------------------------------- integration round
-
-
-def test_web_wording_covers_the_new_core_fix_texts():
-    from aiguard import preflight as pf
-    from aiguard import tlsutil
-    from gateway_mode.webtext import web_actions, web_text
-
-    cli = re.compile(r"aiguard (rollback|trust-ca|fix|setup|status|plan|demo)\b|--ca-file|"
-                     r"--outbound-ca|--local-ip|AIGUARD_LOCAL_IP|--add-rule|CLI:|"
-                     r"[Ww]eb console:")
-    rule_fix = ("aiguard fix https-inspection --add-rule  (asks for approval; adds an Inspect "
-                "rule for this computer at the top of the HTTPS Inspection policy)")
-    learning = "aiguard fix https-inspection  (asks for approval; sets Full mode)"
-    reason = ("HTTPS Inspection on GW is in Learning mode, which inspects only a small part of "
-              "the traffic: set Deployment Mode to Full inspection (aiguard fix "
-              "https-inspection), then install the Access Control policy")
-    nat = ("no gateway log ... set it (web console: Connect > Network address translation; "
-           "CLI: --local-ip or AIGUARD_LOCAL_IP)")
-    texts = [rule_fix, learning, reason, nat, pf.NAT_HINT % {"ip": "10.0.0.5"},
-             "Connect again: aiguard setup (web console: Connect)"]
-    texts += pf.TRUST_CA_FIX
-    texts += tlsutil._provider_text("untrusted", "api.openai.com", 443, "api.openai.com", None)[2]
-    for t in texts:
-        out = web_text(t)
-        assert not cli.search(out), (t, out)
-    assert web_text(rule_fix) == ('Press "Add the Inspect rule for me" on Preflight (asks for '
-                                  'approval; adds an Inspect rule for this server at the top of '
-                                  'the HTTPS Inspection policy)')
-    assert web_text(learning) == 'Press "Turn on for me" on Preflight (asks for approval; sets ' \
-                                 'Full mode)'
-    assert '(press "Turn on for me" on Preflight)' in web_text(reason)
-    assert web_text(nat).endswith("(Connect > Network address translation)")
-    assert "Export outbound CA" in web_text(pf.TRUST_CA_FIX[1])
-    assert web_text("Connect again: aiguard setup (web console: Connect)") == \
-        "Connect again (Connect page)"
-    # buttons: --add-rule is the Inspect rule, not "Turn on"; --outbound-ca is the CA panel
-    assert [a["id"] for a in web_actions({"what": "x", "fix": [rule_fix], "state": "s"})] == \
-        ["https_rule"]
-    assert [a["id"] for a in web_actions({"what": "x", "fix": [learning], "state": "s"})] == \
-        ["https_fix"]
-    assert [a["id"] for a in web_actions({"what": "x", "fix": [pf.TRUST_CA_FIX[1]],
-                                          "state": "s"})] == ["outbound_ca"]
-    # the core's own error actions (no outbound CA yet; untrusted provider certificate)
-    no_ca = {"what": "No outbound inspection certificate", "fix": [], "state": "s",
-             "details": {"action": [{"id": "https-inspection", "label": "x", "cli": "y"},
-                                    {"id": "outbound-ca", "label": "x", "cli": "y"}]}}
-    assert [a["id"] for a in web_actions(no_ca)] == ["https_fix", "outbound_ca"]
-    err = tlsutil.trust_error(Exception("certificate verify failed: unable to get local issuer "
-                                        "certificate"), "api.openai.com", "provider").to_dict()
-    assert [a["id"] for a in web_actions(err)] == ["outbound_ca"]
 
 
 def test_web_connection_keeps_the_engines_system_data_flag():
@@ -2116,14 +2100,15 @@ def test_web_wording_says_server_and_keeps_quoted_names():
 
 
 def _engine_texts():
-    """(file, line, text) of every sentence in the engine: string literals except
-    docstrings and the ``cli`` command of an action. The console does not show the texts of
-    the CLI and of the report."""
+    """(where, text, is_step) of every sentence in the engine that the console can show:
+    string literals except docstrings, the ``cli`` command of an action and the command
+    line text of a Step that has its own web text; plus the texts of the templates. The
+    console does not show the texts of the CLI and of the report."""
     for path in sorted((REPO / "aiguard").glob("*.py")):
         if path.name in ("cli.py", "__main__.py", "report.py"):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        skip = set()
+        skip, steps = set(), set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Expr):
                 skip.add(id(node.value))
@@ -2131,25 +2116,54 @@ def _engine_texts():
                 skip.update(id(part) for key, value in zip(node.keys, node.values)
                             if isinstance(key, ast.Constant) and key.value == "cli"
                             for part in ast.walk(value))
+            elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "action":
+                skip.add(id(node.args[2]))                  # preflight.action(id, label, cli)
+            elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "Step":
+                web = [k.value for k in node.keywords if k.arg == "web"]
+                skip.update(id(part) for part in ast.walk(node.args[0]) if web)
+                steps.update(id(part) for root in (web or node.args) for part in ast.walk(root))
         for node in ast.walk(tree):
             if (isinstance(node, ast.Constant) and isinstance(node.value, str)
                     and " " in node.value and id(node) not in skip):
-                yield path.name, node.lineno, node.value
+                yield "%s:%d" % (path.name, node.lineno), node.value, id(node) in steps
+    for path in sorted((REPO / "aiguard" / "templates").glob("*.json")):
+        for step in json.loads(path.read_text(encoding="utf-8"))["steps"]:
+            for item in [step.get("describe") or ""] + step.get("manual_steps", []):
+                yield "%s:%s" % (path.name, step["id"]), item, False
+            for item in step.get("conflict_fix", []):
+                text = item if isinstance(item, str) else item["web"]
+                yield "%s:%s" % (path.name, step["id"]), text, True
 
 
 def test_no_engine_text_reaches_the_web_with_cli_wording():
-    from gateway_mode.webtext import web_fix
+    """A fix step that names a command or an option needs a Step with ``web=``."""
+    from aiguard.steps import HOST, WEB_HOST
+    from gateway_mode.webtext import web_text
 
-    cli = re.compile(r"(?<![\w-])--[a-z]|\bCLI\b|[Ww]eb console:|in the web console|"
-                     r"\b[Tt]his computer\b|(aiguard|AI Guard) (rollback|trust-ca|fix|setup|"
-                     r"status|plan|demo|preflight|report)\b")
-    texts = [(name, line, text.replace("rollback %s", "rollback 1a2b3c"))
-             for name, line, text in _engine_texts()]
-    assert len(texts) > 500
+    texts = list(_engine_texts())
+    assert len(texts) > 500 and sum(1 for _w, _t, is_step in texts if is_step) > 50
     left = []
-    for name, line, text in texts:
-        shown = web_fix([text])[0]
-        # web_fix drops a step that only makes sense on the command line when others are left
-        if cli.search(shown) and not text.startswith("CLI:"):
-            left.append("%s:%d %s" % (name, line, shown))
+    for where, text, is_step in texts:
+        # no rule runs over a step, so its web text must be right as it stands
+        shown = (text.replace(HOST, WEB_HOST) if is_step or HOST in text
+                 else web_text(text.replace("rollback %s", "rollback 1a2b3c")))
+        if _CLI_WORDING.search(shown):
+            left.append("%s %s" % (where, shown))
     assert left == []
+
+
+def test_a_name_conflict_reads_well_on_the_web(logged_in_client, clean_store, engine_factory,
+                                               mgmt, pki, lakera_srv):
+    """The template's own fix steps name the field on Configure, not the option."""
+    srv = mgmt()
+    srv.seed_object("threat-profile", "AIGuard-Demo", comments="made by hand")
+    c = Recorder(logged_in_client)
+    _connect(c, srv, pki)
+    assert c.post("/gateway/api/gateway", {"name": "HQ-GW"}).status_code == 200
+    assert c.post("/gateway/api/lakera", {"api_key": lakera_srv.valid_key,
+                                          "project_id": lakera_srv.project_id}).status_code == 200
+    resp = c.post("/gateway/api/plan", {"options": {}})
+    err = resp.get_json()["error"]
+    assert err["code"] == "plan.name_conflict"
+    assert err["fix"] == ['Choose another "Threat profile name" on Configure',
+                          "Or rename the existing profile AIGuard-Demo in SmartConsole"]

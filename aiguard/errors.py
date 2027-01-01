@@ -6,7 +6,8 @@ user-facing fields, rendered the same way by the CLI and the web console:
 * ``what``        one line: what failed
 * ``server_said`` verbatim server text (redacted) when there is one
 * ``why``         plain explanation
-* ``fix``         ordered, concrete steps (SmartConsole paths, commands)
+* ``fix``         ordered, concrete steps (SmartConsole paths, commands); a step that differs
+                  between the two is a :class:`aiguard.steps.Step`
 * ``state``       what changed / what is left
 
 plus ``code`` (stable machine id), ``details`` (dict for the log) and
@@ -18,6 +19,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from . import redact as _redact
+from .steps import Step
 
 __all__ = [
     "AiguardError",
@@ -69,7 +71,7 @@ class AiguardError(Exception):
         self.code: str = code or self.default_code
         self.server_said: Optional[str] = _opt_str(server_said)
         self.why: Optional[str] = _opt_str(why)
-        self.fix: List[str] = [str(x) for x in _as_list(fix)]
+        self.fix: List[str] = [x if isinstance(x, Step) else str(x) for x in _as_list(fix)]
         self.state: Optional[str] = _opt_str(state)
         self.details: Dict[str, Any] = dict(details) if details else {}
         self.log_line: Optional[int] = None

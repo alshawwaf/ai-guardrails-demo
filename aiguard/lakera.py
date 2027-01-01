@@ -30,6 +30,7 @@ from . import redact as _redact
 from . import tlsutil
 from . import validate as _validate
 from .errors import LakeraError, TlsTrustError
+from .steps import Step
 
 __all__ = [
     "DEFAULT_URL",
@@ -221,7 +222,7 @@ def _post(ep: Dict[str, Any], path: str, payload: Dict[str, Any], api_key: str,
             code="lakera.timeout", server_said=str(exc) or "timed out",
             why="The Lakera API did not answer in time. A firewall or proxy may be dropping "
                 "the connection.",
-            fix=["Check that this computer can reach %s:%d" % (host, port),
+            fix=[Step("Check that {host} can reach %s:%d" % (host, port)),
                  "Try again in a moment"],
             state="Nothing was validated.", details={"host": host, "port": port}) from exc
     except (OSError, ssl.SSLError, http.client.HTTPException, ValueError) as exc:
@@ -229,9 +230,9 @@ def _post(ep: Dict[str, Any], path: str, payload: Dict[str, Any], api_key: str,
             "Cannot reach Lakera at %s:%d" % (host, port),
             code="lakera.connect", server_said="%s: %s" % (type(exc).__name__, exc),
             why="The connection to the Lakera API failed before a reply arrived.",
-            fix=["Check DNS and firewall rules for %s (%s)" % (host, tlsutil.DIRECT_NOTE),
-                 "In gateway mode, check SmartConsole Logs for drops of %s from this computer"
-                 % host],
+            fix=[tlsutil.direct_step("Check DNS and firewall rules for %s ({note})" % host),
+                 Step("In gateway mode, check SmartConsole Logs for drops of %s from {host}"
+                      % host)],
             state="Nothing was validated.", details={"host": host, "port": port}) from exc
     finally:
         try:

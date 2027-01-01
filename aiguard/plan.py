@@ -55,6 +55,7 @@ from .errors import AiguardError, ApprovalError, ConnectError, MgmtApiError, Pla
 from .mgmt import api_version_tuple, failing_rule, release_for_api, show_outbound_certificate
 from .runlog import NullLog
 from .state import DONE_STATUSES, PARTIAL_STATUS, State
+from .steps import HTTPS_ON, OUTBOUND_CA, Step, rollback_action, web_form, with_fixes
 from .templates import MARKER, load_template
 
 __all__ = [
@@ -408,14 +409,18 @@ _VAR_HELP: Dict[str, Tuple[str, str, List[str]]] = {
         "The threat profile tells the gateway which AI Guardrails project (policy) to use.",
         ["Check Point Portal > AI Security > AI Guardrails > Projects: open the project (or "
          "New Project with the default policy) and copy its project ID",
-         "CLI: aiguard setup asks for it; web console: Configure > Project ID"]),
+         Step("CLI: aiguard setup asks for it; web console: Configure > Project ID",
+              web="Enter it on Configure > Project ID")]),
     "client_ip": (
         "This computer's IP address is unknown",
         "With scope 'client' the rule is limited to a host object for this computer's IP "
         "address, and the address could not be determined.",
-        ["Run the plan from the computer that sends the demo prompts (aiguard finds its "
-         "address automatically)",
-         "Or choose another scope: --scope any, or --scope <existing object name>"]),
+        [Step("Run the plan from the computer that sends the demo prompts (aiguard finds its "
+              "address automatically)",
+              web='Enter the address of {host} under "Network address translation" on Connect'),
+         Step("Or choose another scope: --scope any, or --scope <existing object name>",
+              web='Or pick another "Protected scope" on Configure: Any, or an existing network '
+                  'object')]),
 }
 # The host name and the protected scope are derived from the client IP.
 _VAR_HELP["client_host_name"] = _VAR_HELP["client_ip"]
@@ -427,8 +432,8 @@ _SECRET_HELP: Dict[str, Tuple[str, str, List[str]]] = {
         "service.",
         ["Check Point Portal > AI Security > AI Guardrails > Settings > API Access > Guard API "
          "keys > Create (64 hex characters; a Platform API key will not work)",
-         "CLI: aiguard setup asks for it (hidden input) or --lakera-key-env <VARIABLE>; web "
-         "console: Configure > API key"]),
+         Step("CLI: aiguard setup asks for it (hidden input) or --lakera-key-env <VARIABLE>; "
+              "web console: Configure > API key", web="Enter it on Configure > API key")]),
 }
 
 
@@ -584,7 +589,9 @@ def _no_ai_error(client: Any, commands: Iterable[str] = ()) -> PlanError:
         code="plan.ai_unsupported",
         why=why,
         fix=["Upgrade the management server to R82.20 (Management API 2.2), or connect to one",
-             "Check the version with: aiguard status (or api status on the management server)"],
+             Step("Check the version with: aiguard status (or api status on the management "
+                  "server)", web="Check the version shown on Connect (or run api status on the "
+                                 "management server)")],
         state="Nothing was changed.", details={"api_version": have})
 
 
@@ -625,7 +632,8 @@ def _find_gateway(client: Any, name: str, gateway_info: Any, log: Any) -> Any:
     if not wanted:
         raise PlanError("No gateway was chosen", code="plan.no_gateway",
                         why="The plan changes the policy of one gateway.",
-                        fix=["Pick a gateway: --gateway <name> (aiguard setup lists them)"],
+                        fix=[Step("Pick a gateway: --gateway <name> (aiguard setup lists them)",
+                                  web="Pick a gateway on Connect")],
                         state="Nothing was changed.")
     gws = _gateways.discover(client, log=log)
     match = [g for g in gws if g.name == wanted] or [g for g in gws if g.name.lower() == wanted.lower()]
@@ -700,7 +708,7 @@ def _resolve_package(client: Any, options: PlanOptions, gw: Any,
             code="plan.package_unknown",
             why="The gateway reports no installed policy and the management server has %d "
                 "packages (%s)." % (len(names), shown),
-            fix=["Choose the package: --package <name> (one of: %s)" % shown,
+            fix=[_gateways.package_step("Choose the package: ", " (one of: %s)" % shown),
                  "Or install a policy on %s first (SmartConsole > Install Policy)" % gw.name],
             state="Nothing was changed.")
     try:
@@ -713,7 +721,7 @@ def _resolve_package(client: Any, options: PlanOptions, gw: Any,
                         why="The management server has no policy package with that name in "
                             "this domain.",
                         fix=["Check the name in SmartConsole > Security Policies "
-                             "(Manage policies and layers)", "Then pass --package <name>"],
+                             "(Manage policies and layers)", _gateways.package_step("Then pass ")],
                         state="Nothing was changed.") from None
     return str(pkg.get("name") or name), pkg
 
@@ -770,8 +778,12 @@ def _check_outbound_certificate(client: Any, gw: Any, warnings: List[str]) -> No
                 "and this management server has none.",
             fix=["SmartConsole > %s > HTTPS Inspection > Step 1: create or import the outbound CA"
                  % gw.name,
-                 "Step 2: deploy that CA to the demo computers (aiguard trust-ca shows how)",
-                 "Publish, then run aiguard fix https-inspection again"],
+                 Step("Step 2: deploy that CA to the demo computers (aiguard trust-ca shows how)",
+                      web="Step 2: deploy that CA to the demo computers (the outbound CA panel "
+                          "on Preflight shows how)", action=OUTBOUND_CA),
+                 Step("Publish, then run aiguard fix https-inspection again",
+                      web='Publish, then press "Turn on for me" on Preflight again',
+                      action=HTTPS_ON)],
             state="Nothing was changed.",
             details={"action": [
                 {"id": "https-inspection", "label": "Turn on HTTPS Inspection again (asks for "
@@ -807,7 +819,9 @@ def _scope_object(client: Any, name: str, warnings: List[str]) -> str:
         "No object named '%s' was found" % name, code="plan.scope_not_found",
         why="The rule's protected scope must be an existing host, network or group.",
         fix=["Check the name in SmartConsole > Objects (names are case-sensitive)",
-             "Or use --scope client (only this computer) or --scope any"],
+             Step("Or use --scope client (only {host}) or --scope any",
+                  web='Or pick another "Protected scope" on Configure: This server only, or '
+                      'Any')],
         state="Nothing was changed.")
 
 
@@ -845,13 +859,22 @@ def _same_ip_warning(err: Any) -> bool:
     return "same ip address" in text or "same ip" in text
 
 
+# Where the web console asks for the names these options set.
+_NAME_FIELDS = {"--profile-name": "Threat profile name", "--rule-name": "Threat rule name"}
+
+
+def _rename_step(flag: str) -> Step:
+    return Step("Choose another name: %s <name>" % flag,
+                web='Choose another "%s" on Configure' % _NAME_FIELDS[flag])
+
+
 def _clean_name(value: Any, what: str, flag: str) -> str:
     text = str(value or "").strip()
     if not text or len(text) > 128 or any(ord(c) < 32 for c in text):
         raise PlanError("'%s' is not a valid %s" % (_short(text, 40), what),
                         code="plan.bad_option",
                         why="Names must be 1 to 128 printable characters.",
-                        fix=["Choose another name: %s <name>" % flag],
+                        fix=[_rename_step(flag)],
                         state="Nothing was changed.")
     return text
 
@@ -1109,7 +1132,10 @@ def _take_over_warning(step: PlanStep, current: dict) -> str:
                      "This plan writes the same settings again.")
     parts.append("Rollback deletes it.")
     if step.id in _RENAME_FLAGS:
-        parts.append("To leave it alone, choose another name: %s" % _RENAME_FLAGS[step.id])
+        flag = _RENAME_FLAGS[step.id]
+        text = " ".join(parts + ["To leave it alone, choose another "])
+        return Step(text + "name: %s" % flag,
+                    web=text + '"%s" on Configure' % _NAME_FIELDS[flag])
     return " ".join(parts)
 
 
@@ -1167,7 +1193,9 @@ def build_plan(client: Any, options: PlanOptions, *, secrets: Optional[Dict[str,
         except ValueError:
             raise PlanError("'%s' is not an IP address" % _short(str(options.client_ip), 60),
                             code="plan.bad_option",
-                            fix=["Give this computer's IPv4 address, or use --scope any"],
+                            fix=[Step("Give {host}'s IPv4 address, or use --scope any",
+                                      web='Give the IPv4 address of {host}, or pick "Protected '
+                                          'scope" Any on Configure')],
                             state="Nothing was changed.") from None
     flags = {
         "moderation": bool(options.moderation),
@@ -1410,8 +1438,9 @@ def _build_step(client: Any, raw: dict, ctx: _Context, secrets: Dict[str, str], 
             return step
         name = str(payload.get("name") or (exists or {}).get("payload", {}).get("name") or sid)
         if not _is_ours(current):
-            fix = [str(x) for x in r.render(raw.get("conflict_fix") or [])] or [
-                "Pick another name with --profile-name / --rule-name"]
+            fix = [_template_step(x) for x in r.render(raw.get("conflict_fix") or [])] or [
+                Step("Pick another name with --profile-name / --rule-name",
+                     web='Pick another "Threat profile name" / "Threat rule name" on Configure')]
             raise PlanError(
                 "An object named %s already exists" % name, code="plan.name_conflict",
                 why="'%s' already exists on the management server and was not created by AI Guard "
@@ -1526,6 +1555,14 @@ def _undo_entry(plan: Plan, step: PlanStep) -> Optional[dict]:
     if step.taken_over:
         entry["taken_over"] = True
     return entry
+
+
+def _template_step(item: Any) -> str:
+    """A ``conflict_fix`` item of a template: a string, or {"text", "web"} when the command
+    line and the web console need different words."""
+    if isinstance(item, dict):
+        return Step(str(item["text"]), web=str(item["web"]))
+    return str(item)
 
 
 def _wants_undo(step: PlanStep) -> bool:
@@ -1675,8 +1712,10 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
                 raise PlanError("Could not save the rollback point", code="plan.state",
                                 why="aiguard saves how to undo the change before publishing it, "
                                     "and saving failed: %s" % exc,
-                                fix=["Check that the aiguard home folder is writable (%s)"
-                                     % getattr(state, "path", "state.json"),
+                                fix=[Step("Check that the aiguard home folder is writable (%s)"
+                                          % getattr(state, "path", "state.json"),
+                                          web="Check that the AI Guard home folder is writable "
+                                              "(%s)" % getattr(state, "path", "state.json")),
                                      "Then apply the plan again"]) from None
             result.rollback_id = rid
             log.info("plan", "rollback point %s saved" % rid, objects=len(objects))
@@ -1729,8 +1768,7 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
             err.state = ("The publish may or may not have completed. aiguard discarded what was "
                          "still unpublished. Check SmartConsole (Manage & Settings > Sessions); "
                          "if the changes were published, undo them with: aiguard rollback %s" % rid)
-            err.details["action"] = {"id": "rollback", "rollback_id": rid,
-                                     "cli": "aiguard rollback %s" % rid}
+            err.details["action"] = rollback_action(rid)
         elif changed and not discarded:
             # The session is gone (expired, logged out): its changes could not be discarded
             # and stay in it, locked, until someone discards that session.
@@ -1748,9 +1786,11 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
                 err.fix = _after_discard_fix(err.fix, "apply the plan again")
         if (current is not None and current.command == "add-host"
                 and getattr(err, "code", None) == "mgmt.validation" and _same_ip_warning(err)):
-            err.fix = ["Another host object already has this IP address: use it as the rule's "
-                       "protected scope (CLI: --scope <its name>; web console: Configure > "
-                       "Protected scope), then build the plan again"] + list(err.fix)
+            text = ("Another host object already has this IP address: use it as the rule's "
+                    "protected scope (%s), then build the plan again")
+            err.fix = [Step(text % "CLI: --scope <its name>; web console: Configure > Protected "
+                                   "scope",
+                            web=text % "Configure > Protected scope")] + list(err.fix)
         if current is not None:
             current.status = "failed"
             current.message = err.what
@@ -1783,10 +1823,11 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
             _not_ours_fix(err, plan, rid)
             if rid:
                 if not any("aiguard rollback %s" % rid in f for f in err.fix):
-                    err.fix = list(err.fix) + ["To undo the published changes: aiguard rollback %s"
-                                               % rid]
-                err.details["action"] = {"id": "rollback", "rollback_id": rid,
-                                         "cli": "aiguard rollback %s" % rid}
+                    err.fix = list(err.fix) + [Step(
+                        "To undo the published changes: aiguard rollback %s" % rid,
+                        web='To undo the published changes: press "Roll back %s" on Approve and '
+                            'install' % rid, action=rollback_action(rid))]
+                err.details["action"] = rollback_action(rid)
                 _mark(state, log, rid, install_error=_short(err.what, 200),
                       install_status=status or None)
             _skip_rest(plan.steps, progress_cb, log, "Not run: install failed")
@@ -1872,8 +1913,8 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
         # A gateway setting the user finishes by hand (or that may already be on) does not
         # undo the published and installed policy: report it as a warning with its fix.
         result.notices.append(err.to_dict())
-        result.warnings.append("%s. %s%s" % (err.what.rstrip("."), (err.why or "").strip(),
-                                             (" Fix: " + "; ".join(err.fix)) if err.fix else ""))
+        result.warnings.append(with_fixes(
+            "%s. %s" % (err.what.rstrip("."), (err.why or "").strip()), err.fix))
 
     for s in plan.steps:
         if s.action == "manual" and s.status == "pending":
@@ -1934,8 +1975,8 @@ def _after_discard_fix(fix: Iterable[str], again: str) -> List[str]:
     session ("publish again", "View Sessions shows this session") no longer apply."""
     out = [f for f in fix if not re.search(r"(?i)publish again|shows this session|discard the "
                                             r"session", f)]
-    out.append("Then %s: aiguard discarded this session's unpublished changes, so nothing is "
-               "left to publish" % again)
+    text = "Then %s: %s discarded this session's unpublished changes, so nothing is left to publish"
+    out.append(Step(text % (again, "aiguard"), web=text % (web_form(again), "AI Guard")))
     return out
 
 
@@ -2029,8 +2070,11 @@ def _not_ours_fix(err: AiguardError, plan: Plan, rid: Optional[str]) -> None:
                "that layer. Fix it in SmartConsole > Security Policies, publish, then install "
                "again" % what] + [f for f in err.fix]
     if rid:
-        err.fix.append("Rolling back the demo (aiguard rollback %s) removes the demo objects but "
-                       "does not fix %s" % (rid, what))
+        effect = " removes the demo objects but does not fix " + what
+        err.fix.append(Step("Rolling back the demo (aiguard rollback %s)" % rid + effect,
+                            web='Rolling back the demo ("Roll back %s" on Approve and install)'
+                                % rid + effect,
+                            action=rollback_action(rid)))
 
 
 def _skip_rest(steps: Iterable[PlanStep], cb: Optional[ProgressCb], log: Any, why: str) -> None:
@@ -2251,7 +2295,10 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
                         code="plan.rollback_not_found",
                         why="Rollback points are kept in %s; known ids: %s."
                             % (getattr(state, "path", "state.json"), ", ".join(map(str, known)) or "none"),
-                        fix=["aiguard rollback without an id undoes the latest change on this server",
+                        fix=[Step("aiguard rollback without an id undoes the latest change on this "
+                                  "server",
+                                  web="Approve and install lists the rollback points of this "
+                                      "server"),
                              "Or remove the objects by hand in SmartConsole (their comments say "
                              "\"Created by AI Guard Demo Kit\")"],
                         state="Nothing was changed.")
@@ -2399,7 +2446,9 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
         else:
             left = "Nothing was changed by the rollback; the demo objects are still in place."
             if changed:
-                err.fix = _after_discard_fix(err.fix, "run aiguard rollback %s again" % rid)
+                err.fix = _after_discard_fix(err.fix, Step(
+                    "run aiguard rollback %s again" % rid,
+                    web='press "Roll back %s" on Approve and install again' % rid))
         if scripts_done:
             left += " The gateway script(s) %s already ran." % ", ".join(scripts_done)
         err.state = left + " Fix the problem, then run aiguard rollback %s again." % rid
@@ -2431,8 +2480,7 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
             err3.state = ("The demo objects were removed%s. %s Run aiguard rollback %s again (it "
                           "skips what is gone), or install the policy in SmartConsole."
                           % (" and published" if result.published else "", text3, rid))
-            err3.details["action"] = {"id": "rollback", "rollback_id": rid,
-                                      "cli": "aiguard rollback %s" % rid}
+            err3.details["action"] = rollback_action(rid)
             _mark(state, log, rid, install_error=_short(err3.what, 200),
                   install_status=status3 or None)
             _skip_rest(steps, progress_cb, log, "Not run: install failed")

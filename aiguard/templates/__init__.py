@@ -19,7 +19,8 @@ template are used when they cannot be read. Its ``setting`` names what the scrip
 
 The lab can adjust a template without code changes: a file
 ``<aiguard home>/templates/<id>.json`` (same format) overrides the built-in one with
-that id. Template ids are restricted to ``[a-z0-9][a-z0-9_-]*`` so a name can never
+that id. An item of ``conflict_fix`` is a string, or ``{"text", "web"}`` when the command
+line and the web console need different words. Template ids are restricted to ``[a-z0-9][a-z0-9_-]*`` so a name can never
 point outside those two directories.
 
 Files are read with :mod:`importlib.resources` (works from a source checkout, a wheel
@@ -226,6 +227,16 @@ def _check_strings(where: str, value: Any) -> None:
         raise _err("Template %s must be a list of strings" % where)
 
 
+def _check_fix(where: str, value: Any) -> None:
+    """Strings, or {"text", "web"} where the web console needs other words."""
+    def is_step(x: Any) -> bool:
+        return isinstance(x, str) or (isinstance(x, dict) and set(x) == {"text", "web"}
+                                      and all(isinstance(v, str) for v in x.values()))
+
+    if value is not None and not (isinstance(value, list) and all(map(is_step, value))):
+        raise _err("Template %s must be a list of strings or {\"text\", \"web\"} objects" % where)
+
+
 def validate_template(tpl: Any, *, expected_id: Optional[str] = None) -> None:
     """Raise :class:`PlanError` when ``tpl`` does not follow the template format.
 
@@ -278,8 +289,8 @@ def validate_template(tpl: Any, *, expected_id: Optional[str] = None) -> None:
                 if not isinstance(w, str) or w.lstrip("!") not in WHEN_OPTIONS:
                     raise _err("Template %s has an unknown 'when' %r" % (where, w),
                                why="Valid options: %s" % ", ".join(WHEN_OPTIONS))
-        for key in ("manual_steps", "conflict_fix"):
-            _check_strings("%s '%s'" % (where, key), step.get(key))
+        _check_strings("%s 'manual_steps'" % where, step.get("manual_steps"))
+        _check_fix("%s 'conflict_fix'" % where, step.get("conflict_fix"))
         mav = step.get("min_api_version")
         if mav is not None and (not isinstance(mav, str) or not re.match(r"^\d+(\.\d+)*$", mav)):
             raise _err("Template %s 'min_api_version' must be a version text like \"2\"" % where)

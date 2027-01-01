@@ -43,6 +43,7 @@ from . import tlsutil
 from . import validate as _validate
 from .errors import AiguardError, ConnectError, MgmtApiError
 from .runlog import NullLog
+from .steps import Step
 
 __all__ = [
     "MgmtClient",
@@ -291,7 +292,8 @@ def _parse_server(server: str, port: int) -> Tuple[str, int, str]:
             code="connect.no_server",
             why="aiguard needs the IP address or name of the Security Management Server "
                 "(or Multi-Domain Server).",
-            fix=["Pass --server <address> (web console: the Server field)"],
+            fix=[Step("Pass --server <address> (web console: the Server field)",
+                      web="Enter the management server address on Connect")],
             state="No connection was made.")
     url = text if "://" in text else "https://" + text
     try:
@@ -514,8 +516,10 @@ def _explain(command: str, http_status: Optional[int], body: Any, *,
             why="Since R81 the Management API accepts at most 3 remote logins per minute for "
                 "each administrator and domain.",
             fix=["Wait one minute, then try again",
-                 "Do not run several aiguard sessions or scripts with this administrator at the "
-                 "same time: aiguard reuses one session per run"],
+                 Step("Do not run several aiguard sessions or scripts with this administrator at "
+                      "the same time: aiguard reuses one session per run",
+                      web="Do not use several browsers or scripts with this administrator at "
+                          "the same time: each one logs in")],
             state="Not logged in. Nothing was changed." if command == "login" else None,
             details=details, **common)
 
@@ -610,7 +614,8 @@ def _explain(command: str, http_status: Optional[int], body: Any, *,
             fix = ["SmartConsole > Manage & Settings > Permissions & Administrators > Permission "
                    "Profiles > (profile) > Gateways: Run One Time Script",
                    "Publish, then connect again",
-                   "Or run the gateway commands by hand (aiguard shows them)"]
+                   Step("Or run the gateway commands by hand (aiguard shows them)",
+                        web="Or run the gateway commands by hand (AI Guard shows them)")]
             why = "The administrator's permission profile does not allow running scripts on gateways."
         else:
             fix = [_API_LOGIN_PERMISSION, "Publish, then connect again"]
@@ -645,7 +650,9 @@ def _explain(command: str, http_status: Optional[int], body: Any, *,
             "This management server does not support the requested API version",
             code="mgmt.api_version", server_said=said_all,
             why="The request asked for a Management API version this server does not have.",
-            fix=["Check the management version with `aiguard status`", _CHECK_LOG],
+            fix=[Step("Check the management version with `aiguard status`",
+                      web="Check the management version shown on Connect after you connect"),
+                 _CHECK_LOG],
             details=details, **common)
 
     if status is not None and status >= 500:
@@ -960,8 +967,8 @@ class MgmtClient(object):
                      "`api status`)" % self.port)
         api_step = ("On the management server run: api status (expect 'Overall API Status: "
                     "Started'); if it is stopped: api start")
-        fw_step = ("Check that firewalls between this computer and the management server allow "
-                   "TCP %d" % self.port)
+        fw_step = Step("Check that firewalls between {host} and the management server allow "
+                       "TCP %d" % self.port)
         check_first: List[str] = []
         if not sent:
             state = "No connection was made. Nothing was changed."
@@ -1003,8 +1010,11 @@ class MgmtClient(object):
                 code="connect.dns", server_said=said,
                 why="This computer's DNS does not know that name.",
                 fix=["Check the spelling of the server name",
-                     "Or connect by IP address and add --server-name <name in the certificate>",
-                     "Check this computer's DNS settings (nslookup %s)" % self.server],
+                     Step("Or connect by IP address and add --server-name <name in the "
+                          "certificate>",
+                          web='Or connect by IP address and enter the name from the certificate '
+                              'in "Name in the certificate" on Connect'),
+                     Step("Check {host}'s DNS settings (nslookup %s)" % self.server)],
                 state=state, details=details)
         if kind == "unreachable" and not sent:
             return ConnectError(
@@ -1012,7 +1022,7 @@ class MgmtClient(object):
                 code="connect.unreachable", server_said=said,
                 why="This computer has no route to that address (wrong network, VPN down, or "
                     "the address is wrong).",
-                fix=[port_step, "Check this computer's network connection and VPN", fw_step],
+                fix=[port_step, Step("Check {host}'s network connection and VPN"), fw_step],
                 state=state, details=details)
         if kind == "reset":
             return ConnectError(
@@ -1225,7 +1235,8 @@ class MgmtClient(object):
                 "Not logged in to the management server", command=command,
                 code="mgmt.not_logged_in",
                 why="%s needs a Management API session." % command,
-                fix=["Connect first (aiguard setup, or Connect in the web console)"])
+                fix=[Step("Connect first (aiguard setup, or Connect in the web console)",
+                          web="Connect first (Connect page)")])
             err.log_line = self.log.exception(err, "mgmt")
             raise err
         return self._call(command, payload, sid=self.sid, timeout=timeout, expect_json=expect_json)
@@ -1248,8 +1259,10 @@ class MgmtClient(object):
                 "No management credentials were given", command="login",
                 code="mgmt.no_credentials",
                 why="Log in needs an API key, or a username and password.",
-                fix=["CLI: --api-key-env <VARIABLE> (or --user; the password is asked for)",
-                     "Web console: fill in API key, or username and password"],
+                fix=[Step("CLI: --api-key-env <VARIABLE> (or --user; the password is asked for)",
+                          web=""),
+                     Step("Web console: fill in API key, or username and password",
+                          web="Fill in API key, or username and password")],
                 state="Not logged in. Nothing was changed.")
             err.log_line = self.log.exception(err, "mgmt")
             raise err

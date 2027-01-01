@@ -57,6 +57,7 @@ from . import redact as _redact
 from . import tlsutil
 from . import validate as _validate
 from .errors import AiguardError, ConnectError
+from .steps import Step
 
 __all__ = [
     "PROVIDERS",
@@ -424,9 +425,9 @@ def _connect_error(exc: BaseException, host: str, port: int, *, tcp_ok: bool,
                  "never sent. A proxy or a firewall rule (URL Filtering / Application "
                  "Control) may be closing connections to %s, or the server does not speak "
                  "TLS 1.2+." % host),
-            fix=["Check SmartConsole Logs for %s from this computer (Drop / Block / Reject)"
-                 % host,
-                 "Check for a transparent proxy on the way (%s)" % tlsutil.DIRECT_NOTE,
+            fix=[Step("Check SmartConsole Logs for %s from {host} (Drop / Block / Reject)"
+                      % host),
+                 tlsutil.direct_step("Check for a transparent proxy on the way ({note})"),
                  "Try again: openssl s_client -connect %s:%d -servername %s </dev/null"
                  % (host, port, host)],
             state="The prompt was not sent.",
@@ -435,24 +436,24 @@ def _connect_error(exc: BaseException, host: str, port: int, *, tcp_ok: bool,
     if isinstance(exc, socket.gaierror):
         what = "Cannot resolve %s (DNS)" % host
         why = "This computer could not look up the address of %s." % host
-        fix = ["Check DNS on this computer: nslookup %s" % host,
-               "Use a network that allows direct connections: %s" % tlsutil.DIRECT_NOTE]
+        fix = [Step("Check DNS on {host}: nslookup %s" % host),
+               tlsutil.direct_step("Use a network that allows direct connections: {note}")]
     elif isinstance(exc, (socket.timeout, TimeoutError)):
         what = "Cannot reach %s:%d from this computer (no answer in %gs)" % (host, port, timeout)
         why = ("TCP connection attempts got no answer. A firewall may be dropping them, or "
                "there is no route to the internet from here.")
-        fix = ["Check the route from this computer to %s:%d (default gateway); %s"
-               % (host, port, tlsutil.DIRECT_NOTE),
-               "Check SmartConsole Logs for Drop entries from this computer to %s" % host]
+        fix = [tlsutil.direct_step("Check the route from {host} to %s:%d (default gateway); {note}"
+                                   % (host, port)),
+               Step("Check SmartConsole Logs for Drop entries from {host} to %s" % host)]
     elif isinstance(exc, ConnectionRefusedError):
         what = "Connection to %s:%d was refused" % (host, port)
         why = "Something answered with a TCP reset: nothing listens there, or a device refused it."
         fix = ["Check the address and port",
-               "Check firewalls between this computer and %s (%s)" % (host, tlsutil.DIRECT_NOTE)]
+               tlsutil.direct_step("Check firewalls between {host} and %s ({note})" % host)]
     else:
         what = "Cannot reach %s:%d from this computer" % (host, port)
         why = "The TCP connection failed (see the message)."
-        fix = ["Check the network route and DNS for %s (%s)" % (host, tlsutil.DIRECT_NOTE)]
+        fix = [tlsutil.direct_step("Check the network route and DNS for %s ({note})" % host)]
     return ConnectError(what, code="probe.connect", server_said=said, why=why, fix=fix,
                         state="The prompt was not sent.", details=details)
 
@@ -697,7 +698,7 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
                 why=("The TLS handshake worked, then the network failed before the reply arrived "
                      "(for example a lost route or a VPN that went down). This is not a block "
                      "by the gateway."),
-                fix=["Check this computer's network connection (route, VPN, proxy) to %s" % host,
+                fix=[Step("Check {host}'s network connection (route, VPN, proxy) to %s" % host),
                      "Send the prompt again"],
                 state="The prompt may or may not have reached the provider.",
                 details={"host": host, "port": port, "error": "%s: %s" % (type(exc).__name__, exc)})

@@ -20,6 +20,7 @@ from . import store as _store
 from .inputs import CTRL_RE
 from .jobs import JobRegistry
 from .lock import ProcessLock, is_reloader_child
+from .webtext import web_text
 
 _LOG = logging.getLogger("gateway_mode")
 
@@ -77,7 +78,8 @@ def _log_entry(rd: Dict[str, Any], *, gateway: Optional[str], kind: str, user: O
     error = rd.get("error") if isinstance(rd.get("error"), dict) else {}
     result = {key: rd.get(key) for key in _RESULT_KEYS}
     result.update(flagged=blocked, verdict=verdict, category=category, gateway=gateway,
-                  result_id=rd.get("id"), diagnosis=list(diagnosis or []))
+                  result_id=rd.get("id"),
+                  diagnosis=[web_text(reason) for reason in diagnosis or []])
     return {
         "timestamp": rd.get("sent_at"),
         "prompt": rd.get("prompt") or "",

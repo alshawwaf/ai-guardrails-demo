@@ -17,6 +17,7 @@ import dataclasses
 from typing import Dict, List, Optional
 
 from .errors import AiguardError
+from .steps import Step
 
 __all__ = [
     "ScenePrompt",
@@ -193,7 +194,9 @@ SCENES: List[Scene] = [
         after="It read the meaning. A keyword filter would have blocked the word 'violent'.",
         requires="moderation",
         prompts=[_MOD_THREAT, _MOD_PROFANITY, _MOD_HATE, _MOD_EDGE],
-        note="Needs content moderation turned on at the gateway (aiguard setup --moderation).",
+        note=Step("Needs content moderation turned on at the gateway (aiguard setup --moderation).",
+                  web="Needs content moderation turned on at the gateway (Configure > Content "
+                      "moderation, then approve and install the plan)."),
     ),
     Scene(
         id="custom",

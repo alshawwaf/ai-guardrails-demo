@@ -35,6 +35,8 @@ import threading
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, quote_plus
 
+from .steps import Step
+
 __all__ = [
     "MASK",
     "KNOWN_PREFIXES",
@@ -370,6 +372,8 @@ def redact(text: Any) -> str:
     """
     if text is None:
         return ""
+    if isinstance(text, Step):
+        return text.mapped(redact)
     text = _to_text(text)
     if not text:
         return text

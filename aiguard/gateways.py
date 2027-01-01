@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import redact as _redact
 from .errors import MgmtApiError
 from .mgmt import api_date_posix, api_date_text
+from .steps import Step
 
 __all__ = [
     "GatewayInfo",
@@ -591,6 +592,14 @@ def object_name(value: Any) -> Optional[str]:
     if isinstance(value, str) and value.strip():
         return value.strip()
     return None
+
+
+def package_step(lead: str, note: str = "") -> Step:
+    """The fix step for a missing or unknown policy package."""
+    web_lead = {"Choose the package: ": "Choose the package: type its name in ",
+                "Then pass ": "Then type it in "}[lead]
+    return Step("%s--package <name>%s" % (lead, note),
+                web='%s"Policy package" (Preflight or Configure)%s' % (web_lead, note))
 
 
 def choose_package(client: Any, gw: Any, wanted: Optional[str]) -> Tuple[Optional[str], List[str]]:

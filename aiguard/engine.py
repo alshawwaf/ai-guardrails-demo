@@ -82,6 +82,7 @@ from .probe import ProbeResult
 from .runlog import RunLog
 from .state import (DEMO_TEMPLATE, DONE_STATUSES, State, demo_policy_state,
                     moderation_in_place)
+from .steps import HTTPS_ON, OUTBOUND_CA, Step
 
 __all__ = ["Session", "GUARD_KEY_RE", "GUARD_KEY_WARNING", "PORTAL_FIX"]
 
@@ -109,6 +110,7 @@ LOGS_PERMISSION_FIX = [
     "(profile) > Monitoring and Logging: allow Logs (read the logs of the gateways)",
     "Publish, then connect again",
 ]
+MODERATION_ON_WEB = "Configure > Content moderation, then approve and install the plan"
 KEEPALIVE_AFTER = 240.0   # seconds without a management call before a keepalive is sent
 AI_TEST_COMMANDS = _preflight.AI_TEST_COMMANDS
 WILL_VALIDATE_LATER = "Will be validated after the profile is created"
@@ -146,6 +148,23 @@ def _valid_ip(value: Any, log: Optional[RunLog] = None) -> Optional[str]:
                      value=_redact.redact(text)[:60], hint="set %s to this computer's IP as "
                      "the gateway sees it" % LOCAL_IP_ENV)
         return None
+
+
+def _build_plan_step(again: str = "") -> Step:
+    return Step("Build the plan %s (aiguard plan, or Configure in the web console), review it, "
+                "then approve its id" % (again or "first"),
+                web="Build the plan %son Configure, review it, then approve it on Approve and "
+                    "install" % (again + " " if again else ""))
+
+
+def _no_log_reason(ip: str) -> Step:
+    text = ("no gateway log for this request: check the rule's protected scope includes %s, the "
+            "policy was installed, the key/project are valid, and the gateway can reach the "
+            "Check Point cloud. If {host} is behind NAT or runs in Docker, %s may not be the "
+            "address the gateway sees: set it " % (ip, ip))
+    return Step(text + "(web console: Connect > Network address translation; CLI: --local-ip or "
+                       "AIGUARD_LOCAL_IP)",
+                web=text + "(Connect > Network address translation)")
 
 
 class Session(object):
@@ -343,13 +362,15 @@ class Session(object):
                 why="The management server ended the session (idle for too long, logged out, "
                     "or disconnected by an administrator in SmartConsole), and aiguard could "
                     "not log in again.",
-                fix=["Connect again: aiguard setup (web console: Connect)"],
+                fix=[Step("Connect again: aiguard setup (web console: Connect)",
+                          web="Connect again (Connect page)")],
                 state="Not connected. Nothing was changed.")
         if self.client is None or not self.client.logged_in:
             raise AiguardError(
                 "Not connected to a management server", code="engine.not_connected",
                 why="This step needs a Management API session.",
-                fix=["Connect first: aiguard setup (web console: Connect)"],
+                fix=[Step("Connect first: aiguard setup (web console: Connect)",
+                          web="Connect first (Connect page)")],
                 state="Nothing was changed.")
         return self.client
 
@@ -409,8 +430,8 @@ class Session(object):
             raise AiguardError(
                 "No gateway was chosen", code="engine.no_gateway",
                 why="Preflight, the plan and the demo work on one gateway.",
-                fix=["Pick a gateway: aiguard setup or --gateway <name> (web console: Connect > "
-                     "Gateway)"],
+                fix=[Step("Pick a gateway: aiguard setup or --gateway <name> (web console: "
+                          "Connect > Gateway)", web="Pick a gateway on Connect")],
                 state="Nothing was changed.")
         return self.gateway
 
@@ -967,14 +988,12 @@ class Session(object):
             plan = self.plan_by_id(approved_plan_id) or self.plan or self.https_plan
             if plan is None:
                 raise PlanError("There is no plan to apply", code="engine.no_plan",
-                                fix=["Build the plan first (aiguard plan, or Configure in the "
-                                     "web console), review it, then approve its id"],
+                                fix=[_build_plan_step()],
                                 state="Nothing was changed.")
             if plan.server != client.server:
                 raise PlanError("This plan was built for another management server",
                                 code="engine.no_plan",
-                                fix=["Build the plan again (aiguard plan, or Configure in the "
-                                     "web console), review it, then approve its id"],
+                                fix=[_build_plan_step("again")],
                                 state="Nothing was changed.")
             self._stop_apply.clear()
             self._apply_rid = None
@@ -1046,7 +1065,9 @@ class Session(object):
                         code="plan.rollback_not_found",
                         why="No rollback point for this server is recorded in %s."
                             % self.state.path,
-                        fix=["Pass the id shown after apply: aiguard rollback <id>",
+                        fix=[Step("Pass the id shown after apply: aiguard rollback <id>",
+                                  web='Pick the rollback point under "Rollback points on this '
+                                      'server" (Approve and install)'),
                              "Or remove the objects in SmartConsole (their comments say "
                              "\"Created by AI Guard Demo Kit\")"],
                         state="Nothing was changed.")
@@ -1124,15 +1145,17 @@ class Session(object):
                 raise AiguardError(
                     "Scene '%s' has no prompts" % scene.id, code="scene.interactive",
                     why="This scene is for a prompt you type yourself.",
-                    fix=["Send your own prompt (aiguard demo --prompt TEXT, or the prompt box "
-                         "in the web console)"],
+                    fix=[Step("Send your own prompt (aiguard demo --prompt TEXT, or the prompt "
+                              "box in the web console)",
+                              web="Type your own prompt in the box on Run the demo")],
                     state="Nothing was sent.")
             self.log.info("engine", "scene %s" % scene.id, title=scene.title,
                           prompts=[p.id for p in scene.prompts], provider=provider)
             if scene.requires == "moderation" and not self._moderation_on():
-                warning = ("Content moderation was not turned on in this session and was not "
-                           "found in a rollback point: the moderation prompts will probably go "
-                           "through (aiguard setup --moderation)")
+                text = ("Content moderation was not turned on in this session and was not found "
+                        "in a rollback point: the moderation prompts will probably go through "
+                        "(%s)")
+                warning = Step(text % "aiguard setup --moderation", web=text % MODERATION_ON_WEB)
                 self.log.warn("engine", warning, scene=scene.id)
                 self._emit(progress_cb, "moderation", "warning", 0, warning)
             out: List[ProbeResult] = []
@@ -1320,7 +1343,9 @@ class Session(object):
                     why="HTTPS Inspection re-signs the traffic with the gateway's outbound CA, "
                         "and none exists yet.",
                     fix=["SmartConsole > %s > HTTPS Inspection > Step 1: create or import the "
-                         "outbound CA" % gw, "Publish, then run aiguard trust-ca again"],
+                         "outbound CA" % gw, Step("Publish, then run aiguard trust-ca again",
+                                               web='Publish, then press "Export outbound CA" on '
+                                                   'Preflight again', action=OUTBOUND_CA)],
                     state="Nothing was changed.",
                     details={"action": {"id": "outbound-ca", "label": "Read the outbound CA "
                                         "again", "cli": "aiguard trust-ca"}})
@@ -1571,10 +1596,12 @@ class Session(object):
             gw = self.gateway
             if gw is not None and str(getattr(gw, "https_deployment_mode", "") or "").lower() \
                     == "learning":
-                out.append("HTTPS Inspection on %s is in Learning mode, which inspects only a "
-                           "small part of the traffic: set Deployment Mode to Full inspection "
-                           "(aiguard fix https-inspection), then install the Access Control "
-                           "policy" % gw.name)
+                lead = ("HTTPS Inspection on %s is in Learning mode, which inspects only a small "
+                        "part of the traffic: set Deployment Mode to Full inspection " % gw.name)
+                then = ", then install the Access Control policy"
+                out.append(Step(lead + "(aiguard fix https-inspection)" + then,
+                                web=lead + '(press "Turn on for me" on Preflight)' + then,
+                                action=HTTPS_ON))
         elif err.get("code") == "tls.untrusted":
             out.append("this computer has no list of trusted CAs, so it cannot check any "
                        "certificate" if result.inspected is None else
@@ -1594,12 +1621,7 @@ class Session(object):
         elif (lm is None and correlated and verdict != "ERROR"
               and result.inspected is not False):
             ip = self._scope_ip(result)
-            out.append("no gateway log for this request: check the rule's protected scope "
-                       "includes %s, the policy was installed, the key/project are valid, and "
-                       "the gateway can reach the Check Point cloud. If this computer is behind "
-                       "NAT or runs in Docker, %s may not be the address the gateway sees: set "
-                       "it (web console: Connect > Network address translation; CLI: --local-ip "
-                       "or AIGUARD_LOCAL_IP)" % (ip, ip))
+            out.append(_no_log_reason(ip))
         elif lm is None and verdict in ("ALLOWED", "UNKNOWN") and not correlated:
             if self.correlate_error:
                 out.append("gateway logs were not checked: %s" % self.correlate_error.get("what"))
@@ -1608,7 +1630,8 @@ class Session(object):
         if verdict == "ALLOWED" and result.dummy_key:
             out.append("the provider answered 401 quickly; re-test with a real key")
         if verdict == "ALLOWED" and self._is_moderation_prompt(result) and not self._moderation_on():
-            out.append("content moderation is not turned on (aiguard setup --moderation)")
+            text = "content moderation is not turned on (%s)"
+            out.append(Step(text % "aiguard setup --moderation", web=text % MODERATION_ON_WEB))
         return self._log_diagnosis(result, out)
 
     def _log_diagnosis(self, result: ProbeResult, reasons: List[str]) -> List[str]:

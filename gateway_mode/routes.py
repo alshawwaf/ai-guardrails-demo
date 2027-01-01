@@ -39,9 +39,9 @@ the console connects to no other server.
 
 Every JSON response passes through ``aiguard.redact.redact_obj``; secrets are never
 returned or rendered (only masked hints such as ``****abcd``). It then passes through
-:func:`gateway_mode.webtext.webify`: the engine's CLI wording in fix steps, states and
-diagnoses becomes the console's own (fields and buttons), and errors get ``actions``
-(rollback, HTTPS Inspection fix, outbound CA) the pages render as buttons. The run log
+:func:`gateway_mode.webtext.webify`: fix steps show the console's own words (fields and
+buttons, see :mod:`aiguard.steps`), and errors get ``actions`` (rollback, HTTPS Inspection
+fix, outbound CA) the pages render as buttons. The run log
 (``GET log``) and the report are returned verbatim.
 
 The requests that reach another server are rate limited per signed-in user and client
