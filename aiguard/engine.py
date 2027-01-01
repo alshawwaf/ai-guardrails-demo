@@ -1002,7 +1002,8 @@ class Session(object):
             try:
                 res = _plan.apply_plan(client, plan, approved_plan_id=approved_plan_id,
                                        secrets=self._plan_secrets(client),
-                                       progress_cb=progress_cb, log=self.log, state=self.state, on_rollback_point=self._note_point,
+                                       progress_cb=progress_cb, log=self.log, state=self.state,
+                                       on_rollback_point=self._note_point,
                                        should_stop=self._stop_apply.is_set)
             finally:
                 self._applying = False
