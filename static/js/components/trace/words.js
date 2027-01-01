@@ -219,7 +219,7 @@ export function afterScanError(error) {
   if ([400, 404, 422].includes(status)) return { text: "AI Guardrails did not accept the request. Most often the project ID is wrong.", link: settings("guardrails", "Check the project ID") };
   if (status === 429) return { text: "Too many scans in a short time. Wait a minute, then try again." };
   // An answer without an error that is not one of AI Guardrails: waiting does not help.
-  if (status >= 200 && status < 400) return { text: "The address answered, but not like AI Guardrails. Check the address in DEMO_API_URL on this server." };
+  if (status >= 200 && status < 400) return { text: "The address answered, but not like AI Guardrails. Check the address on this server: it is in DEMO_API_URL or LAKERA_API_URL." };
   if (status) return { text: "The AI Guardrails service has a problem. Wait a minute, then try again." };
   return { text: "Check that this server can reach the internet, then try again.", link: settings("guardrails", "Open the settings") };
 }

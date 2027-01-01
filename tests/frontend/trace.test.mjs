@@ -55,6 +55,7 @@ test("an address that is not AI Guardrails is not a service that needs a minute"
   for (const status of [200, 302]) {
     assert.match(afterScanError({ status }).text, /not like AI Guardrails/);
     assert.doesNotMatch(afterScanError({ status }).text, /Wait/);
+    assert.match(afterScanError({ status }).text, /DEMO_API_URL or LAKERA_API_URL/); // the server reads both
   }
   assert.match(afterScanError({ status: 503 }).text, /Wait a minute/);
 });
