@@ -16,7 +16,8 @@ from .common import (_NOT_FOUND, _call_and_wait, _emit, _is_ours, _log_err, _log
                      _outcome_unknown, _probe, _short, _state_or_default)
 from .execute import (_apply_install, _apply_script, _forget_moderation, _manual_if_denied, _mark,
                       _settle_installs, _skip_rest)
-from .failures import _after_discard_fix, _install_outcome, _read_only_fix, _script_error
+from .failures import (_after_discard_fix, _install_outcome, _not_discarded, _read_only_fix,
+                       _script_error)
 from .model import ApplyResult, Plan, PlanStep, ProgressCb
 
 _VALIDATION_CODES = ("err_validation_failed", "generic_err_validation_failed", "generic_error")
@@ -158,7 +159,7 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
         result.message = err.state or ""
         return result
 
-    changed = 0
+    changed: List[PlanStep] = []
     script_errors: List[PlanError] = []
     scripts_done: List[str] = []
     current: Optional[PlanStep] = None
@@ -192,7 +193,7 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
             if _undo_one(client, step, progress_cb, log, result.warnings):
                 left.append(entry)
             if step.status == "done":
-                changed += 1
+                changed.append(step)
         current = publish_step
         if changed:
             _emit(progress_cb, log, publish_step.id, "running", 0, "Publishing")
@@ -201,7 +202,8 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
                                                                   "running", pct, msg or st))
             publish_step.ms = int((time.monotonic() - t0) * 1000)
             publish_step.status = "done"
-            publish_step.message = "Published %d change%s" % (changed, "" if changed == 1 else "s")
+            publish_step.message = "Published %d change%s" % (
+                len(changed), "" if len(changed) == 1 else "s")
             result.published = True
         else:
             publish_step.status = "skipped"
@@ -209,7 +211,7 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
         _emit(progress_cb, log, publish_step.id, publish_step.status, 100, publish_step.message)
         current = None
     except BaseException as exc:  # noqa: BLE001
-        client.discard()
+        discarded = client.discard() is not False
         if not isinstance(exc, Exception):
             raise
         if not isinstance(exc, AiguardError):
@@ -219,17 +221,20 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
             why="%s: %s" % (type(exc).__name__, exc), fix=["Send the log file to the demo owner"])
         uncertain = current is publish_step and _outcome_unknown(exc)
         if uncertain:
-            left = ("The rollback publish may or may not have completed (connection lost, "
-                    "timeout or task polling error).")
+            outcome = ("The rollback publish may or may not have completed (connection lost, "
+                       "timeout or task polling error).")
+        elif changed and not discarded:
+            outcome = ("Nothing was published by the rollback; the demo objects are still in "
+                       "place. " + _not_discarded(client, changed))
         else:
-            left = "Nothing was changed by the rollback; the demo objects are still in place."
+            outcome = "Nothing was changed by the rollback; the demo objects are still in place."
             if changed:
                 err.fix = _after_discard_fix(err.fix, Step(
                     "run aiguard rollback %s again" % rid,
                     web='press "Roll back %s" on Approve and install again' % rid))
         if scripts_done:
-            left += " The gateway script(s) %s already ran." % ", ".join(scripts_done)
-        err.state = left + " Fix the problem, then run aiguard rollback %s again." % rid
+            outcome += " The gateway script(s) %s already ran." % ", ".join(scripts_done)
+        err.state = outcome + " Fix the problem, then run aiguard rollback %s again." % rid
         if current is not None:
             current.status = "failed"
             current.message = err.what
@@ -284,7 +289,7 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
     # Without an installation the gateway goes on enforcing the demo policy. Only a later run
     # of a point that was installed after its changes has nothing to install.
     install_pending = bool(package and gateway) and not result.installed and (
-        changed > 0 or point.get("install_pending") is not False)
+        bool(changed) or point.get("install_pending") is not False)
     result.complete = not left and not install_pending
     if install_pending:
         result.warnings.append("The policy was not installed, so %s may still enforce the demo "
@@ -295,7 +300,7 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
     result.ok = True
     skipped = [s.id for s in steps if s.status == "skipped" and s.kind not in ("publish", "install")]
     result.message = "Rolled back %s: removed %d change%s%s%s%s." % (
-        rid, changed, "" if changed == 1 else "s",
+        rid, len(changed), "" if len(changed) == 1 else "s",
         ", ran %d gateway script%s" % (len(scripts_done), "" if len(scripts_done) == 1 else "s")
         if scripts_done else "",
         ", installed the policy on %s" % gateway if result.installed else "",

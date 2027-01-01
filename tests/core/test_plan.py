@@ -1475,3 +1475,24 @@ def test_an_undo_that_cannot_be_recorded_is_reported(connect, runlog, state, mon
     applied = apply_ok(client, demo_plan(client, runlog, moderation=True), runlog, state)
     assert any(w.startswith("Could not record how to undo step moderation")
                for w in applied.warnings)
+
+
+def test_expired_session_mid_rollback_does_not_claim_a_discard(connect, runlog, state,
+                                                               monkeypatch):
+    srv, client = connect()
+    applied = apply_ok(client, demo_plan(client, runlog), runlog, state)
+    real_call = client.call
+
+    def call(command, payload=None, **kw):
+        if command == "delete-threat-profile":
+            srv.state.sessions.clear()      # the server dropped the session mid-way
+        return real_call(command, payload, **kw)
+
+    monkeypatch.setattr(client, "call", call)
+    result = rollback(client, applied.rollback_id, log=runlog, state=state)
+    err = result.error
+    assert not result.ok and err.code == "mgmt.session_expired"
+    assert err.state.startswith("Nothing was published by the rollback; the demo objects are "
+                                "still in place. aiguard could not discard")
+    assert "(undo-rule)" in err.state and "discard the session aiguard-demo" in err.state
+    assert not any("so nothing is left to publish" in f for f in err.fix)

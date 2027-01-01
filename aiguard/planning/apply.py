@@ -12,8 +12,8 @@ from ..steps import Step, rollback_action, with_fixes
 from .common import _emit, _log_err, _log_of, _now, _outcome_unknown, _short, _state_or_default
 from .execute import (_apply_change, _apply_install, _apply_script, _manual_if_denied, _mark,
                       _settle_installs, _skip_rest)
-from .failures import (_after_discard_fix, _install_outcome, _is_permission_error, _not_ours_fix,
-                       _read_only_fix, _same_ip_warning, _script_error)
+from .failures import (_after_discard_fix, _install_outcome, _is_permission_error, _not_discarded,
+                       _not_ours_fix, _read_only_fix, _same_ip_warning, _script_error)
 from .model import ApplyResult, Plan, PlanStep, ProgressCb, compute_plan_id
 from .scripts import _CONFP_SET_RE, _read_settings, _set_script_undo, _switches_text
 
@@ -243,12 +243,7 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
         elif changed and not discarded:
             # The session is gone (expired, logged out): its changes could not be discarded
             # and stay in it, locked, until someone discards that session.
-            err.state = ("Nothing was published. aiguard could not discard this session's "
-                         "unpublished changes (%s) because the management session ended: "
-                         "SmartConsole > Manage & Settings > Sessions > View Sessions: discard "
-                         "the session %s." % (", ".join(s.id for s in changed),
-                                              getattr(client, "_session_opts", {}).get(
-                                                  "session_name") or "aiguard-demo"))
+            err.state = "Nothing was published. " + _not_discarded(client, changed)
         else:
             err.state = ("Nothing was changed. aiguard discarded this session's unpublished "
                          "changes (%s)." % ", ".join(s.id for s in changed) if changed else

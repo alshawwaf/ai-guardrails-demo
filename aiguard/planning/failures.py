@@ -47,6 +47,14 @@ def _after_discard_fix(fix: Iterable[str], again: str) -> List[str]:
     return out
 
 
+def _not_discarded(client: Any, changed: Iterable[PlanStep]) -> str:
+    """What is left on the server when the session ended before it could be discarded."""
+    name = getattr(client, "_session_opts", {}).get("session_name") or "aiguard-demo"
+    return ("aiguard could not discard this session's unpublished changes (%s) because the "
+            "management session ended: SmartConsole > Manage & Settings > Sessions > View "
+            "Sessions: discard the session %s." % (", ".join(s.id for s in changed), name))
+
+
 _PART_LABEL = {"access": "Access Control", "threat_prevention": "Threat Prevention"}
 
 
