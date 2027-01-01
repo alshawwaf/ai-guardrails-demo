@@ -269,13 +269,11 @@ docker exec aiguard-web python scripts/backup.py
 
 ## If it does not work
 
+Sign-in, "Cross-origin request refused", failed scans and Ollama are in [TROUBLESHOOTING.md](TROUBLESHOOTING.md). Only on a server:
+
 | What you see | What to do |
 |---|---|
-| "Set DEFAULT_ADMIN_PASSWORD ..." at the sign-in | Set it in `.env`, then run `docker compose up -d`. |
 | A change in `.env` has no effect | Run `docker compose up -d`, not `restart`. A value saved on the Settings page wins over `.env`. |
-| "Cross-origin request refused" | Set `APP_ORIGIN` to the address in the address bar. The message and the log name the exact value. |
-| "Too many sign-in attempts" | Wait a minute. If it hits people who did nothing wrong, check `TRUSTED_PROXY_HOPS`. |
-| Ollama cannot be reached from Docker | On Linux, Ollama listens only to its own computer at first. Let it listen on the Docker network too; its setting is `OLLAMA_HOST`. |
 | `web` stays at `health: starting` | The first start can take more than a minute on a small machine. If it becomes `unhealthy`, read `docker compose logs web`. |
 | `backup` is `unhealthy` | The newest backup is older than two days. Read `docker compose logs backup`. |
 
