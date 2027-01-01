@@ -1,6 +1,7 @@
 """The JSON API. Each module has one blueprint."""
 
 from guardrails.api import (
+    agent,
     analytics,
     analyze,
     batches,
@@ -20,6 +21,6 @@ BLUEPRINTS = tuple(
     module.bp
     for module in (
         system, settings, providers, models, scenarios, triggers, analyze,
-        batches, runs, logs, analytics, scans, benchmark
+        batches, agent, runs, logs, analytics, scans, benchmark
     )
 )
