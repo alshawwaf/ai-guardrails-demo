@@ -1,7 +1,8 @@
 # For "docker compose up" on your own computer: opens the app on port 9000, or on
 # APP_PORT from .env, for this computer only. APP_BIND=0.0.0.0 in .env opens it to the
-# network. A firewall such as ufw does not close a port that Docker opened. Compose reads this file by itself, unless files are named
-# with -f. Dokploy and "make prod" name theirs, so they never publish this port.
+# network; a firewall such as ufw does not close a port that Docker opened.
+# Compose reads this file by itself, unless files are named with -f. Dokploy and
+# "make prod" name theirs, so they never publish this port.
 
 services:
   web:
