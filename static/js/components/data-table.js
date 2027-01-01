@@ -35,12 +35,13 @@ export function pageList(page, total) {
 /**
  * Columns: {key, label, render?: (row) => Node|string, value?: (row) => any, sortable?, align?: "num",
  *           size?: "fit"|"wide", opens?: true}
- * The column with `opens` gets the button that opens the row (onOpen).
+ * The column with `opens` gets the button that opens the row (onOpen). A click beside it opens the row
+ * too, unless canOpen(row) is false. A table without such a column needs a button of its own for the keyboard.
  *
- * @param {{caption: string, columns: object[], rowKey: (row) => string, onOpen?: (row) => void,
+ * @param {{caption: string, columns: object[], rowKey: (row) => string, onOpen?: (row) => void, canOpen?: (row) => boolean,
  *   empty?: {title: string, text?: string, action?: Node}}} settings
  */
-export function createDataTable({ caption, columns, rowKey, onOpen, empty = { title: "Nothing here yet" } }) {
+export function createDataTable({ caption, columns, rowKey, onOpen, canOpen = () => true, empty = { title: "Nothing here yet" } }) {
   let rows = [];
   let sort = null; // {column, direction}
 
@@ -64,8 +65,9 @@ export function createDataTable({ caption, columns, rowKey, onOpen, empty = { ti
       column.opens && onOpen ? el("button", { class: "table__open", type: "button", onclick: () => onOpen(row) }, content) : content);
   };
   const renderRow = (row) => {
-    const node = el("tr", { dataset: { key: rowKey(row) }, class: onOpen ? "is-open-able" : null }, columns.map((column) => cell(column, row)));
-    if (onOpen) {
+    const opens = Boolean(onOpen) && canOpen(row);
+    const node = el("tr", { dataset: { key: rowKey(row) }, class: opens ? "is-open-able" : null }, columns.map((column) => cell(column, row)));
+    if (opens) {
       node.addEventListener("click", (event) => {
         const selecting = String(window.getSelection()) !== "";
         if (!selecting && !event.target.closest("button, a, input, label")) onOpen(row);

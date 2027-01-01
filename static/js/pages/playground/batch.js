@@ -77,6 +77,8 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
   const table = createDataTable({
     caption: "Scenarios, what was expected and what happened",
     rowKey: (item) => item.id,
+    onOpen: (item) => open(item),
+    canOpen: (item) => Boolean(item.run_id),
     empty: { title: "Nothing with this outcome" },
     columns: [
       { key: "title", label: "Scenario", sortable: true, size: "wide", render: (item) => [
