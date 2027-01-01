@@ -86,11 +86,11 @@ const POINT_STATES = {
   },
   "rollback-partial": {
     label: "Partly rolled back", tone: "warn", canRollBack: true,
-    text: "Something is left. Press the button to see what, and to finish it.",
+    text: "Something is left. Roll back again to see what, and to finish it.",
   },
   "rollback-incomplete": {
     label: "Partly rolled back", tone: "warn", canRollBack: true,
-    text: "A setting on the gateway is left. Press the button to see it, and to try again.",
+    text: "A setting on the gateway is left. Roll back again to see it, and to try again.",
   },
   "rolled-back": { label: "Rolled back", tone: "neutral", canRollBack: false },
   discarded: { label: "Nothing to undo", tone: "neutral", canRollBack: false },

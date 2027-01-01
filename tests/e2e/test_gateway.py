@@ -282,6 +282,7 @@ def test_a_partial_rollback_says_what_is_left_and_can_be_finished(gateway_page, 
 
     go(page, lab, "diagnostics")
     see(page, "Partly rolled back", "[data-gw=diag-error]")
+    assert "button" not in page.inner_text("[data-gw=diag-error]")  # the button is on another page
     see(page, "Partly rolled back", "[data-step-link=diagnostics]")
     assert page.locator("text=No errors in this session").count() == 0
     page.click("[data-gw=diag-error] a")
