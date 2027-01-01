@@ -3,7 +3,10 @@
 //   const data = await api.get("/api/logs", { params: { page: 2 }, signal });
 //   const run = await api.post("/api/analyze", { prompt });
 //
-// An aborted call throws the browser's AbortError (see isAbort).
+// An aborted call throws the browser's AbortError (see isAbort). A GET gives up after 20 seconds;
+// `ms` changes that. A change or a run has no limit: nobody would know whether it happened.
+
+import { withinTime } from "./patience.js";
 
 export class ApiError extends Error {
   /**
@@ -109,7 +112,7 @@ async function request(method, path, { body, params, signal } = {}) {
 }
 
 export const api = Object.freeze({
-  get: (path, options) => request("GET", path, options),
+  get: (path, { ms, signal, ...options } = {}) => withinTime((limited) => request("GET", path, { ...options, signal: limited }), { signal, ms }),
   post: (path, body, options) => request("POST", path, { ...options, body }),
   delete: (path, body, options) => request("DELETE", path, { ...options, body }),
 });

@@ -3,6 +3,7 @@
 
 import { el, qsa } from "../core/dom.js";
 import { icon } from "./icons.js";
+import { scrollBox } from "./scroll-box.js";
 import { emptyState, errorState, loadingState } from "./state.js";
 
 /** Sorted copy. Numbers by size, text by alphabet, missing values always last. */
@@ -50,7 +51,7 @@ export function createDataTable({ caption, columns, rowKey, onOpen, empty = { ti
   const body = el("tbody");
   const table = el("table", { class: "table" }, el("caption", { class: "sr-only" }, caption), el("thead", {}, el("tr", {}, headers)), body);
   const notice = el("div");
-  const element = el("div", { class: "table-wrap", tabindex: "0", role: "region", "aria-label": caption }, table, notice);
+  const element = scrollBox(caption, [table, notice]);
 
   const showNotice = (node) => {
     table.hidden = Boolean(node);

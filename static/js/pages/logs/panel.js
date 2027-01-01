@@ -8,7 +8,6 @@ import { callout, detectorTag, failureText, pill, verdictPanel } from "../../com
 import { api, isSignedOut, messageOf } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { formatMoment, formatMs } from "../../core/format.js";
-import { withinTime } from "../../core/patience.js";
 import { latestOnly } from "../../core/poll.js";
 import { providerLabel } from "../../domain/providers.js";
 import { kindLabel, runUrl, verdictText } from "../../domain/runs.js";
@@ -46,7 +45,7 @@ export function createRunPanel({ onStep, onDelete, onClose }) {
     if (event.key === "Escape" && dialog.open && !event.defaultPrevented && !document.querySelector("dialog:modal")) dialog.close();
   });
 
-  const load = latestOnly((newer, id) => withinTime((signal) => api.get(`/api/runs/${encodeURIComponent(id)}`, { signal }), { signal: newer }));
+  const load = latestOnly((signal, id) => api.get(`/api/runs/${encodeURIComponent(id)}`, { signal }));
   const show = async (id) => {
     openId = id;
     run = null;

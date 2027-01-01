@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
-import { api, ApiError, errorMessage, isAbort, isSignedOut } from "../../static/js/core/api.js";
-import { formatCount, formatMs, plural, shorten } from "../../static/js/core/format.js";
+import { api, ApiError, errorMessage, isAbort, isSignedOut, messageOf } from "../../static/js/core/api.js";
+import { fileStamp, formatCount, formatMs, plural, shorten } from "../../static/js/core/format.js";
 import { latestOnly, poll, sleep } from "../../static/js/core/poll.js";
 import { readDefaultModel, readPref, writeDefaultModel, writePref } from "../../static/js/core/store.js";
 
@@ -22,6 +22,32 @@ test("api returns the data and leaves empty parameters out", async () => {
   assert.deepEqual(await api.get("/api/logs", { params: { page: 2, search: "", per_page: 20 } }), { logs: [1] });
   assert.equal(seen.url, "/api/logs?page=2&per_page=20");
   assert.equal(seen.options.credentials, "same-origin");
+});
+
+test("a question that is never answered ends, and a change has no limit", async () => {
+  let signal;
+  globalThis.fetch = (url, options) => new Promise((resolve, reject) => {
+    signal = options.signal;
+    signal?.addEventListener("abort", () => reject(signal.reason));
+  });
+  await assert.rejects(api.get("/x", { ms: 5 }), (error) => error.status === 0 && /did not answer/.test(error.message));
+  api.post("/x");
+  assert.equal(signal, undefined);
+  const stop = new AbortController();
+  const waiting = api.get("/x", { signal: stop.signal });
+  stop.abort();
+  await assert.rejects(waiting, isAbort);
+});
+
+test("a mistake in the page is not shown in the words of the browser", (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  assert.equal(messageOf(new ApiError(500, "The logs could not be read")), "The logs could not be read");
+  assert.equal(messageOf(new TypeError("x is undefined")), "A part of this page failed. Reload it.");
+  assert.equal(log.mock.callCount(), 1);
+});
+
+test("the name of a file has the local time", () => {
+  assert.equal(fileStamp(new Date(2026, 0, 2, 3, 4, 5)), "2026-01-02-03-04-05");
 });
 
 test("api sends changes as JSON, also without a body", async () => {

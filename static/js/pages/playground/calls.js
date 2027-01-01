@@ -2,6 +2,8 @@
 
 import { api } from "../../core/api.js";
 
+const MODEL_LIST_MS = 60000; // the server asks the provider, which can be slow
+
 export const loadLibrary = () => api.get("/api/scenarios");
 export const loadReadiness = (signal) => api.get("/api/readiness", { signal });
 export const loadProviders = () => api.get("/api/providers");
@@ -9,7 +11,7 @@ export const loadSamples = async () => (await api.get("/api/samples")).samples;
 export const loadSample = (id) => api.get(`/api/samples/${encodeURIComponent(id)}`);
 
 export const loadModels = async (provider, { refresh = false, signal } = {}) =>
-  (await api.get("/api/providers/models", { params: { provider, refresh: refresh ? 1 : null }, signal }))[provider];
+  (await api.get("/api/providers/models", { params: { provider, refresh: refresh ? 1 : null }, signal, ms: MODEL_LIST_MS }))[provider];
 
 /** A failed test is an ApiError with HTTP 200 and the reason as its message. */
 export const testService = (service, model = null) => api.post("/api/settings/test", { service, ...(model ? { model } : {}) });

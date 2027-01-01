@@ -4,12 +4,13 @@ import { el, uniqueId } from "../../core/dom.js";
 import { formatMs, plural } from "../../core/format.js";
 import { detectorInfo } from "../../domain/detectors.js";
 import { icon } from "../icons.js";
+import { scrollBox } from "../scroll-box.js";
 import { detectorTag, pill } from "../status.js";
 import { hitsOf, levelWords, placeName, scanTitle } from "./words.js";
 
 function table(detectors, caption) {
   const head = ["Detector", "Result", "Confidence", "Where"];
-  return el("div", { class: "table-wrap" }, el("table", { class: "table table--evidence" },
+  return scrollBox(caption, el("table", { class: "table table--evidence" },
     el("caption", { class: "sr-only" }, caption),
     el("thead", {}, el("tr", {}, head.map((name) => el("th", { scope: "col" }, name)))),
     el("tbody", {}, detectors.map((detector) => el("tr", {},

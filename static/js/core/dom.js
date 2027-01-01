@@ -62,14 +62,19 @@ export function setBusy(button, busy) {
   return true;
 }
 
+/** Keep a region of messages where it is seen and heard: an open modal dialog makes everything outside it unreachable. */
+export function placeMessages(region) {
+  const dialog = [...document.querySelectorAll("dialog:modal")].pop();
+  const home = dialog || document.body;
+  if (region.parentElement !== home) home.append(region);
+  dialog?.addEventListener("close", () => placeMessages(region), { once: true });
+}
+
 /** Say something to screen readers without showing it. */
 export function announce(message, { urgent = false } = {}) {
   const id = urgent ? "announce-now" : "announce";
-  let region = document.getElementById(id);
-  if (!region) {
-    region = el("div", { id, class: "sr-only", "aria-live": urgent ? "assertive" : "polite" });
-    document.body.append(region);
-  }
+  const region = document.getElementById(id) ?? el("div", { id, class: "sr-only", "aria-live": urgent ? "assertive" : "polite" });
+  placeMessages(region);
   region.textContent = "";
   // A new text node after a pause: the same message twice is read twice.
   setTimeout(() => { region.textContent = message; }, 50);

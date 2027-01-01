@@ -37,6 +37,7 @@
   .chart__data { margin-top: var(--sp-3); font-size: var(--fs-sm); }
   .chart__data summary { width: fit-content; color: var(--text-muted); cursor: pointer; }
   .chart__data .table-wrap { margin-top: var(--sp-2); }
+  .chart__data .table thead th { white-space: normal; vertical-align: bottom; } /* many columns of short numbers */
 
   /* ------------------------------------------------------------- tabs */
   .tabs { display: flex; min-width: 0; gap: var(--sp-1); border-bottom: 1px solid var(--border); overflow-x: auto; }

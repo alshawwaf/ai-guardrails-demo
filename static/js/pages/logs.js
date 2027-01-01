@@ -9,7 +9,6 @@ import { api, isSignedOut, messageOf } from "../core/api.js";
 import { announce, el, qs, setBusy, uniqueId } from "../core/dom.js";
 import { downloadFile } from "../core/download.js";
 import { formatCount, formatWhen, plural } from "../core/format.js";
-import { withinTime } from "../core/patience.js";
 import { latestOnly, poll } from "../core/poll.js";
 import { deleteMatching, deleteRun } from "./logs/deletion.js";
 import { createFilterBar } from "./logs/filter-bar.js";
@@ -56,7 +55,7 @@ export function init() {
 
   // ---- the list
 
-  const askForList = (newer) => withinTime((signal) => api.get("/api/logs", { params: listParams(query), signal }), { signal: newer });
+  const askForList = (signal) => api.get("/api/logs", { params: listParams(query), signal });
   const fetchList = latestOnly(askForList);
   const fetchNews = latestOnly(askForList);
 

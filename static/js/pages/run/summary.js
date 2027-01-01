@@ -3,12 +3,12 @@
 
 import { el } from "../../core/dom.js";
 import { formatMs } from "../../core/format.js";
+import { scrollBox } from "../../components/scroll-box.js";
 import { callout, detectorTag, failureText, pill, verdictPanel } from "../../components/status.js";
 import { textBox } from "../../components/trace/texts.js";
 import { verdictText } from "../../domain/runs.js";
 import { vendorLook } from "../../domain/vendors.js";
 import { savedReply, whyNoTrace } from "./about.js";
-
 
 const tags = (types) => el("span", { class: "cluster" }, types.map(detectorTag));
 
@@ -21,7 +21,7 @@ function vendors(rows) {
       el("td", {}, vendor.error ? vendor.error : tags(vendor.detections)),
       el("td", { class: "num" }, vendor.ms === null ? "" : formatMs(vendor.ms)));
   };
-  return el("div", { class: "table-wrap" }, el("table", { class: "table run__vendors" },
+  return scrollBox("What each vendor said", el("table", { class: "table run__vendors" },
     el("caption", { class: "sr-only" }, "What each vendor said"),
     el("thead", {}, el("tr", {}, ["Vendor", "Result", "Found", "Time"].map((name) => el("th", { scope: "col" }, name)))),
     el("tbody", {}, rows.map(row))));
