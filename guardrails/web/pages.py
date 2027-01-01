@@ -3,27 +3,23 @@
 from flask import Blueprint, render_template
 from flask_login import login_required
 
-from guardrails.providers import anthropic, azure_openai, gemini, ollama, openai
+from guardrails.providers import azure_openai
+from guardrails.providers.registry import default_model, default_provider
 from guardrails.scanners import azure_content_safety
-from guardrails.settings.store import setting_or_env
 
 bp = Blueprint("pages", __name__)
 
 
 def _render_playground():
-    # The default provider and model apply until the browser has its own saved choice,
-    # so a deployment can name a model that works out of the box.
+    # No model lists here: the page reads them from /api/providers/models, so a provider
+    # that does not answer cannot hold up the page. The default provider and model apply
+    # until the browser has its own saved choice.
+    provider = default_provider()
     return render_template(
         "playground.html",
-        available_models=openai.list_models(),
-        azure_deployment=azure_openai.deployment(),
-        gemini_models=gemini.list_models(),
-        ollama_models=ollama.list_models(),
-        anthropic_models=anthropic.list_models(),
-        is_azure_openai_configured=azure_openai.is_configured(),
-        is_azure_content_safety_configured=azure_content_safety.is_configured(),
-        default_provider=setting_or_env("DEFAULT_LLM_PROVIDER", "ollama"),
-        default_model=setting_or_env("DEFAULT_LLM_MODEL", ollama.DEFAULT_MODEL),
+        azure_deployment=azure_openai.default_model(),
+        default_provider=provider,
+        default_model=default_model(provider),
     )
 
 

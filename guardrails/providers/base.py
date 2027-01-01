@@ -3,24 +3,27 @@
 A provider is a module in this package with
 
     NAME                                     the name people read
+    KNOWN_MODELS                             names offered when the list cannot be read
     is_configured()                          True when a prompt can be sent
-    list_models()                            model names, [] when there are none to show
+    default_model()                          the model used when a run names none
+    list_models()                            model names, or ProviderError; needs a key
     complete(messages, model=None, tools=None)   a ChatResult, or ProviderError
 
 ``messages`` and ``tools`` have the shape of the OpenAI chat API, which AI Guardrails
 uses too. Each provider translates them into its own format.
 """
 
+import hashlib
 import json
 import logging
+import time
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
 from typing import Any, List, Optional
 from urllib.parse import urlsplit
 
 from guardrails import outbound
 from guardrails.config import LLM_TIMEOUT
-from guardrails.settings.store import setting_or_env
+from guardrails.settings.store import setting_value
 
 _INSECURE_ENDPOINT_WARNED = set()
 # Words for "the reply was cut off at the length limit", in lower case.
@@ -78,7 +81,7 @@ def keyed_endpoint(setting_key):
     Enforced where the key is used, so values saved by older versions or set in
     the environment are refused too (the Settings form refuses http:// as well).
     """
-    raw = setting_or_env(setting_key)
+    raw = setting_value(setting_key)
     url = https_endpoint(raw)
     if raw.strip() and not url and setting_key not in _INSECURE_ENDPOINT_WARNED:
         _INSECURE_ENDPOINT_WARNED.add(setting_key)
@@ -183,35 +186,63 @@ def tool_names(messages):
     }
 
 
-# provider -> (model names, time they were read). Pages ask for the lists on every load.
-MODEL_CACHE = {}
-MODEL_LIST_LIFETIME = timedelta(hours=1)
+MODEL_LIST_SECONDS = 3600
+# Long enough that a dead server does not slow down every page, short enough to see it
+# come back without a restart.
+FAILED_LIST_SECONDS = 30
+
+
+@dataclass(frozen=True)
+class _CachedList:
+    source: str  # a hash of the address and the key it was read with
+    models: Optional[list]
+    error: Optional[ProviderError]
+    expires: float
+
+
+MODEL_CACHE = {}  # provider -> _CachedList
 
 
 def read_model_list(provider, url, names_of, key=None, headers=None, timeout=3):
-    """The names that names_of(answer) finds at ``url``, read once an hour.
+    """The names that names_of(answer) finds at ``url``. Raises ProviderError.
 
-    None when the list cannot be read.
+    Lists and failures are remembered for a while, but only for the same address and
+    key: with a new key the account behind it may offer other models.
     """
-    models, read_at = MODEL_CACHE.get(provider, (None, None))
-    if models and datetime.now() - read_at < MODEL_LIST_LIFETIME:
-        return models
+    source = hashlib.sha256(("%s %s" % (url, key.value if key else "")).encode()).hexdigest()
+    cached = MODEL_CACHE.get(provider)
+    if cached is None or cached.source != source or cached.expires < time.monotonic():
+        models = error = None
+        try:
+            models = _fetch_model_list(provider, url, names_of, key, headers, timeout)
+        except ProviderError as exc:
+            logging.warning("Model list of %s: %s", provider, exc.message)
+            error = exc
+        lifetime = FAILED_LIST_SECONDS if error else MODEL_LIST_SECONDS
+        cached = _CachedList(source, models, error, time.monotonic() + lifetime)
+        MODEL_CACHE[provider] = cached
+    if cached.error:
+        raise cached.error
+    return cached.models
+
+
+def _fetch_model_list(provider, url, names_of, key, headers, timeout):
     try:
         exchange = outbound.send("GET", url, key=key, headers=headers, timeout=timeout)
-        if exchange.status != 200:
-            logging.warning("Model list of %s: HTTP %s", provider, exchange.status)
-            return None
-        models = names_of(exchange.response)
     except outbound.OutboundError as exc:
-        logging.warning("Model list of %s could not be read: %s", provider, exc.message)
-        return None
+        code = "timed_out" if exc.code == "timed_out" else "call_failed"
+        raise ProviderError(code, "The server could not be reached (%s)." % exc.message) from exc
+    if exchange.status in (401, 403):
+        raise ProviderError("unauthorized", "The API key was refused (HTTP %d). Check it in Settings."
+                            % exchange.status)
+    if exchange.status != 200:
+        raise ProviderError("call_failed", "The server answered with HTTP %d." % exchange.status)
+    try:
+        return names_of(exchange.response)
     except (AttributeError, KeyError, TypeError):
-        logging.warning("Model list of %s has an unknown format", provider)
-        return None
-    MODEL_CACHE[provider] = (models, datetime.now())
-    return models
+        raise ProviderError("call_failed", "The answer has an unknown format.") from None
 
 
-def forget_models():
-    """Read the lists again next time, because a key or an address changed."""
-    MODEL_CACHE.clear()
+def forget_model_list(provider):
+    """Read the list again next time."""
+    MODEL_CACHE.pop(provider, None)

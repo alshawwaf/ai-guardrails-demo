@@ -6,7 +6,7 @@ import os
 import secure_settings
 from guardrails.extensions import db, needs_app_context
 from guardrails.models import Settings
-from guardrails.settings.registry import INTEGRITY_SETTING_KEYS
+from guardrails.settings.registry import BY_KEY, INTEGRITY_SETTING_KEYS
 
 _DECRYPT_WARNED = set()
 
@@ -68,9 +68,28 @@ def get_setting(key, default=None):
         return default
 
 
-def setting_or_env(key, default=""):
-    """The saved value, else the environment variable of the same name, else the default."""
-    return get_setting(key) or os.getenv(key) or default
+def environment_value(key):
+    """The value without a saved one: the environment, else the default of the table."""
+    setting = BY_KEY[key]
+    for name in setting.environment_names:
+        value = (os.getenv(name) or "").strip()
+        if value:
+            return value
+    return setting.default
+
+
+def setting_value(key):
+    """The value in use: saved, else from the environment, else the default."""
+    return get_setting(key) or environment_value(key)
+
+
+def setting_source(key):
+    """Where setting_value() comes from: "saved", "env", "default", or "" without a value."""
+    if get_setting(key):
+        return "saved"
+    if any((os.getenv(name) or "").strip() for name in BY_KEY[key].environment_names):
+        return "env"
+    return "default" if BY_KEY[key].default else ""
 
 
 def _encode_setting(key, value):
@@ -82,26 +101,39 @@ def _encode_setting(key, value):
 
 
 @needs_app_context
-def set_setting(key, value):
-    """Write a Settings value. Secret keys are stored AES-256-GCM encrypted (enc:v2)."""
-    if value is None:
-        return
-    value = _encode_setting(key, str(value))
-    setting = db.session.get(Settings, key)
-    if setting:
-        setting.value = value
-    else:
-        setting = Settings(key=key, value=value)
-        db.session.add(setting)
-    db.session.commit()
-    _DECRYPT_WARNED.discard(key)
+def save_settings(changes):
+    """Write several settings ({key: value}) in one transaction: all of them or none.
 
-
-@needs_app_context
-def delete_setting(key):
-    """Remove a saved value so the environment default (if any) applies again."""
-    setting = db.session.get(Settings, key)
-    if setting is not None:
-        db.session.delete(setting)
+    None removes the saved value, so the environment or the default applies again.
+    """
+    try:
+        for key, value in changes.items():
+            _write(key, value)
         db.session.commit()
-    _DECRYPT_WARNED.discard(key)
+    except Exception:
+        db.session.rollback()
+        raise
+    _DECRYPT_WARNED.difference_update(changes)
+
+
+def _write(key, value):
+    row = db.session.get(Settings, key)
+    if value is None:
+        if row is not None:
+            db.session.delete(row)
+        return
+    encoded = _encode_setting(key, str(value))
+    if row is None:
+        db.session.add(Settings(key=key, value=encoded))
+    else:
+        row.value = encoded
+
+
+def set_setting(key, value):
+    """Write one setting. Secrets are stored AES-256-GCM encrypted (enc:v2)."""
+    if value is not None:
+        save_settings({key: value})
+
+
+def delete_setting(key):
+    save_settings({key: None})

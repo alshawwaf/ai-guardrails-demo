@@ -3,6 +3,8 @@
 All outgoing HTTP goes to the fake in fake_http.py. Keys are obviously fake.
 """
 
+import threading
+
 import pytest
 import requests
 
@@ -20,7 +22,7 @@ from fake_http import (
     ollama_answer,
     openai_answer,
 )
-from guardrails.providers import anthropic, gemini, ollama, openai
+from guardrails.providers import anthropic, base, ollama
 
 AZURE = "https://aoai.example.invalid"
 ANALYZE_KEYS = {
@@ -80,10 +82,22 @@ def test_azure_openai_call(signed_in, save_settings, fake_http):
     assert call["timeout"]
 
 
-def test_azure_is_the_default_provider(signed_in, save_settings, fake_http):
-    save_settings(**PROVIDER_SETTINGS["azure"])
-    fake_http.on("POST", AZURE, openai_answer("default"))
-    assert analyze(signed_in).get_json()["openai_response"] == "default"
+def test_a_run_that_names_no_model_uses_the_default_of_the_settings(
+        signed_in, save_settings, fake_http, monkeypatch):
+    fake_http.on("POST", OLLAMA_URL, ollama_answer("local"))
+    trace = analyze(signed_in).get_json()["trace"]
+    assert (trace["stages"][1]["provider"], fake_http.calls[-1]["json"]["model"]) == (
+        "ollama", ollama.DEFAULT_MODEL)
+    monkeypatch.setenv("DEFAULT_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("DEFAULT_LLM_MODEL", "my-model")
+    save_settings(**PROVIDER_SETTINGS["openai"], **PROVIDER_SETTINGS["anthropic"])
+    fake_http.on("POST", OPENAI_CHAT_URL, openai_answer("remote"))
+    fake_http.on("POST", ANTHROPIC_MESSAGES_URL, anthropic_answer("other"))
+    assert analyze(signed_in).get_json()["openai_response"] == "remote"
+    assert fake_http.calls[-1]["json"]["model"] == "my-model"
+    # The model belongs to the default provider, not to every provider.
+    analyze(signed_in, model_provider="anthropic")
+    assert fake_http.calls[-1]["json"]["model"] == anthropic.KNOWN_MODELS[0]
 
 
 @pytest.mark.parametrize("model_name, path", [
@@ -161,58 +175,104 @@ def test_failed_provider_call_is_reported_without_the_key(
 # ---------------------------------------------------------------------------
 
 
-def test_openai_model_list_is_cached(save_settings, fake_http):
-    assert openai.list_models() == []
-    save_settings(OPENAI_API_KEY="fake-openai-key")
-    fake_http.on("GET", OPENAI_MODELS_URL, {"data": [{"id": "a-model"}, {"id": "b-model"}]})
-    assert openai.list_models() == ["b-model", "a-model"]
-    assert openai.list_models() == ["b-model", "a-model"]
-    assert len(fake_http.calls) == 1
+def lists(client, query=""):
+    response = client.get("/api/providers/models" + query)
+    assert response.status_code == 200
+    return response.get_json()
 
 
-def test_gemini_model_list(save_settings, fake_http):
-    assert gemini.list_models() == []
-    save_settings(GEMINI_API_KEY="fake-gemini-key")
-    fake_http.on("GET", GEMINI_URL + "/models",
-                 {"models": [{"name": "models/gemini-a"}, {"name": "models/gemini-b"}]})
-    assert gemini.list_models() == ["gemini-b", "gemini-a"]
-
-
-def test_ollama_model_list(app, fake_http):
-    fake_http.on("GET", OLLAMA_URL + "/api/tags", {"models": [{"name": "z"}, {"name": "a"}]})
-    assert ollama.list_models() == ["a", "z"]
-
-
-def test_anthropic_model_list_falls_back_to_the_built_in_one(save_settings, fake_http):
-    assert anthropic.list_models() == anthropic.ANTHROPIC_MODELS
-    save_settings(ANTHROPIC_API_KEY="fake-anthropic-key")
-    fake_http.on("GET", ANTHROPIC_MODELS_URL, {}, status=500)
-    assert anthropic.list_models() == anthropic.ANTHROPIC_MODELS
-    fake_http.on("GET", ANTHROPIC_MODELS_URL, {"data": [{"id": "claude-test"}]})
-    assert anthropic.list_models() == ["claude-test"]
-
-
-def test_model_lists_are_empty_when_the_provider_fails(save_settings, fake_http):
-    save_settings(OPENAI_API_KEY="fake-openai-key", GEMINI_API_KEY="fake-gemini-key")
-    failure = requests.exceptions.ConnectionError("down")
-    for url in (OPENAI_MODELS_URL, GEMINI_URL, OLLAMA_URL):
-        fake_http.on("GET", url, error=failure)
-    assert openai.list_models() == []
-    assert gemini.list_models() == []
-    assert ollama.list_models() == []
-
-
-def test_playground_offers_the_listed_models(signed_in, save_settings, fake_http):
-    save_settings(OPENAI_API_KEY="fake-openai-key", GEMINI_API_KEY="fake-gemini-key",
-                  ANTHROPIC_API_KEY="fake-anthropic-key")
+@pytest.fixture
+def all_lists(save_settings, fake_http):
+    """Every provider is set up and lists one model."""
+    for settings in PROVIDER_SETTINGS.values():
+        save_settings(**settings)
     fake_http.on("GET", OPENAI_MODELS_URL, {"data": [{"id": "openai-listed"}]})
     fake_http.on("GET", GEMINI_URL + "/models", {"models": [{"name": "models/gemini-listed"}]})
     fake_http.on("GET", ANTHROPIC_MODELS_URL, {"data": [{"id": "claude-listed"}]})
-    fake_http.on("GET", OLLAMA_URL + "/api/tags", {"models": [{"name": "ollama-listed"}]})
-    for path in ("/", "/playground"):
-        page = signed_in.get(path).get_data(as_text=True)
-        for name in ("openai-listed", "gemini-listed", "claude-listed", "ollama-listed"):
-            assert name in page, (path, name)
+    fake_http.on("GET", OLLAMA_URL + "/api/tags", {"models": [{"name": "z"}, {"name": "a"}]})
+    return fake_http
+
+
+def test_model_lists_of_all_providers_are_cached(signed_in, all_lists):
+    for _ in range(2):
+        found = lists(signed_in)
+        assert {name: entry["models"] for name, entry in found.items()} == {
+            "openai": ["openai-listed"], "azure": ["demo deployment"], "gemini": ["gemini-listed"],
+            "anthropic": ["claude-listed"], "ollama": ["a", "z"]}
+        assert {(e["state"], e["error"]) for e in found.values()} == {("ready", None)}
+    assert len(all_lists.calls) == 4
+
+
+def test_model_lists_are_read_at_the_same_time(signed_in, all_lists):
+    together = threading.Barrier(4, timeout=10)
+
+    def wait_for_the_others(_call):
+        together.wait()  # fails when the calls come one after the other
+        return {"data": [], "models": []}
+
+    for url in (OPENAI_MODELS_URL, GEMINI_URL, ANTHROPIC_MODELS_URL, OLLAMA_URL):
+        all_lists.on("GET", url, wait_for_the_others)
+    assert {entry["state"] for entry in lists(signed_in).values()} == {"ready"}
+
+
+def test_without_keys_no_provider_is_asked(signed_in, fake_http):
+    fake_http.on("GET", OLLAMA_URL, error=requests.exceptions.ConnectionError("down"))
+    found = lists(signed_in)
+    assert {name: entry["state"] for name, entry in found.items()} == {
+        "openai": "not_configured", "azure": "not_configured", "gemini": "not_configured",
+        "anthropic": "not_configured", "ollama": "failed"}
+    assert found["anthropic"]["models"] == list(anthropic.KNOWN_MODELS)
+    assert found["ollama"]["error"]["code"] == "call_failed" and "down" in found["ollama"]["error"]["message"]
+    assert len(fake_http.calls) == 1
+
+
+def test_a_failed_list_is_remembered_for_a_short_time(signed_in, all_lists, monkeypatch):
+    all_lists.on("GET", ANTHROPIC_MODELS_URL, {}, status=500)
+    for _ in range(2):
+        entry = lists(signed_in, "?provider=anthropic")["anthropic"]
+        assert entry["state"] == "failed" and "HTTP 500" in entry["error"]["message"]
+        assert entry["models"] == list(anthropic.KNOWN_MODELS)
+    assert len(all_lists.calls) == 1
+    all_lists.on("GET", ANTHROPIC_MODELS_URL, {"data": [{"id": "claude-back"}]})
+    assert lists(signed_in, "?provider=anthropic&refresh=1")["anthropic"]["models"] == ["claude-back"]
+    monkeypatch.setattr(base, "FAILED_LIST_SECONDS", -1)
+    all_lists.on("GET", OLLAMA_URL, {}, status=500)
+    lists(signed_in, "?provider=ollama")
+    all_lists.on("GET", OLLAMA_URL, {"models": []})
+    assert lists(signed_in, "?provider=ollama")["ollama"]["state"] == "ready"
+
+
+def test_a_new_key_reads_a_new_list(signed_in, save_settings, all_lists):
+    lists(signed_in)
+    all_lists.on("GET", OPENAI_MODELS_URL, {"data": [{"id": "other-account"}]})
+    assert lists(signed_in)["openai"]["models"] == ["openai-listed"]
+    save_settings(OPENAI_API_KEY="fake-other-key")
+    assert lists(signed_in)["openai"]["models"] == ["other-account"]
+    assert b"fake-other-key" not in repr(base.MODEL_CACHE).encode()
+
+
+def test_openai_offers_only_models_that_can_chat(signed_in, save_settings, fake_http):
+    save_settings(OPENAI_API_KEY="fake-openai-key")
+    names = ["gpt-4o", "gpt-4o-audio-preview", "text-embedding-3-small", "whisper-1", "dall-e-3", "o3"]
+    fake_http.on("GET", OPENAI_MODELS_URL, {"data": [{"id": name} for name in names]})
+    assert lists(signed_in, "?provider=openai")["openai"]["models"] == ["o3", "gpt-4o"]
+
+
+def test_an_unknown_provider_has_no_list(signed_in, fake_http):
+    assert signed_in.get("/api/providers/models?provider=nope").status_code == 400
+
+
+def test_pages_and_the_provider_state_ask_no_server(signed_in, save_settings, fake_http, monkeypatch):
+    save_settings(OPENAI_API_KEY="fake-openai-key")
+    monkeypatch.setenv("DEFAULT_LLM_PROVIDER", "OpenAI")
+    for path in ("/", "/playground", "/settings", "/benchmarking"):
+        assert signed_in.get(path).status_code == 200
+    data = signed_in.get("/api/providers").get_json()
+    assert data["default"] == {"provider": "openai", "model": "gpt-4o-mini"}
+    assert {p["id"]: p["configured"] for p in data["providers"]} == {
+        "openai": True, "azure": False, "gemini": False, "anthropic": False, "ollama": True}
+    assert set(data["providers"][0]) == {"id", "name", "configured", "needs_key", "default_model"}
+    assert fake_http.calls == []
 
 
 # ---------------------------------------------------------------------------

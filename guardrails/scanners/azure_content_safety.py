@@ -5,7 +5,7 @@ import time
 
 from guardrails import outbound
 from guardrails.providers.base import https_endpoint, keyed_endpoint
-from guardrails.settings.store import setting_or_env
+from guardrails.settings.store import setting_value
 
 API_VERSION = "2024-09-01"
 TIMEOUT_SECONDS = 10
@@ -15,7 +15,7 @@ def saved_config():
     """Endpoint and key for scan_with_azure()."""
     return {
         "endpoint": keyed_endpoint("AZURE_CONTENT_SAFETY_ENDPOINT"),
-        "key": setting_or_env("AZURE_CONTENT_SAFETY_KEY"),
+        "key": setting_value("AZURE_CONTENT_SAFETY_KEY"),
     }
 
 

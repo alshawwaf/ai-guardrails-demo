@@ -9,7 +9,7 @@ from guardrails.api.conversation import read_messages, read_tools, title_of
 from guardrails.api.helpers import ApiError, as_bool, json_body
 from guardrails.guard_client import guard_credentials
 from guardrails.pipeline import GuardAccess, RunRequest, run_comparison, run_guarded
-from guardrails.providers.registry import MODEL_PROVIDERS
+from guardrails.providers.registry import MODEL_PROVIDERS, default_model, default_provider
 from guardrails.runs.store import store_run
 from guardrails.textsafe import clean_log_text, prompt_fingerprint
 from guardrails.trace import RunReport
@@ -69,9 +69,10 @@ def analyze():
             model_provider:
               type: string
               enum: ['openai', 'azure', 'gemini', 'ollama', 'anthropic']
-              default: 'azure'
+              description: Without it, the default provider of the settings
             model_name:
               type: string
+              description: Without it, the default model of the provider
     responses:
       200:
         description: The run. trace.verdict says how it ended
@@ -201,7 +202,7 @@ def _choice(data, name, options):
 
 
 def _requested_run(data):
-    provider = data.get("model_provider") or "azure"
+    provider = data.get("model_provider") or default_provider()
     model = data.get("model_name") or None
     if not isinstance(provider, str) or provider not in MODEL_PROVIDERS:
         raise ApiError("model_provider must be one of: " + ", ".join(MODEL_PROVIDERS))
@@ -214,7 +215,7 @@ def _requested_run(data):
         messages=messages,
         tools=read_tools(data),
         provider=provider,
-        model=model,
+        model=model or default_model(provider),
         scan_inbound=as_bool(data.get("use_guardrails", False)),
         scan_outbound=as_bool(data.get("use_guardrails_outbound", False)),
         scan_only=scan_only,

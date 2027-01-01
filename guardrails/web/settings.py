@@ -3,24 +3,21 @@
 from flask import Blueprint, redirect, render_template, request, url_for
 from flask_login import login_required
 
-from guardrails.providers.base import forget_models
 from guardrails.settings.form import (
-    moved_key_errors,
     plain_setting_values,
-    read_plain_fields,
-    read_secret_fields,
+    read_form,
     secret_setting_status,
     settings_warnings,
 )
-from guardrails.settings.registry import SECRET_SETTING_FIELDS
-from guardrails.settings.store import delete_setting, set_setting
+from guardrails.settings.registry import SECRET_SETTINGS
+from guardrails.settings.store import save_settings
 
 bp = Blueprint("settings", __name__)
 
 
 def _render_settings(success=False, errors=None, values=None, status=200):
     secrets_status = {
-        field: secret_setting_status(key) for field, key in SECRET_SETTING_FIELDS
+        setting.field: secret_setting_status(setting.key) for setting in SECRET_SETTINGS
     }
     return (
         render_template(
@@ -42,15 +39,8 @@ def form():
     if request.method == "GET":
         return _render_settings(success=request.args.get("saved") == "1")
 
-    cleared_keys, secret_updates, secret_errors = read_secret_fields(request.form)
-    plain_updates, shown_values, plain_errors = read_plain_fields(request.form)
-    errors = secret_errors + plain_errors + moved_key_errors(request.form, plain_updates)
-    if errors:
-        return _render_settings(errors=errors, values=shown_values, status=400)
-
-    for key in cleared_keys:
-        delete_setting(key)
-    for key, value in {**secret_updates, **plain_updates}.items():
-        set_setting(key, value)
-    forget_models()  # new keys and addresses may offer other models
+    submitted = read_form(request.form)
+    if submitted.errors:
+        return _render_settings(errors=submitted.errors, values=submitted.values, status=400)
+    save_settings(submitted.changes)
     return redirect(url_for("settings.form", saved=1))

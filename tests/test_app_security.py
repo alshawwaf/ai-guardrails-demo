@@ -497,7 +497,7 @@ def test_api_settings_returns_no_secret_values(app_module, logged_in_client, cle
         assert value not in body
     data = response.get_json()
     assert set(data) == {"guardrails_configured", "guardrails_key_configured", "azure_cs_configured",
-                         "azure_configured", "project_id_set", "masked"}
+                         "azure_configured", "project_id_set", "masked", "settings"}
     assert data["guardrails_configured"] is True
     assert data["guardrails_key_configured"] is True
     assert data["azure_cs_configured"] is True

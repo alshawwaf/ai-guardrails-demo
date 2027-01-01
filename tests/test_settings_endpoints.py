@@ -2,8 +2,13 @@
 
 import pytest
 
+import secure_settings
+from guardrails.models import Settings
 from guardrails.providers import azure_openai, ollama
-from guardrails.settings.store import get_setting
+from guardrails.providers.registry import MODEL_PROVIDERS
+from guardrails.settings.form import validate_plain_setting
+from guardrails.settings.registry import BY_KEY, PROVIDER_IDS, SECRET, SETTINGS
+from guardrails.settings.store import get_setting, setting_value
 
 OWN, OTHER = "https://own.openai.azure.com", "https://attacker.example"
 SERVICES = [
@@ -92,3 +97,89 @@ def test_defaults_shown_in_the_form_are_the_ones_used(app, save_settings, monkey
     with app.app_context():
         assert azure_openai.is_configured() and azure_openai.list_models() == ["gpt-4o-mini-2024-07-18"]
         assert ollama.resolve_ollama_url() == "http://localhost:11434"
+
+
+# ---------------------------------------------------------------------------
+# The table of settings drives the lookup, the form, the checks and /api/settings
+# ---------------------------------------------------------------------------
+
+
+def status_of(client, key):
+    return next(s for s in client.get("/api/settings").get_json()["settings"] if s["key"] == key)
+
+
+def test_the_table_is_consistent():
+    assert len({s.key for s in SETTINGS}) == len({s.field for s in SETTINGS}) == len(SETTINGS)
+    for setting in SETTINGS:
+        assert secure_settings.is_secret_key(setting.key) is (setting.kind == SECRET), setting.key
+        if setting.default:
+            assert validate_plain_setting(setting, setting.default) == (setting.default, None)
+        if setting.sends_key:
+            assert BY_KEY[setting.sends_key].kind == SECRET
+    assert set(PROVIDER_IDS) == set(MODEL_PROVIDERS)
+
+
+def test_every_setting_can_be_saved_through_the_form(signed_in, value_of):
+    samples = {"secret": "fake-key", "text": "some-name", "https_url": "https://azure.example.invalid",
+               "http_url": "http://10.0.0.8:11434", "seconds": "45", "provider": "gemini"}
+    form = {s.field: samples[s.kind] for s in SETTINGS}
+    assert signed_in.post("/settings", data=form).status_code == 302
+    for setting in SETTINGS:
+        assert value_of(setting.key) == samples[setting.kind], setting.key
+        assert status_of(signed_in, setting.key)["source"] == "saved"
+    assert "fake-key" not in signed_in.get("/api/settings").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("key, name", [(s.key, n) for s in SETTINGS for n in s.environment_names])
+def test_the_source_of_a_value_is_told(app, signed_in, save_settings, monkeypatch, key, name):
+    default = BY_KEY[key].default
+    for other in BY_KEY[key].environment_names:
+        monkeypatch.delenv(other, raising=False)
+    assert status_of(signed_in, key)["source"] == ("default" if default else "")
+    monkeypatch.setenv(name, "from-environment")
+    assert status_of(signed_in, key)["source"] == "env"
+    with app.app_context():
+        assert setting_value(key) == "from-environment"
+    save_settings(**{key: "from-settings"})
+    assert status_of(signed_in, key)["source"] == "saved"
+    with app.app_context():
+        assert setting_value(key) == "from-settings"
+
+
+def test_a_value_that_applies_anyway_is_not_kept(app, signed_in, save_settings, monkeypatch, value_of):
+    monkeypatch.setenv("OLLAMA_API_URL", "http://10.0.0.8:11434")
+    save_settings(OLLAMA_API_URL="http://10.0.0.9:11434", OLLAMA_TIMEOUT="60", DEMO_PROJECT_ID="old")
+    form = {"ollama_api_url": "http://10.0.0.8:11434", "ollama_timeout": "120", "project_id": ""}
+    assert signed_in.post("/settings", data=form).status_code == 302
+    monkeypatch.setenv("OLLAMA_API_URL", "http://10.0.0.10:11434")
+    with app.app_context():
+        assert setting_value("OLLAMA_API_URL") == "http://10.0.0.10:11434"
+        assert Settings.query.count() == 0
+
+
+def test_a_failed_save_changes_nothing(app, signed_in, save_settings, monkeypatch, value_of):
+    save_settings(GEMINI_API_KEY="fake-old-key")
+
+    def broken(*_args):
+        raise RuntimeError("no settings key")
+
+    monkeypatch.setattr("secure_settings.sign", broken)  # the endpoint is written last
+    form = {"gemini_api_key": "fake-new-key", "clear_openai_api_key": "1", "project_id": "new",
+            "azure_cs_endpoint": "https://cs.example.invalid"}
+    assert signed_in.post("/settings", data=form).status_code == 500
+    assert value_of("GEMINI_API_KEY") == "fake-old-key" and value_of("DEMO_PROJECT_ID") is None
+
+
+def test_a_new_key_with_its_remove_box_is_refused(signed_in, save_settings, value_of):
+    save_settings(OPENAI_API_KEY="fake-old-key")
+    response = signed_in.post("/settings", data={"openai_api_key": "fake-new", "clear_openai_api_key": "1"})
+    assert response.status_code == 400 and "not both" in response.get_data(as_text=True)
+    assert value_of("OPENAI_API_KEY") == "fake-old-key"
+
+
+def test_an_unknown_default_provider_is_refused_and_reported(signed_in, monkeypatch):
+    response = signed_in.post("/settings", data={"default_llm_provider": "nope"})
+    assert response.status_code == 400 and "must be one of" in response.get_data(as_text=True)
+    monkeypatch.setenv("DEFAULT_LLM_PROVIDER", "nope")
+    assert signed_in.get("/api/providers").get_json()["default"]["provider"] == "ollama"
+    assert "Default model provider must be one of" in signed_in.get("/settings").get_data(as_text=True)

@@ -51,9 +51,13 @@ def test_every_provider_fulfils_the_contract(app, save_settings, fake_http, prov
     save_settings(**PROVIDER_SETTINGS[provider])
     assert module.is_configured() is True and module.NAME
     fake_http.on("POST", PROVIDER_URLS[provider], ANSWERS[provider]("ok"))
-    fake_http.on("GET", "http", {}, status=500)
     assert module.complete([{"role": "user", "content": "hi"}]).text == "ok"
-    assert isinstance(module.list_models(), list)
+    assert fake_http.calls[-1]["json"].get("model", module.default_model()) == module.default_model()
+    fake_http.on("GET", "http", {}, status=500)
+    if provider != "azure":  # its list is the deployment of the settings
+        with pytest.raises(ProviderError, match="HTTP 500"):
+            module.list_models()
+    assert all(isinstance(name, str) for name in module.KNOWN_MODELS)
 
 
 @pytest.mark.parametrize("provider", ["openai", "azure"])
@@ -177,7 +181,9 @@ def test_an_ollama_address_cannot_name_another_page(save_settings, fake_http, ad
     save_settings(OLLAMA_API_URL=address)
     with pytest.raises(ProviderError, match="address is not used"):
         MODEL_PROVIDERS["ollama"].complete([{"role": "user", "content": "hi"}])
-    assert MODEL_PROVIDERS["ollama"].list_models() == [] and fake_http.calls == []
+    with pytest.raises(ProviderError, match="address is not used"):
+        MODEL_PROVIDERS["ollama"].list_models()
+    assert fake_http.calls == []
 
 
 def test_a_timeout_has_its_own_code(save_settings, fake_http):

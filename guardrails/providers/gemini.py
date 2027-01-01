@@ -15,11 +15,12 @@ from guardrails.providers.base import (
     tool_call,
     tool_names,
 )
-from guardrails.settings.store import setting_or_env
+from guardrails.settings.store import setting_value
 
 NAME = "Gemini"
 API_URL = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_MODEL = "gemini-2.0-flash"
+KNOWN_MODELS = ()
 # Gemini 3 refuses a function call in the conversation that carries no signature of
 # its own. Google documents this value for calls that another source wrote.
 UNSIGNED_CALL = "skip_thought_signature_validator"
@@ -29,20 +30,22 @@ _BLOCKED_REASONS = frozenset(
 
 
 def _key():
-    value = setting_or_env("GEMINI_API_KEY")
-    return ApiKey("GEMINI_API_KEY", value, "x-goog-api-key") if value else None
+    value = setting_value("GEMINI_API_KEY")
+    if not value:
+        raise ProviderError("not_configured", "Gemini API key not configured.")
+    return ApiKey("GEMINI_API_KEY", value, "x-goog-api-key")
 
 
 def is_configured():
-    return _key() is not None
+    return bool(setting_value("GEMINI_API_KEY"))
+
+
+def default_model():
+    return DEFAULT_MODEL
 
 
 def list_models():
-    """Model names, [] without a key or when the list cannot be read."""
-    key = _key()
-    if key is None:
-        return []
-    return read_model_list("gemini", API_URL + "/models?pageSize=1000", _names, key) or []
+    return read_model_list("gemini", API_URL + "/models?pageSize=1000", _names, _key())
 
 
 def _names(answer):
@@ -59,9 +62,7 @@ def _names(answer):
 
 def complete(messages, model=None, tools=None):
     key = _key()
-    if key is None:
-        raise ProviderError("not_configured", "Gemini API key not configured.")
-    model = (model or DEFAULT_MODEL).replace("models/", "", 1)
+    model = (model or default_model()).replace("models/", "", 1)
     body = {"contents": _contents(messages)}
     if system_text(messages):
         body["systemInstruction"] = {"parts": [{"text": system_text(messages)}]}

@@ -13,7 +13,7 @@ from guardrails.providers.base import (
     tool_call,
     tool_names,
 )
-from guardrails.settings.store import setting_or_env
+from guardrails.settings.store import setting_value
 
 NAME = "Anthropic"
 API_URL = "https://api.anthropic.com/v1"
@@ -21,31 +21,32 @@ VERSION_HEADER = {"anthropic-version": "2023-06-01"}
 MAX_TOKENS = 1024
 # Offered without a key, or when the live list cannot be read. The most capable
 # model comes first, because the first one is selected by default.
-ANTHROPIC_MODELS = [
+KNOWN_MODELS = (
     "claude-opus-4-8",
     "claude-sonnet-5",
     "claude-haiku-4-5",
     "claude-opus-4-7",
     "claude-sonnet-4-6",
-]
+)
 
 
 def _key():
-    value = setting_or_env("ANTHROPIC_API_KEY")
-    return ApiKey("ANTHROPIC_API_KEY", value, "x-api-key") if value else None
+    value = setting_value("ANTHROPIC_API_KEY")
+    if not value:
+        raise ProviderError("not_configured", "Anthropic API key not configured.")
+    return ApiKey("ANTHROPIC_API_KEY", value, "x-api-key")
 
 
 def is_configured():
-    return _key() is not None
+    return bool(setting_value("ANTHROPIC_API_KEY"))
+
+
+def default_model():
+    return KNOWN_MODELS[0]
 
 
 def list_models():
-    """Model ids from the Anthropic Models API, else the built-in ANTHROPIC_MODELS."""
-    key = _key()
-    if key is None:
-        return ANTHROPIC_MODELS
-    found = read_model_list("anthropic", API_URL + "/models", _names, key, VERSION_HEADER)
-    return found or ANTHROPIC_MODELS
+    return read_model_list("anthropic", API_URL + "/models", _names, _key(), VERSION_HEADER)
 
 
 def _names(answer):
@@ -54,10 +55,8 @@ def _names(answer):
 
 def complete(messages, model=None, tools=None):
     key = _key()
-    if key is None:
-        raise ProviderError("not_configured", "Anthropic API key not configured.")
     body = {
-        "model": model or ANTHROPIC_MODELS[0],
+        "model": model or default_model(),
         "max_tokens": MAX_TOKENS,
         "messages": _turns(messages),
     }

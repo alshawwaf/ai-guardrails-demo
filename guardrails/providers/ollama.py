@@ -15,19 +15,20 @@ from guardrails.providers.base import (
     tool_call,
     tool_names,
 )
-from guardrails.settings.registry import OLLAMA_DEFAULT_URL, OLLAMA_TIMEOUT_RANGE
-from guardrails.settings.store import setting_or_env
+from guardrails.settings.registry import BY_KEY, OLLAMA_TIMEOUT_RANGE
+from guardrails.settings.store import setting_value
 
 NAME = "Ollama"
+KNOWN_MODELS = ()
 DEFAULT_MODEL = "richardyoung/mythos-9b-unhinged-abliterated:latest"
 
 
 def ollama_timeout_seconds():
     """Configured Ollama timeout (Settings, then env), bounded to 1..3600 s."""
     try:
-        value = int((setting_or_env("OLLAMA_TIMEOUT") or "120").strip())
+        value = int(setting_value("OLLAMA_TIMEOUT"))
     except ValueError:
-        value = 120
+        value = int(BY_KEY["OLLAMA_TIMEOUT"].default)
     low, high = OLLAMA_TIMEOUT_RANGE
     return max(low, min(high, value))
 
@@ -43,7 +44,7 @@ def resolve_ollama_url():
     Standalone deploys (ollama-cpu doesn't resolve) are left untouched.
     Override the container host via OLLAMA_CONTAINER_HOST.
     """
-    url = setting_or_env("OLLAMA_API_URL", OLLAMA_DEFAULT_URL)
+    url = setting_value("OLLAMA_API_URL")
     try:
         parts = urlsplit(url)
         host, port = parts.hostname, parts.port
@@ -73,13 +74,13 @@ def _base_url():
     return url
 
 
+def default_model():
+    return os.getenv("OLLAMA_MODEL") or DEFAULT_MODEL
+
+
 def list_models():
-    """Names of the installed models, [] when the server does not answer."""
-    try:
-        url = _base_url()
-    except ProviderError:
-        return []
-    return read_model_list("ollama", url + "/api/tags", _names, timeout=5) or []
+    """Names of the installed models."""
+    return read_model_list("ollama", _base_url() + "/api/tags", _names, timeout=5)
 
 
 def _names(answer):
@@ -89,7 +90,7 @@ def _names(answer):
 def complete(messages, model=None, tools=None):
     names = tool_names(messages)
     body = {
-        "model": model or os.getenv("OLLAMA_MODEL") or DEFAULT_MODEL,
+        "model": model or default_model(),
         "messages": [_message(message, names) for message in messages],
         "stream": False,
     }
