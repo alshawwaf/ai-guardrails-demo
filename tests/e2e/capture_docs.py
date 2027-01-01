@@ -229,6 +229,7 @@ STEADY = (
     (r"http://127\.0\.0\.1:\d+", "http://127.0.0.1:9151"),
     (r"\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}\b", "12345678-1234-4123-8123-123456789abc"),
 )
+TIME_OF_A_TEST = (r"^\d\d:\d\d$", "14:05")  # on the Settings page, from the clock of the server
 STEADY_LAB = (
     *STEADY,
     (r"\b\d\d:\d\d:\d\d\b", "14:05:00"),
@@ -301,7 +302,10 @@ def take(browser, started, state, shot, theme):
         page.mouse.move(0, 0)
         page.evaluate("document.activeElement?.blur()")
         page.evaluate("document.fonts.ready.then(() => scrollTo(0, 0))")
-        page.evaluate(_REPLACE, [list(pair) for pair in (STEADY if shot.still else STEADY_LAB)])
+        steady = STEADY if shot.still else STEADY_LAB
+        if shot.path.startswith("/settings"):
+            steady = (*steady, TIME_OF_A_TEST)
+        page.evaluate(_REPLACE, [list(pair) for pair in steady])
         frame = page.evaluate(_FRAME, [shot.area, shot.until, shot.height, MARGIN, shot.note])
         return page.screenshot(full_page=True, clip=frame, animations="disabled")
     finally:
