@@ -200,6 +200,9 @@ screen first: it has the exact names. The tables below are for looking up a code
 |---|---|---|
 | `plan.rollback_not_found` | The point was made with another home folder or is not there. | `aiguard status` lists them. Otherwise delete the objects by hand: their comment says "Created by AI Guard Demo Kit". |
 | `plan.rollback_wrong_server` | It belongs to another server or domain. | Connect to that one. |
+| `plan.rollback_in_use` | Another apply or rollback still works on this point. The message says who started it. | Wait until it has ended, then roll back again. |
+| `plan.publish_running` | The server has not finished publishing the changes of this point. | Wait a minute, then roll back again. |
+| `plan.publish_unknown` | The connection ended during the publish, and the changes are not on the server yet. | Check the sessions in SmartConsole. Wait a few minutes, then roll back again. |
 
 If a rollback ends as "Partly rolled back" (`rollback-partial` on the command line), remove what the warning names and run the same one again.
 
