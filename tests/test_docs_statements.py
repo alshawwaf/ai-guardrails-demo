@@ -46,6 +46,18 @@ def section(name, title):
     return re.split(r"^#{1,%d} " % len(level), rest, maxsplit=1, flags=re.M)[0]
 
 
+def test_automatic_deploys_stop_before_the_merge():
+    """The merge itself can start the deploy that deletes the old data."""
+    first_step = re.search(r"^1\. (.*?)^2\. ", section("docs/MOVE_DATA.md", "The steps"), re.M | re.S).group(1)
+    assert "before the new version is merged" in first_step
+    assert "before the merge" in re.search(r"^1\. (.*?)^2\. ", section("CHANGELOG.md", "Before you update"), re.M | re.S).group(1)
+
+
+def test_the_move_names_the_settings_that_lock_people_out():
+    steps = section("docs/MOVE_DATA.md", "The steps")
+    assert [name for name in ("APP_BIND", "APP_ORIGIN", "DEFAULT_ADMIN_PASSWORD", "CHANGELOG.md") if name not in steps] == []
+
+
 def test_the_processor_of_the_image_is_named():
     """One x86_64 runner builds the image. Change the documents when that changes."""
     workflow = read(".github/workflows/ci.yml")

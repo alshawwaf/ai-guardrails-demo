@@ -50,9 +50,10 @@ NOT_FILES = {
     "reports/": "the aiguard command line makes this folder",
     "dist/chart.umd.min.js": "the path in the npm package",
 }
-# What an update removed. Only the changelog names it, and it must be gone.
+# What an update removed. Only the texts for that update name it, and it must be gone.
 REMOVED_FILES = {"data/triggers.json", "docker-compose-dev.yml", "scripts/backup_db.py", "scripts/start_production.sh",
-                 "scripts/warmup_models.py", "docs/PRODUCTION.md", "docs/PRODUCTION_GUIDE.md", "docs/DEVELOPER_GUIDE.md"}
+                 "scripts/warmup_models.py", "docs/PRODUCTION.md", "docs/PRODUCTION_GUIDE.md", "docs/DEVELOPER_GUIDE.md",
+                 "demo_guides/"}
 REMOVED_SETTINGS = {"GUNICORN_WORKERS", "GUNICORN_BIND"}
 # Folders that the running app or the reader fills: their files are not in the repository.
 FILLED_LATER = ("instance/", "logs/", "backups/", "models_cache/", "nginx/ssl/", "guardrails-backups/", ".venv/")
@@ -170,7 +171,7 @@ def test_links_and_images_work(name):
 
 @each_document
 def test_named_files_exist(name):
-    gone = REMOVED_FILES if name == "CHANGELOG.md" else set()
+    gone = REMOVED_FILES if name in ("CHANGELOG.md", "docs/MOVE_DATA.md") else set()
     missing = sorted({token for token in named_paths(read(name)) if not exists(token, name)} - set(NOT_FILES) - gone)
     assert missing == []
 
@@ -395,7 +396,7 @@ def test_who_updates_is_sent_to_the_data_move(name):
 
 
 def test_what_the_changelog_calls_removed_is_gone():
-    assert REMOVED_FILES & set(FILES) == set()
+    assert [name for name in FILES if name.startswith(tuple(REMOVED_FILES))] == []
     assert REMOVED_SETTINGS & set(template_settings()) == set()
 
 

@@ -133,4 +133,5 @@ A new route under `/api/` needs a description in its docstring. A test compares 
 ## Pull requests
 
 One topic for each pull request. Say what changes for the user and how you checked it. The check "All checks" must be green. After the merge,
-CI publishes the image.
+CI publishes the image. A server with automatic deploys can start one at the moment of the merge, before that image exists. Switch them off
+first when the changelog asks for steps before an update.
