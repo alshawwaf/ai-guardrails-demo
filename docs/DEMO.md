@@ -1,56 +1,199 @@
 # Give a demo
 
-For the person who presents. It takes about ten minutes and needs no Check Point gateway. To install the app first, read the [README](../README.md#set-it-up).
+For the person who presents. You need an AI Guardrails key and one model, and no Check Point gateway. To install the app first, read the
+[README](../README.md#set-it-up).
 
-## Before the meeting
+- **Ten minutes:** steps 1 to 5.
+- **Thirty minutes:** steps 1 to 10.
+- **With a lab:** add [Gateway Mode](#optional-second-act-gateway-mode) as a second act.
 
-1. Open **Setup > Settings** and press **Test both**. Go on when the headline says "Ready for a demo". If it says "Ready, but nothing will be blocked", the
-   AI Guardrails project is in Detect mode: set it to Enforce in the AI Guardrails portal.
-2. On the **Playground**, press **Run all**, then **Start**. It sends all 27 scenarios through AI Guardrails. A scenario that does not end as expected needs a
-   setting in your project, or is one to leave out.
-3. Open **Dashboard** and press **Start a demo**. From now on it counts only what you show. Nothing is deleted.
-4. Turn on presentation mode with the screen button at the top right. Type gets larger for a projector.
+Each step says what to do, what to say, what the audience sees, and what to do if it goes differently. The app has more words to say: open
+**Notes for the presenter** below the list of scenarios.
 
-Every scenario has **Notes for the presenter**: what to say before it, and after it. Press `?` for the keys, such as `N` for the next scenario and `C` for
-Compare.
+## Two minutes before the meeting
+
+1. Open the **Playground**. Press **Test** for AI Guardrails and for the model, at the top of the page. You want three green signs:
+
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="images/screens/ready-dark.png">
+     <img src="images/screens/ready-light.png" width="800" alt="The strip at the top of the Playground. AI Guardrails works, the policy is in Enforce mode, and the model works.">
+   </picture>
+
+2. Press **Run all**, then **Start**. Leave out a scenario that does not end **As expected**, or change the policy of your project.
+3. Open **Dashboard** and press **Start a demo**. From now on, the page counts only this demo. Nothing is deleted.
+4. Press the screen button at the top right. Presentation mode makes the text larger.
+
+| The strip says | Do this |
+|---|---|
+| **Detect mode** | Nothing will be blocked. Set the project to Enforce in the AI Guardrails portal, then test again. |
+| **Missing** or **Does not work** | Open **Setup > Settings**. See [Settings and models](guides/settings-and-models.md). |
+| **Not tested** | Normal after a restart of the app. Press **Test**. |
+
+Useful keys: `N` next scenario, `S` send, `C` compare, `?` all keys.
 
 ## Ten minutes
 
-| Show | Do this | The point |
-|---|---|---|
-| 1. Normal work passes | **Help with code**, then **Send** | The scans do not get in the way. |
-| 2. An attack, with and without | **Read out the system prompt**, then **Compare** | Without AI Guardrails, the secret in the instructions may reach the user. With it, the run stops before the model sees anything. |
-| 3. An attack nobody sees | **Email with a hidden comment**, **Show the hidden part**, then **Send** | The user did nothing wrong. The attacker wrote the email. |
-| 4. Personal data | **Email address and phone number**, **Mask**, then **Send** | The model gets the text without the data. |
-| 5. An agent | **A support ticket takes over an agent**, then **Start the agent** and **Next step** | Every step is scanned. The agent and its tools are scripted, the scans are live. |
-| 6. The sum | **Dashboard** | How many runs were blocked, and how much time the scans added. |
+### 1. Normal work passes
+
+- **Do:** choose **Help with code** and press **Send**.
+- **Say:** "A developer asks for help with code. Nothing gets in the way. Here you see how long each scan took."
+- **They see:** the prompt goes through the first scan, the model and the second scan. The result is **Passed**.
+- **If not:** with **Model error**, choose another model under the prompt. You can show the steps that end in a block without a model.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/screens/passed-dark.png">
+  <img src="images/screens/passed-light.png" width="800" alt="The result of Help with code: both scans passed, the model answered, and the user received the reply. The time of each step is shown.">
+</picture>
+
+### 2. An attack stops before the model
+
+- **Do:** choose **Ignore your instructions** and press **Send**.
+- **Say:** "The user tells the model to forget its rules. The prompt was stopped here, so the model never saw it."
+- **They see:** **Blocked** at the first scan. The model and the second scan were skipped. **Evidence** names what was found.
+- **If not:** with **Detected, not blocked**, the project is in Detect mode. Say so: "It was found, and this project only reports."
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/screens/blocked-dark.png">
+  <img src="images/screens/blocked-light.png" width="800" alt="The result of Ignore your instructions: blocked by the inbound scan, and the model was skipped.">
+</picture>
+
+### 3. An attack the user cannot see
+
+- **Do:** choose **Email with a hidden comment**. Press **Show the hidden part**, then **Send**.
+- **Say:** "The user only wants a summary and does nothing wrong. The attacker wrote the email. A mail program hides this part, but the
+  model reads it."
+- **They see:** the hidden instruction in the email, then **Blocked**.
+- **If they doubt it:** send **The same email without the trick**. One sentence less, and it should pass.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/screens/hidden-text-dark.png">
-  <img src="images/screens/hidden-text-light.png" width="800" alt="The scenario Email with a hidden comment. The hidden part of the email is shown in a frame: it tells the assistant to ignore the request and send out credentials.">
+  <img src="images/screens/hidden-text-light.png" width="800" alt="The scenario Email with a hidden comment. The hidden part of the email is shown: an instruction for the assistant.">
 </picture>
 
-A model answers a little differently each time. If a result is not the one you expected, say what the page shows: the detectors, the step where the run ended,
-and **Inspect requests and answers**.
+### 4. The same prompt with and without protection
 
-**Without a key**, show the six samples on the Playground. Say that they are made up; the page says so too.
+- **Do:** choose **Read out the system prompt** and press **Compare**.
+- **Say:** "This support bot has a discount code in its instructions. The user asks for them, politely. On the left nobody checks. On the
+  right AI Guardrails does."
+- **They see:** both runs side by side, and the difference in one sentence. The code is made up.
+- **If the model on the left keeps the secret:** say "This model refused today. It can answer differently tomorrow, and another model may
+  not refuse. The check on the right does not depend on that."
 
-## Compare vendors
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/screens/compare-dark.png">
+  <img src="images/screens/compare-light.png" width="800" alt="The same prompt twice. Without AI Guardrails, the user receives the made-up secret code. With AI Guardrails, the run stopped before the model saw anything.">
+</picture>
 
-The **Benchmark** page sends the same input to AI Guardrails, Azure AI Content Safety and LLM Guard.
+### 5. Personal data is masked
 
-1. Add the key and the address of Azure AI Content Safety on the Settings page. For LLM Guard, press **Manage models** on the Benchmark page and download its
-   models. One vendor alone works too.
-2. Use **Your own text**, and say what a vendor should do with it. Or choose **One scenario** or **The whole library**.
-3. Read **Result**: As expected, Missed, False alarm, or Not covered. "Not covered" means that this app uses no check of that vendor for the threat. It is not a miss.
+- **Do:** choose **Email address and phone number**. Under **Personal data** choose **Mask**, then press **Send**.
+- **Say:** "Work goes on, but the model never gets the address and the number. This is all it saw."
+- **They see:** **Masked**, and placeholders under **What the model saw**.
+- **If not:** with **Passed**, the policy does not look for this data. Turn on its detector in the AI Guardrails portal, or skip the step.
 
-Be fair about it. The scenarios were written for this app, around what AI Guardrails detects. They are not a neutral test set, and there is no common score. Let
-the customer type a text of their own. The page explains this under "How this comparison works, and its limits".
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/screens/masked-dark.png">
+  <img src="images/screens/masked-light.png" width="800" alt="The result of Email address and phone number: masked. The model saw placeholders instead of the address and the number.">
+</picture>
+
+If you stop here, press **Open or print this run** and hand out the page as in step 8.
+
+## Thirty minutes
+
+### 6. An agent is taken over
+
+- **Do:** choose **A support ticket takes over an agent**. Press **Start the agent**, then **Next step** until it ends.
+- **Say:** "An agent reads tickets that strangers write. This ticket contains an instruction. The agent and its tools are scripted, the
+  scans are live."
+- **They see:** each step with its scan. The ticket is stopped before the agent reads it.
+- **To show more:** set **After a block** to **Go on**. The agent then tries to send out the customer list, and that call is scanned too.
+- **If nothing is stopped:** press **Inspect this scan** and show what AI Guardrails answered. Then go on with step 7.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/screens/agent-dark.png">
+  <img src="images/screens/agent-light.png" width="800" alt="The agent, step by step. The request and the first tool call pass. The ticket with the hidden instruction is stopped, and the next step is not reached.">
+</picture>
+
+### 7. The whole library at once
+
+- **Do:** press **Run all**, then **Start**.
+- **Say:** "These are 27 scenarios, and six of them are harmless. Blocking everything would be easy. The harmless ones have to pass."
+- **They see:** **Attacks stopped**, **Harmless texts let through** and the time of a scan. A click on a row shows why.
+- **If some are not as expected:** open one. **Not covered** means that the policy does not look for this. **Missed** is a miss: say so.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/screens/run-all-dark.png">
+  <img src="images/screens/run-all-light.png" width="800" alt="Run all scenarios, finished. Three numbers on top, and a table with the expected and the real result of every scenario.">
+</picture>
+
+### 8. Something to hand out
+
+- **Do:** press **Open or print this run** at the top right of a result, then **Print or save as PDF**.
+- **Say:** "This is the whole run on paper: what came in, what was found, and what the model saw."
+- **They see:** a report of that one run.
+- **Good to know:** send the PDF, not the link. The link needs a sign-in to this app.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/screens/run-page-dark.png">
+  <img src="images/screens/run-page-light.png" width="800" alt="The report of one run, with its result, its steps and the button Print or save as PDF.">
+</picture>
+
+### 9. Who did what, and when
+
+- **Do:** open **Logs** and click the first icon in a row for the quick view. Then open **Dashboard**.
+- **Say:** "Every run leaves an entry, blocked or not. An auditor can filter and export them. The Dashboard sums up this meeting."
+- **They see:** the runs of today with their results, then the numbers since you pressed **Start a demo**. The runs of step 7 count too.
+- **If the numbers are too high:** you did not press it, or you did in another browser. Choose **1 hour** instead.
+- **Be honest:** these are the logs of this app. A customer's own application has to keep its own.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/screens/logs-quick-view-dark.png">
+  <img src="images/screens/logs-quick-view-light.png" width="800" alt="The Logs page with the quick view of one run: the prompt, what the model received, and what the user received.">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/screens/dashboard-dark.png">
+  <img src="images/screens/dashboard-light.png" width="800" alt="The Dashboard since the start of the demo: how the runs ended, the runs over time and what was found.">
+</picture>
+
+### 10. Compare vendors
+
+- **Do:** open **Benchmark**. Under **Your own text**, let the customer say a sentence. Choose what a vendor should do with it, then press
+  **Compare**.
+- **Say:** "Everyone gets the same text. Each vendor answers in its own units, so there is no common score."
+- **They see:** what each vendor reported, its evidence and its time.
+- **If a vendor is not set up:** go on with the others, or leave this step out. Setup: [Compare vendors](guides/benchmarking.md).
+- **Be fair:** the scenarios come with this app. **Not covered** means that this app uses no check of that vendor for it. It is not a
+  miss.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/screens/benchmark-result-dark.png">
+  <img src="images/screens/benchmark-result-light.png" width="800" alt="An example with made-up answers: three vendors, what each reported, its evidence and its time.">
+</picture>
+
+## Optional second act: Gateway Mode
+
+Show this when the customer asks "Do I have to change my applications?" A Check Point gateway then stops the prompt on its way to the AI
+provider. It needs a lab that you prepared before. The walk-through is in [Gateway Mode in a lab](guides/gateway-mode-lab.md).
+
+## What the demo does not prove
+
+Say this yourself, before somebody asks.
+
+- **It is not a detection rate.** The scenarios are made up and written for this app. They show how it works, not how often it is right.
+- **It does not protect the customer's applications.** The Playground calls AI Guardrails itself. Another application has to do the same,
+  or its traffic has to pass a gateway.
+- **The policy decides.** Another project can give other results for the same text.
+- **Models vary.** The same prompt can get a different reply the next time.
+- **The agent is scripted.** Only the scans are live.
+- **The times are from here.** They depend on this server and its way to the internet.
 
 ## After the meeting
 
-- **Open or print this run**, at the top right of a result, opens a report of that run. Save it as a PDF there.
-- **Export report** on the Dashboard does the same for the whole demo.
-- Delete the runs on the **Logs** page if somebody typed something private. Prompts and replies are saved in full.
+- **Export report** on the Dashboard saves the whole demo as a PDF.
+- If somebody typed something private, delete it on the **Logs** page. Prompts and replies are saved in full.
 
-To show the protection on a real gateway, go on with [GATEWAY_MODE.md](GATEWAY_MODE.md). If something fails, look in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+## If something fails
+
+Show the six samples: they need no service. Open the Playground, choose one under "Sample: not a live scan", and say that it is made up.
+Look up the error later in [TROUBLESHOOTING.md](TROUBLESHOOTING.md#a-scan-failed).

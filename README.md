@@ -75,9 +75,9 @@ Press **Compare**, and the same prompt runs twice: once without AI Guardrails, a
 
 <table>
   <tr>
-    <td width="33%" valign="top"><a href="docs/DEMO.md"><img src="docs/readme/task-demo.svg" width="48" alt=""><br><b>Give a demo</b></a><br>Ten minutes, step by step, with words to say.</td>
-    <td width="33%" valign="top"><a href="docs/CONFIGURATION.md#models"><img src="docs/readme/task-keys.svg" width="48" alt=""><br><b>Add a model or a key</b></a><br>OpenAI, Azure OpenAI, Gemini, Claude or Ollama.</td>
-    <td width="33%" valign="top"><a href="docs/DEMO.md#compare-vendors"><img src="docs/readme/task-compare.svg" width="48" alt=""><br><b>Compare vendors</b></a><br>The same text for up to three vendors.</td>
+    <td width="33%" valign="top"><a href="docs/DEMO.md"><img src="docs/readme/task-demo.svg" width="48" alt=""><br><b>Give a demo</b></a><br>Ten or thirty minutes, with words to say.</td>
+    <td width="33%" valign="top"><a href="docs/guides/settings-and-models.md"><img src="docs/readme/task-keys.svg" width="48" alt=""><br><b>Add a model or a key</b></a><br>OpenAI, Azure OpenAI, Gemini, Claude or Ollama.</td>
+    <td width="33%" valign="top"><a href="docs/guides/benchmarking.md"><img src="docs/readme/task-compare.svg" width="48" alt=""><br><b>Compare vendors</b></a><br>The same text for up to three vendors.</td>
   </tr>
   <tr>
     <td valign="top"><a href="docs/GATEWAY_MODE.md"><img src="docs/readme/task-gateway.svg" width="48" alt=""><br><b>Protect an agent with Gateway Mode</b></a><br>A Check Point gateway stops the prompt.</td>
@@ -134,11 +134,12 @@ a scenario or a model provider.
 | Document | Read it to |
 |---|---|
 | [DEMO.md](docs/DEMO.md) | prepare and give a demo |
+| [Settings and models](docs/guides/settings-and-models.md), [The Playground](docs/guides/playground.md), [Logs and Dashboard](docs/guides/logs-and-dashboard.md), [Compare vendors](docs/guides/benchmarking.md) | learn one page of the app |
 | [CONFIGURATION.md](docs/CONFIGURATION.md) | look up a setting |
 | [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | understand an error |
 | [DEPLOYMENT.md](docs/DEPLOYMENT.md) | run it on a server, update it, back it up |
 | [MOVE_DATA.md](docs/MOVE_DATA.md) | bring the data of an older installation along |
-| [GATEWAY_MODE.md](docs/GATEWAY_MODE.md), [GATEWAY_CLI.md](docs/GATEWAY_CLI.md) | show the protection on a gateway, in the browser or in a terminal |
+| [GATEWAY_MODE.md](docs/GATEWAY_MODE.md), [GATEWAY_CLI.md](docs/GATEWAY_CLI.md), [Gateway Mode in a lab](docs/guides/gateway-mode-lab.md) | show the protection on a gateway, in the browser or in a terminal |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md), [CONTRIBUTING.md](CONTRIBUTING.md) | understand and change the code |
 | [SECURITY.md](SECURITY.md) | report a weakness, or check what is protected |
 | [CHANGELOG.md](CHANGELOG.md) | see what is new, before you update |
