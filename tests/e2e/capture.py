@@ -56,6 +56,15 @@ def _open_call(page, app):
     page.wait_for_selector(".opblock-body")
 
 
+def _benchmark_library(page, app):
+    page.click("#tab-library")
+
+
+def _benchmark_models(page, app):
+    page.click("#open-models")
+    page.wait_for_selector(".models__item")
+
+
 # name: (path, signed in, what to do before the picture, what to do after it)
 VIEWS = {
     "login": ("/login", False, None, None),
@@ -70,6 +79,8 @@ VIEWS = {
     "playground": ("/", True, None, None),
     "gateway": ("/gateway/", True, None, None),
     "benchmarking": ("/benchmarking", True, None, None),
+    "benchmarking-library": ("/benchmarking", True, _benchmark_library, None),
+    "benchmarking-models": ("/benchmarking", True, _benchmark_models, None),
     "dashboard": ("/dashboard", True, None, None),
     "logs": ("/logs", True, None, None),
 }
