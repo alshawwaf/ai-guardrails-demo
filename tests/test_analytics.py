@@ -147,7 +147,8 @@ def test_only_the_runs_of_one_demo(add, numbers):
 
 
 @pytest.mark.parametrize("age, step, most", [
-    (timedelta(minutes=59), 60, 61), (timedelta(hours=2), 300, 26), (timedelta(hours=11), 900, 46),
+    (timedelta(minutes=14), 60, 16), (timedelta(minutes=59), 300, 13),
+    (timedelta(hours=2), 300, 26), (timedelta(hours=11), 900, 46),
     (timedelta(hours=47), 3600, 49), (timedelta(days=29), 86400, 31)])
 def test_a_longer_time_has_longer_intervals(numbers, age, step, most):
     data = numbers(since=(datetime.now(timezone.utc) - age).isoformat())

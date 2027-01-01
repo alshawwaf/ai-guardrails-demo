@@ -3,7 +3,7 @@
 
 import { providerLabel } from "../../domain/providers.js";
 import { detectorInfo } from "../../domain/detectors.js";
-import { KIND_IDS, kindLabel } from "../../domain/runs.js";
+import { KIND_IDS, formatWhen, kindLabel } from "../../domain/runs.js";
 import { VERDICT_IDS, verdictInfo } from "../../domain/verdicts.js";
 
 export const RESULT_IDS = [...VERDICT_IDS, "unknown"];
@@ -14,12 +14,17 @@ const TEXTS = ["q", "provider", "model", "attack_vector"];
 const LONGEST_TEXT = 200; // the server refuses more
 
 export const NO_FILTERS = Object.freeze({
-  q: "", verdict: [], kind: [], provider: "", model: "", attack_vector: "", range: "", start_date: "", end_date: "",
+  q: "", verdict: [], kind: [], provider: "", model: "", attack_vector: "", range: "", since: "", start_date: "", end_date: "",
 });
 const DEFAULTS = Object.freeze({ ...NO_FILTERS, sort: "-time", page: 1, per_page: PAGE_SIZES[0] });
 
 const isDay = (text) => /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(Date.parse(text))
   && new Date(text).toISOString().startsWith(text); // 2026-02-31 is not a day
+/** A moment as the API takes it, without milliseconds. "" for anything else. */
+export function readMoment(text) {
+  const time = /^\d{4}-\d{2}-\d{2}T/.test(text) ? Date.parse(text) : NaN;
+  return Number.isNaN(time) ? "" : `${new Date(time).toISOString().slice(0, 19)}Z`;
+}
 const oneOf = (values, allowed) => allowed.filter((value) => values.includes(value));
 
 /** The query of an address. Values that do not exist are dropped, as if they were not there. */
@@ -32,6 +37,7 @@ export function readQuery(search) {
   query.verdict = oneOf(get("verdict").split(","), RESULT_IDS);
   query.kind = oneOf(get("kind").split(","), KIND_IDS);
   if (Object.hasOwn(TIME_SPANS, get("range"))) query.range = get("range");
+  else if (readMoment(get("since"))) query.since = readMoment(get("since")); // one demo, from the Dashboard
   else for (const name of ["start_date", "end_date"]) if (isDay(get(name))) query[name] = get(name);
   if (SORT_KEYS.includes(get("sort").replace(/^-/, ""))) query.sort = get("sort");
   if (/^[1-9]\d{0,6}$/.test(get("page"))) query.page = Number(get("page"));
@@ -61,6 +67,10 @@ function startOfDay(day, plusDays = 0) {
 export function filterParams(query) {
   const params = {};
   for (const name of Object.keys(NO_FILTERS)) if (!isDefault(name, query[name])) params[name] = String(query[name]);
+  if (query.since) {
+    params.start_date = query.since;
+    delete params.since;
+  }
   if (query.start_date) params.start_date = startOfDay(query.start_date);
   if (query.end_date) params.end_date = startOfDay(query.end_date, 1);
   return params;
@@ -80,6 +90,7 @@ export function describeFilters(query) {
     query.provider && `Provider: ${providerLabel(query.provider)}`,
     query.model && `Model: ${query.model}`,
     query.attack_vector && `Detector: ${detectorInfo(query.attack_vector).label}`,
+    query.since && `Time: since ${formatWhen(query.since)}`,
     (query.range || days) && `Time: ${query.range ? TIME_SPANS[query.range].toLowerCase() : days}`,
   ].filter(Boolean);
 }

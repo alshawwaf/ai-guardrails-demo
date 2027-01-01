@@ -5,12 +5,13 @@ import { append, el, qs, uniqueId } from "../../core/dom.js";
 import { formatCount } from "../../core/format.js";
 import { detectorInfo } from "../../domain/detectors.js";
 import { providerLabel } from "../../domain/providers.js";
-import { KIND_IDS, kindLabel } from "../../domain/runs.js";
+import { KIND_IDS, formatWhen, kindLabel } from "../../domain/runs.js";
 import { verdictInfo } from "../../domain/verdicts.js";
 import { NO_FILTERS, RESULT_IDS, TIME_SPANS, isFiltered } from "./query.js";
 
 const TYPING_PAUSE = 300;
 const DAYS = "days"; // the choice in the time menu that shows the two date fields
+const SINCE = "since"; // the one that a link of the Dashboard adds
 
 const localDay = (date = new Date()) => [date.getFullYear(), date.getMonth() + 1, date.getDate()]
   .map((part) => String(part).padStart(2, "0")).join("-");
@@ -36,8 +37,8 @@ export function valueChoices(values, chosen, label = (value) => value) {
 export function createFilterBar({ onChange }) {
   const search = el("input", { class: "input", type: "search", id: uniqueId("logs"), maxlength: 200, placeholder: "Prompt, error, model or run ID", autocomplete: "off", spellcheck: "false" });
   const time = menu("Time", "range", (value) => onChange(value === DAYS
-    ? { range: "", start_date: localDay(), end_date: localDay() }
-    : { range: value, start_date: "", end_date: "" }));
+    ? { range: "", since: "", start_date: localDay(), end_date: localDay() }
+    : { range: value, since: "", start_date: "", end_date: "" }));
   const kind = menu("Source", "kind", (value) => onChange({ kind: value ? value.split(",") : [] }));
   const provider = menu("Provider", "provider", (value) => onChange({ provider: value }));
   const model = menu("Model", "model", (value) => onChange({ model: value }));
@@ -82,7 +83,9 @@ export function createFilterBar({ onChange }) {
         search.value = sent = query.q;
       }
       const hasDays = Boolean(query.start_date || query.end_date);
-      time.set([...Object.entries(TIME_SPANS), [DAYS, "Choose days"]], hasDays ? DAYS : query.range, "Any time");
+      const since = query.since ? [[SINCE, `Since ${formatWhen(query.since)}`]] : [];
+      time.set([...since, ...Object.entries(TIME_SPANS), [DAYS, "Choose days"]],
+        hasDays ? DAYS : query.since ? SINCE : query.range, "Any time");
       kind.set(kindChoices(values.kinds, query.kind.join()), query.kind.join(), "All");
       provider.set(valueChoices(values.providers, query.provider, providerLabel), query.provider, "All");
       model.set(valueChoices(values.models, query.model), query.model, "All");
@@ -90,7 +93,7 @@ export function createFilterBar({ onChange }) {
       days.hidden = !hasDays;
       from.input.value = query.start_date;
       to.input.value = query.end_date;
-      const inMenus = ["range", "start_date", "provider", "model", "attack_vector"].filter((name) => query[name]).length + (query.kind.length ? 1 : 0);
+      const inMenus = ["range", "since", "start_date", "provider", "model", "attack_vector"].filter((name) => query[name]).length + (query.kind.length ? 1 : 0);
       more.replaceChildren(inMenus ? `Filters (${inMenus})` : "Filters", icon("chevron"));
       clear.hidden = !isFiltered(query);
       results.hidden = !counts;

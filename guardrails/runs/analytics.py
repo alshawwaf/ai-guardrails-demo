@@ -26,7 +26,7 @@ LONGEST_PERIOD = max(TIME_SPANS.values())
 # For a period of at most so long: the length of one interval of the timeline, and its label.
 # An interval is a whole part of a day, so every day starts a new one.
 INTERVALS = (
-    (timedelta(hours=1), timedelta(minutes=1), "%H:%M"),
+    (timedelta(minutes=15), timedelta(minutes=1), "%H:%M"),
     (timedelta(hours=3), timedelta(minutes=5), "%H:%M"),
     (timedelta(hours=12), timedelta(minutes=15), "%H:%M"),
     (timedelta(hours=48), timedelta(hours=1), "%Y-%m-%d %H"),

@@ -39,6 +39,16 @@ test("days are sent as moments of this time zone, the last day included", () => 
   assert.deepEqual(listParams(readQuery("?page=2")), { sort: "-time", page: 2, per_page: 20 });
 });
 
+test("the runs of one demo: a moment in the address is the start", () => {
+  const query = readQuery("?since=2026-03-02T10:00:00%2B02:00&start_date=2026-03-01");
+  assert.equal(writeQuery(query), "?since=2026-03-02T08%3A00%3A00Z");
+  assert.deepEqual(filterParams(query), { start_date: "2026-03-02T08:00:00Z" });
+  assert.match(describeFilters(query)[0], /^Time: since 2 Mar/);
+  assert.equal(isFiltered(query), true);
+  assert.equal(writeQuery(readQuery("?since=yesterday")), "");
+  assert.equal(writeQuery(readQuery("?since=2026-13-45T99")), "");
+});
+
 test("the filters in words", () => {
   assert.deepEqual(describeFilters(readQuery("?verdict=scan_error,unknown&kind=gateway&range=7d&attack_vector=credit_card")),
     ["Result: Scan failed, Unknown result", "Source: Gateway Mode", "Detector: PII: credit card", "Time: last 7 days"]);

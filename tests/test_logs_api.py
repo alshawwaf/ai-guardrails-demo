@@ -190,9 +190,10 @@ def test_analytics_timeline_buckets(app, signed_in, range_name, key_format):
     now = datetime.now()
     add_run(app, "run", now, flagged=True)
     data = signed_in.get("/api/analytics?range=" + range_name).get_json()
-    assert data["timeline"] == {now.strftime(key_format): 1}
+    interval = now if range_name == "7d" else now - timedelta(minutes=now.minute % 5)
+    assert data["timeline"] == {interval.strftime(key_format): 1}
     points = data["timeline_points"]
-    assert len(points) == {"1h": 61, "7d": 8}[range_name]  # the first interval is a part of one
+    assert len(points) == {"1h": 13, "7d": 8}[range_name]  # the first interval is a part of one
     assert [p["start"] for p in points] == sorted(p["start"] for p in points)
     assert sum(p["blocked"] for p in points) == 1 and points[0]["runs"] == 0
 
