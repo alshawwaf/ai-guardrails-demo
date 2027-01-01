@@ -68,6 +68,7 @@ data out of the running old container. Once a deploy has replaced that container
 | You deployed before step 4, and the old container still runs | Go to step 3 now. |
 | You deployed before step 4 with Dokploy, and the old container is gone | The data went with the old folder. Only a backup of your own can bring it back. |
 | You deployed before step 4 on a host that you update yourself | The data is still in the folder `instance`. Do not delete it, and follow [the next section](#you-updated-first-and-the-folder-instance-is-still-there). |
+| The deploy stops with `has active endpoints`, and the app is down | The old Redis containers still use the network. Remove them with `docker rm -f` and their names (`docker ps` lists them), then deploy again. Your data is safe in the volumes. |
 | You want to go back to the old version | Get the old code. In its `docker-compose.yml`, replace `latest` in the line `image:` of `web` with the full id of that commit; otherwise it fetches the new image, which does not run with the old code. The old version does not read the volumes: with Dokploy it starts empty, elsewhere it uses the folder `instance` again. |
 
 ## You updated first, and the folder instance is still there
