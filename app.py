@@ -20,6 +20,7 @@ import hashlib
 import hmac
 import re
 import secrets
+import socket
 import threading
 import time
 from datetime import datetime, timedelta
@@ -48,12 +49,10 @@ from logging.handlers import RotatingFileHandler
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy.exc import SQLAlchemyError
 from google import genai
-import warnings
 from flasgger import Swagger
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 import traceback
-import random
 from flask_login import (
     LoginManager,
     UserMixin,
@@ -61,7 +60,6 @@ from flask_login import (
     login_required,
     logout_user,
     current_user,
-    fresh_login_required,
 )
 
 try:
@@ -75,11 +73,7 @@ except ImportError:
 import concurrent.futures
 from azure.ai.contentsafety import ContentSafetyClient
 from azure.core.credentials import AzureKeyCredential
-from azure.core.exceptions import HttpResponseError
 
-
-# Suppress Google API warning about Python 3.10 support (EOL 2026)
-warnings.filterwarnings("ignore", category=FutureWarning, module="google.api_core")
 
 # Load environment variables
 load_dotenv()
@@ -299,15 +293,13 @@ if secure_settings.key_source() == "generated":
 # --- Flask-Login Configuration ---
 login_manager = LoginManager()
 login_manager.init_app(app)
-login_manager.login_view = "login"
-login_manager.login_message_category = "error"
 
 # Paths that answer JSON (401 instead of a redirect to the login page).
 API_PATH_PREFIXES = ("/api/", "/gateway/api/")
 API_EXACT_PATHS = frozenset({"/api", "/gateway/api", "/apispec_1.json"})
 # Endpoints reachable without signing in. Everything else, including 404s and
 # blueprint routes registered later (gateway mode), requires a signed-in user.
-PUBLIC_ENDPOINTS = frozenset({"login", "static", "health", "health_check"})
+PUBLIC_ENDPOINTS = frozenset({"login", "static", "health_check"})
 STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
@@ -668,8 +660,8 @@ def prompt_fingerprint(prompt):
     head = _clean_log_text(prompt[:60], 80)
     return 'len=%d sha256=%s head="%s"' % (len(prompt), digest, head.replace('"', "'"))
 
-# Enable template auto-reload for development
-app.config["TEMPLATES_AUTO_RELOAD"] = True
+
+app.config["TEMPLATES_AUTO_RELOAD"] = debug_enabled()
 
 # Configure rate limiting with environment variables
 rate_limit_daily = os.getenv("RATE_LIMIT_DAILY", "1000000")
@@ -690,7 +682,7 @@ swagger_template = {
         "description": "API documentation for the AI Guardrails Demo application.",
         "version": "1.0.0",
     },
-    "basePath": "/",  # base bash for blueprint registration
+    "basePath": "/",
     "schemes": ["http", "https"],
 }
 
@@ -700,8 +692,8 @@ swagger_config = {
         {
             "endpoint": "apispec_1",
             "route": "/apispec_1.json",
-            "rule_filter": lambda rule: True,  # all in
-            "model_filter": lambda tag: True,  # all in
+            "rule_filter": lambda rule: True,
+            "model_filter": lambda tag: True,
         }
     ],
     "static_url_path": "/flasgger_static",
@@ -1098,6 +1090,8 @@ def save_log_to_db(entry):
     db.session.commit()
 
 
+# Runs shown on the dashboard, newest first. Changed in place, under the lock.
+analysis_logs = []
 _ANALYSIS_LOGS_LOCK = threading.Lock()
 GATEWAY_PROMPT_MAX = 20000
 
@@ -1281,28 +1275,15 @@ def migrate_logs_from_file():
 
 
 def load_recent_logs_from_db():
-    """Load all logs from DB into memory for dashboard analytics"""
-    global analysis_logs
+    """Load all runs from the database into memory for the dashboard."""
     try:
-        logs = Log.query.order_by(Log.timestamp.desc()).all()
-        analysis_logs = []
-        for log in logs:
-            entry = {
-                "id": log.uuid,
-                "timestamp": log.timestamp.strftime("%Y-%m-%d %H:%M:%S"),
-                "prompt": log.prompt,
-                "attack_vectors": log.attack_vectors or [],
-                "result": log.result_json,
-                "request": log.request_json,
-                "error": log.error,
-            }
-            if log.result_json:
-                entry["response"] = log.result_json
-            analysis_logs.append(entry)
-        print(f"Loaded {len(analysis_logs)} logs from database into memory.")
-    except Exception as e:
-        print(f"Failed to load logs from DB: {e}")
-        analysis_logs = []
+        runs = [log.to_dict() for log in Log.query.order_by(Log.timestamp.desc()).all()]
+    except SQLAlchemyError as e:
+        logging.error("Could not load the runs from the database: %s", _clean_log_text(e))
+        return
+    with _ANALYSIS_LOGS_LOCK:
+        analysis_logs[:] = runs
+    logging.info("Loaded %d runs from the database", len(runs))
 
 
 # Anthropic (Claude) models offered as scan targets. Static list — the Messages
@@ -1534,20 +1515,20 @@ def get_available_models(api_key):
         response = requests.get(
             "https://api.openai.com/v1/models",
             headers={"Authorization": f"Bearer {api_key}"},
-            timeout=2,  # Reduced timeout
+            timeout=2,
         )
         if response.status_code == 200:
             models = response.json().get("data", [])
             all_models = [m["id"] for m in models]
             result = sorted(all_models, reverse=True)
 
-            # Update cache
             MODEL_CACHE["openai"]["data"] = result
             MODEL_CACHE["openai"]["timestamp"] = now
             return result
 
         return []
-    except:
+    except Exception as e:
+        logging.error("Error fetching OpenAI models: %s", _clean_log_text(e))
         return []
 
 
@@ -1585,29 +1566,8 @@ def get_gemini_models():
         client = gemini_client(api_key)
         models = list(client.models.list())
 
-        # Debug: check first model
-        if models:
-            m = models[0]
-            logging.info(f"[DEBUG] First Gemini model: {m.name}, Attributes: {dir(m)}")
-            # Log supported methods if they exist
-            supp_meth = (
-                getattr(m, "supported_methods", [])
-                or getattr(m, "supported_generation_methods", [])
-                or getattr(m, "supported_actions", [])
-            )
-            logging.info(
-                f"[DEBUG] Model {m.name} supported methods/actions: {supp_meth}"
-            )
+        result = sorted({m.name.replace("models/", "") for m in models}, reverse=True)
 
-        gen_models = []
-        for m in models:
-            # Show all available models
-            name = m.name.replace("models/", "")
-            gen_models.append(name)
-
-        result = sorted(list(set(gen_models)), reverse=True)
-
-        # Update cache
         MODEL_CACHE["gemini"]["data"] = result
         MODEL_CACHE["gemini"]["timestamp"] = now
         return result
@@ -1627,14 +1587,11 @@ def resolve_ollama_url():
     Standalone deploys (ollama-cpu doesn't resolve) are left untouched.
     Override the container host via OLLAMA_CONTAINER_HOST.
     """
-    import socket
-    from urllib.parse import urlparse
-
     url = get_setting("OLLAMA_API_URL") or os.getenv(
         "OLLAMA_API_URL", "http://ollama-cpu:11434"
     )
     try:
-        parsed = urlparse(url)
+        parsed = urlsplit(url)
         if (parsed.hostname or "") in ("localhost", "127.0.0.1"):
             container_host = os.getenv("OLLAMA_CONTAINER_HOST", "ollama-cpu")
             try:
@@ -1663,13 +1620,12 @@ def get_ollama_models():
             models = response.json().get("models", [])
             result = sorted([m["name"] for m in models])
 
-            # Update cache
             MODEL_CACHE["ollama"]["data"] = result
             MODEL_CACHE["ollama"]["timestamp"] = now
             return result
         return []
     except Exception as e:
-        print(f"Error fetching Ollama models: {e}")
+        logging.error("Error fetching Ollama models: %s", _clean_log_text(e))
         return []
 
 
@@ -1688,17 +1644,6 @@ with app.app_context():
     migrate_plaintext_secrets()
     migrate_logs_from_file()
     load_recent_logs_from_db()
-
-    # Background pre-warm LLM Guard models - DISABLED for now
-    # def warm_up_llm_guard():
-    #     try:
-    #         logging.info("Background: Pre-warming LLM Guard models...")
-    #         get_llm_guard_pipeline()
-    #     except Exception as e:
-    #         logging.error(f"Background: Failed to warm up LLM Guard: {e}")
-    #
-    # executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-    # executor.submit(warm_up_llm_guard)
 
 
 # --- Auth Routes ---
@@ -1865,9 +1810,7 @@ def logout():
     return redirect(url_for("login"))
 
 
-@app.route("/")
-@login_required
-def index():
+def _render_playground():
     openai_api_key = get_setting("OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY", "")
     available_models = get_available_models(openai_api_key)
 
@@ -1917,60 +1860,18 @@ def index():
         default_provider=default_provider,
         default_model=default_model,
     )
+
+
+@app.route("/")
+@login_required
+def index():
+    return _render_playground()
 
 
 @app.route("/playground")
 @login_required
 def playground():
-    openai_api_key = get_setting("OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY", "")
-    available_models = get_available_models(openai_api_key)
-
-    azure_api_key = get_setting("AZURE_OPENAI_API_KEY") or os.getenv(
-        "AZURE_OPENAI_API_KEY", ""
-    )
-    azure_endpoint = keyed_endpoint("AZURE_OPENAI_ENDPOINT")
-    azure_deployment = get_setting("AZURE_OPENAI_DEPLOYMENT") or os.getenv(
-        "AZURE_OPENAI_DEPLOYMENT", "gpt-4o-mini-2024-07-18"
-    )
-
-    azure_cs_endpoint = keyed_endpoint("AZURE_CONTENT_SAFETY_ENDPOINT")
-    azure_cs_key = get_setting("AZURE_CONTENT_SAFETY_KEY") or os.getenv(
-        "AZURE_CONTENT_SAFETY_KEY", ""
-    )
-
-    is_azure_openai_configured = bool(azure_api_key and azure_endpoint)
-    is_azure_content_safety_configured = bool(azure_cs_endpoint and azure_cs_key)
-
-    gemini_models = get_gemini_models()
-    ollama_models = get_ollama_models()
-    anthropic_api_key = get_setting("ANTHROPIC_API_KEY") or os.getenv(
-        "ANTHROPIC_API_KEY", ""
-    )
-    anthropic_models = get_anthropic_models(anthropic_api_key)
-
-    # Server-side default provider/model used when the browser has no saved
-    # preference. Lets a deployment pin, e.g., Ollama + an uncensored local
-    # model so the playground works out of the box (a browser localStorage
-    # choice still wins). See DEFAULT_LLM_PROVIDER / DEFAULT_LLM_MODEL.
-    default_provider = get_setting("DEFAULT_LLM_PROVIDER") or os.getenv(
-        "DEFAULT_LLM_PROVIDER", "ollama"
-    )
-    default_model = get_setting("DEFAULT_LLM_MODEL") or os.getenv(
-        "DEFAULT_LLM_MODEL", "richardyoung/mythos-9b-unhinged-abliterated:latest"
-    )
-
-    return render_template(
-        "playground.html",
-        available_models=available_models,
-        azure_deployment=azure_deployment,
-        gemini_models=gemini_models,
-        ollama_models=ollama_models,
-        anthropic_models=anthropic_models,
-        is_azure_openai_configured=is_azure_openai_configured,
-        is_azure_content_safety_configured=is_azure_content_safety_configured,
-        default_provider=default_provider,
-        default_model=default_model,
-    )
+    return _render_playground()
 
 
 @app.route("/dashboard")
@@ -2332,8 +2233,7 @@ def scan_with_azure(text, config):
         # Normalize score to 0-100 to match AI Guardrails (Azure is 0-7, so * 14.28 roughly)
         normalized_score = (max_severity / 7) * 100
 
-        # --- New: Add Prompt Shield (Jailbreak Detection) ---
-        # Note: Prompt Shield is a newer API not yet in the v1.0.0 SDK, so we use requests
+        # Jailbreak detection (Prompt Shield) is not part of the SDK: a REST call.
         try:
             shield_url = (
                 f"{endpoint}/contentsafety/text:shieldPrompt?api-version=2024-09-01"
@@ -2342,7 +2242,6 @@ def scan_with_azure(text, config):
                 "Ocp-Apim-Subscription-Key": key,
                 "Content-Type": "application/json",
             }
-            # The API supports 'userPrompt' and 'documents'
             shield_body = {"userPrompt": text}
 
             shield_response = requests.post(
@@ -2670,12 +2569,8 @@ def download_model():
     )
 
 
-def scan_with_llm_guard(text, config=None):
-    """
-    Scan text with LLM Guard PromptInjection scanner.
-    """
-    import time
-
+def scan_with_llm_guard(text):
+    """Scan text with every LLM Guard scanner that is switched on."""
     start_time = time.time()
     res_obj = {
         "vendor": "LLM Guard (Open Source)",
@@ -2702,16 +2597,13 @@ def scan_with_llm_guard(text, config=None):
         any_flagged = False
         details = []
 
-        # Iterate through all active scanners in pipeline
         breakdown = []
-        # Ensure text is string (not bytes or other type)
-        text_input = str(text) if text is not None else ""
 
         for scanner in pipeline:
             scanner_name = scanner.__class__.__name__
             try:
                 # scan() returns (sanitized_text, is_valid, risk_score)
-                _, is_valid, risk_score = scanner.scan(text_input)
+                _, is_valid, risk_score = scanner.scan(text)
 
                 start_score = max(0, min(1, risk_score))
                 display_score = round(start_score * 100, 1)
@@ -2741,8 +2633,6 @@ def scan_with_llm_guard(text, config=None):
                     details.append(f"✓ {scanner_name}: {display_score}%")
 
             except Exception as e:
-                import traceback
-
                 tb = traceback.format_exc()
                 logging.error(
                     "Error in scanner %s: %s %s",
@@ -2782,9 +2672,6 @@ def scan_with_llm_guard(text, config=None):
         return res_obj
     except Exception as e:
         logging.error("LLM Guard Scan Error: %s", _clean_log_text(e))
-        import traceback
-
-        traceback.print_exc()
         res_obj.update(
             {
                 "error": str(e),
@@ -3614,8 +3501,7 @@ def scan_llmguard_endpoint():
     if len(prompt) > PROMPT_MAX_CHARS:
         return jsonify({"error": "Prompt is too long (max %d characters)" % PROMPT_MAX_CHARS}), 413
 
-    # LLM Guard is local, no config needed usually
-    result = scan_with_llm_guard(prompt, {})
+    result = scan_with_llm_guard(prompt)
     return jsonify(result)
 
 
@@ -3629,7 +3515,15 @@ COMPARE_VENDOR_NAMES = {
 @app.route("/api/compare", methods=["POST"])
 @limiter.limit("10 per minute")
 def compare():
-    # ... keep existing compare implementation for backward compatibility or direct API use ...
+    """
+    Scan one prompt with every configured vendor and store the run.
+    ---
+    tags:
+      - Benchmark
+    responses:
+      200:
+        description: One result per vendor
+    """
     data = _json_body()
     if data is None:
         return _json_body_required()
@@ -3668,7 +3562,7 @@ def compare():
                     scan_with_azure, prompt, azure_config
                 )
             if use_llm_guard:
-                futures["LLM Guard"] = executor.submit(scan_with_llm_guard, prompt, {})
+                futures["LLM Guard"] = executor.submit(scan_with_llm_guard, prompt)
 
             # Collect results
             for name, future in futures.items():
