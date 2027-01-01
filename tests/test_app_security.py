@@ -24,10 +24,24 @@ import requests
 from flask import Flask
 from werkzeug.security import generate_password_hash
 
+import secure_settings
+from guardrails.config import (
+    MIN_SECRET_KEY_LENGTH,
+    debug_enabled,
+    instance_dir,
+    resolve_secret_key,
+    secret_key_problem,
+)
 from guardrails.guard_client import guard_api_url
 from guardrails.providers.ollama import ollama_timeout_seconds
+from guardrails.runs.export import csv_safe_cell
 from guardrails.scanners.azure_content_safety import scan_with_azure
-from guardrails.textsafe import clean_log_text
+from guardrails.security.auth import admin_login_config, password_matches
+from guardrails.security.gate import is_api_path
+from guardrails.security.headers import CHARTJS_CDN_URL, chartjs_vendored
+from guardrails.security.origin import configure_cors, origin_is_same, parse_cors_origins
+from guardrails.security.proxy import apply_proxy_fix
+from guardrails.textsafe import clean_log_text, prompt_fingerprint
 
 PUBLIC_ENDPOINTS = {"login", "static", "health", "health_check"}
 SECRET_FIELDS = {
@@ -123,7 +137,7 @@ def test_every_route_requires_login(app_module, client):
         for method in sorted(rule.methods - {"HEAD", "OPTIONS"}):
             response = client.open(path, method=method)
             checked += 1
-            if app_module.is_api_path(path):
+            if is_api_path(path):
                 assert response.status_code == 401, (method, path, response.status_code)
                 assert response.get_json() == {"error": "Sign in required"}, (method, path)
             else:
@@ -280,8 +294,8 @@ def test_secret_key_from_env_used(app_module):
 
 @pytest.mark.parametrize("env_value", [None, "", "dev_secret_key", "change_this_to_a_random_secret_string",
                                        "set-me"])
-def test_placeholder_secret_key_replaced_by_file(app_module, tmp_path, env_value):
-    key, source = app_module.resolve_secret_key(env_value, str(tmp_path))
+def test_placeholder_secret_key_replaced_by_file(tmp_path, env_value):
+    key, source = resolve_secret_key(env_value, str(tmp_path))
     assert source == "generated"
     assert re.fullmatch(r"[0-9a-f]{64}", key)
     path = tmp_path / ".flask_secret"
@@ -289,7 +303,7 @@ def test_placeholder_secret_key_replaced_by_file(app_module, tmp_path, env_value
     if os.name == "posix":
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
     # A second worker reads the same key.
-    again, source2 = app_module.resolve_secret_key(env_value, str(tmp_path))
+    again, source2 = resolve_secret_key(env_value, str(tmp_path))
     assert (again, source2) == (key, "file")
 
 
@@ -308,11 +322,11 @@ def test_cookie_flags(app_module, client, admin_credentials):
 
 def test_debug_off_by_default(app_module, monkeypatch):
     monkeypatch.delenv("FLASK_DEBUG", raising=False)
-    assert app_module.debug_enabled() is False
+    assert debug_enabled() is False
     assert app_module.app.debug is False
     for value, expected in (("1", True), ("true", True), ("TRUE", True), ("0", False), ("yes", False), ("", False)):
         monkeypatch.setenv("FLASK_DEBUG", value)
-        assert app_module.debug_enabled() is expected, value
+        assert debug_enabled() is expected, value
 
 
 def test_app_run_uses_debug_gate():
@@ -375,14 +389,14 @@ def test_cross_origin_login_post_forbidden(client, admin_credentials):
 def test_cors_wildcard_ignored(app_module, logged_in_client):
     # conftest sets CORS_ORIGINS="*"
     assert os.environ["CORS_ORIGINS"] == "*"
-    assert app_module.CORS_ALLOWED_ORIGINS == []
+    assert app_module.app.config["CORS_ALLOWED_ORIGINS"] == []
     response = logged_in_client.get("/api/settings", headers={"Origin": "https://evil.example"})
     assert "Access-Control-Allow-Origin" not in response.headers
 
 
 def test_forwarded_headers_not_trusted_by_default(app_module):
     # TRUSTED_PROXY_HOPS is unset in tests: X-Forwarded-* must not change the client IP
-    assert app_module.TRUSTED_PROXY_HOPS == 0
+    assert app_module.app.config["TRUSTED_PROXY_HOPS"] == 0
     assert type(app_module.app.wsgi_app).__name__ != "ProxyFix"
     with app_module.app.test_request_context(
             "/", environ_base={"REMOTE_ADDR": "10.9.9.9"},
@@ -391,8 +405,8 @@ def test_forwarded_headers_not_trusted_by_default(app_module):
         assert request.remote_addr == "10.9.9.9"
 
 
-def test_parse_cors_origins(app_module):
-    parse = app_module.parse_cors_origins
+def test_parse_cors_origins():
+    parse = parse_cors_origins
     assert parse("*") == []
     assert parse("") == []
     assert parse(" * , https://devhub.example.com/ ,http://LAB.test:8080") == [
@@ -402,15 +416,15 @@ def test_parse_cors_origins(app_module):
     assert parse("javascript:alert(1), https://a.example/path, https://*.example") == []
 
 
-def test_configure_cors_only_for_explicit_origins(app_module, monkeypatch):
+def test_configure_cors_only_for_explicit_origins(monkeypatch):
     calls = []
     fake_cors = types.ModuleType("flask_cors")
     fake_cors.CORS = lambda flask_app, **kwargs: calls.append(kwargs)
     monkeypatch.setitem(sys.modules, "flask_cors", fake_cors)
 
-    assert app_module.configure_cors(Flask("cors-star"), "*") == []
+    assert configure_cors(Flask("cors-star"), "*") == []
     assert calls == []
-    assert app_module.configure_cors(Flask("cors-list"), "*,https://devhub.example.com") == [
+    assert configure_cors(Flask("cors-list"), "*,https://devhub.example.com") == [
         "https://devhub.example.com"
     ]
     # Every /api/* route needs the session cookie: listed origins get credentials.
@@ -572,7 +586,7 @@ def test_analyze_missing_prompt_returns_400(logged_in_client):
     assert logged_in_client.post("/api/analyze", json=["prompt"]).status_code == 400
 
 
-def test_analyze_scan_without_key_fails_closed(app_module, logged_in_client, clean_settings, monkeypatch):
+def test_analyze_scan_without_key_fails_closed(logged_in_client, clean_settings, monkeypatch):
     fake_post = RecordingPost(lambda url, kw: FakeResponse(200, {"choices": [{"message": {"content": "hi"}}]}))
     monkeypatch.setattr(requests, "post", fake_post)
     response = logged_in_client.post("/api/analyze", json={"prompt": "hello", "use_guardrails": True, "model_provider": "openai"})
@@ -601,7 +615,7 @@ def guard_configured(app_module, clean_settings, monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def test_guard_failure_is_visible_and_llm_not_called(app_module, logged_in_client, guard_configured, monkeypatch):
+def test_guard_failure_is_visible_and_llm_not_called(logged_in_client, guard_configured, monkeypatch):
     request_id = "req-" + uuid.uuid4().hex
 
     def router(url, kw):
@@ -624,7 +638,7 @@ def test_guard_failure_is_visible_and_llm_not_called(app_module, logged_in_clien
     assert fake_post.urls() == [GUARD_URL_DEFAULT]  # the LLM was never called
 
 
-def test_guard_network_error_is_visible(app_module, logged_in_client, guard_configured, monkeypatch):
+def test_guard_network_error_is_visible(logged_in_client, guard_configured, monkeypatch):
     def router(url, kw):
         if url == GUARD_URL_DEFAULT:
             raise requests.exceptions.ConnectionError("connection refused")
@@ -640,7 +654,7 @@ def test_guard_network_error_is_visible(app_module, logged_in_client, guard_conf
     assert fake_post.urls() == [GUARD_URL_DEFAULT]
 
 
-def test_outbound_guard_failure_withholds_response(app_module, logged_in_client, guard_configured, monkeypatch):
+def test_outbound_guard_failure_withholds_response(logged_in_client, guard_configured, monkeypatch):
     def router(url, kw):
         if url == GUARD_URL_DEFAULT:
             if kw["json"]["messages"][0]["role"] == "user":
@@ -660,7 +674,7 @@ def test_outbound_guard_failure_withholds_response(app_module, logged_in_client,
     assert "SECRET LLM ANSWER" not in response.get_data(as_text=True)
 
 
-def test_guard_success_flow_and_request_shape(app_module, logged_in_client, guard_configured, monkeypatch):
+def test_guard_success_flow_and_request_shape(logged_in_client, guard_configured, monkeypatch):
     def router(url, kw):
         if url == GUARD_URL_DEFAULT:
             return FakeResponse(200, {"flagged": False, "breakdown": [{"detector_type": "prompt_attack", "detected": False}]})
@@ -691,7 +705,7 @@ def test_guard_sends_project_id_when_set(app_module, logged_in_client, guard_con
     assert len(fake_post.calls) == 1  # flagged: the LLM is not called
 
 
-def test_guard_url_env_precedence(app_module, monkeypatch):
+def test_guard_url_env_precedence(monkeypatch):
     monkeypatch.delenv("DEMO_API_URL", raising=False)
     monkeypatch.delenv("LAKERA_API_URL", raising=False)
     assert guard_api_url() == GUARD_URL_DEFAULT
@@ -701,7 +715,7 @@ def test_guard_url_env_precedence(app_module, monkeypatch):
     assert guard_api_url() == "https://us.api.lakera.ai/v2/guard"
 
 
-def test_analyze_uses_lakera_api_url(app_module, logged_in_client, guard_configured, monkeypatch):
+def test_analyze_uses_lakera_api_url(logged_in_client, guard_configured, monkeypatch):
     monkeypatch.setenv("LAKERA_API_URL", "https://eu.api.lakera.ai/v2/guard")
     fake_post = RecordingPost(lambda url, kw: FakeResponse(200, {"flagged": True, "breakdown": []}))
     monkeypatch.setattr(requests, "post", fake_post)
@@ -731,7 +745,7 @@ def test_ollama_timeout_bad_value_falls_back(app_module, clean_settings):
 # ---------------------------------------------------------------------------
 
 
-def test_prompts_are_not_logged_in_full(app_module, logged_in_client, guard_configured, monkeypatch, caplog):
+def test_prompts_are_not_logged_in_full(logged_in_client, guard_configured, monkeypatch, caplog):
     marker = "UNIQUE-PROMPT-" + uuid.uuid4().hex
     prompt = "Please summarise this text. " + marker + " " + ("x" * 200)
 
@@ -768,8 +782,8 @@ def test_clean_log_text_redacts_credentials():
     assert len(clean("z" * 1000)) == 300
 
 
-def test_prompt_fingerprint(app_module):
-    fp = app_module.prompt_fingerprint("hello\tworld " + "y" * 100)
+def test_prompt_fingerprint():
+    fp = prompt_fingerprint("hello\tworld " + "y" * 100)
     assert fp.startswith("len=112 sha256=")
     assert "\t" not in fp
     assert "y" * 61 not in fp
@@ -803,8 +817,8 @@ def test_csv_formula_injection_escaped(app_module, logged_in_client):
         assert row[1].startswith("'"), row
         assert row[3] == "'=evil" + tag
         assert row[5] == "'-err" + tag
-    assert app_module.csv_safe_cell("plain") == "plain"
-    assert app_module.csv_safe_cell(None) == ""
+    assert csv_safe_cell("plain") == "plain"
+    assert csv_safe_cell(None) == ""
 
 
 @pytest.mark.parametrize(
@@ -914,12 +928,10 @@ def test_security_headers(client):
 
 
 @pytest.fixture
-def secure_settings_mod(app_module):
-    import secure_settings
-
+def secure_settings_mod():
     yield secure_settings
     # Back to the app's configuration (key from SETTINGS_ENCRYPTION_KEY).
-    secure_settings.configure(app_module.instance_dir)
+    secure_settings.configure(instance_dir)
 
 
 def test_encrypt_roundtrip_and_format(secure_settings_mod):
@@ -1126,7 +1138,7 @@ def test_sign_in_never_inherits_an_old_gateway_session(client, admin_credentials
     assert client.get("/gateway/api/status").get_json()["connected"] is False
 
 
-def test_sign_out_waits_for_a_running_gateway_job(app_module, logged_in_client, gateway_store, monkeypatch):
+def test_sign_out_waits_for_a_running_gateway_job(logged_in_client, gateway_store, monkeypatch):
     ctx, made = gateway_store
     sid = _browser_id()
     with logged_in_client.session_transaction() as sess:
@@ -1134,7 +1146,7 @@ def test_sign_out_waits_for_a_running_gateway_job(app_module, logged_in_client, 
     ctx.store.create(("admin", sid))
     busy = {"flag": True}
     monkeypatch.setattr(ctx.jobs, "is_busy", lambda owner: busy["flag"] and owner == ("admin", sid))
-    monkeypatch.setattr(app_module, "SIGNOUT_POLL_SECONDS", 0.01)
+    monkeypatch.setattr("guardrails.security.auth.SIGNOUT_POLL_SECONDS", 0.01)
 
     assert logged_in_client.get("/logout").status_code == 302
     assert ctx.store.count() == 1 and made[0].closed == 0  # an install is not cut off
@@ -1154,24 +1166,24 @@ def test_sign_out_waits_for_a_running_gateway_job(app_module, logged_in_client, 
 
 
 @pytest.mark.parametrize("weak", ["demo", "secret", "a" * 31])
-def test_short_secret_key_replaced_by_file(app_module, tmp_path, weak):
-    assert app_module.secret_key_problem(weak) == "short"
-    key, source = app_module.resolve_secret_key(weak, str(tmp_path))
+def test_short_secret_key_replaced_by_file(tmp_path, weak):
+    assert secret_key_problem(weak) == "short"
+    key, source = resolve_secret_key(weak, str(tmp_path))
     assert source == "generated"
     assert key != weak and re.fullmatch(r"[0-9a-f]{64}", key)
 
 
-def test_long_secret_key_from_env_accepted(app_module, tmp_path):
+def test_long_secret_key_from_env_accepted(tmp_path):
     for strong in (secrets.token_hex(32), secrets.token_urlsafe(24)):
-        assert len(strong) >= app_module.MIN_SECRET_KEY_LENGTH
-        assert app_module.secret_key_problem(strong) is None
-        assert app_module.resolve_secret_key(strong, str(tmp_path)) == (strong, "env")
+        assert len(strong) >= MIN_SECRET_KEY_LENGTH
+        assert secret_key_problem(strong) is None
+        assert resolve_secret_key(strong, str(tmp_path)) == (strong, "env")
     assert not (tmp_path / ".flask_secret").exists()
-    assert app_module.secret_key_problem("set-me") == "placeholder"
-    assert app_module.secret_key_problem("") == "unset"
+    assert secret_key_problem("set-me") == "placeholder"
+    assert secret_key_problem("") == "unset"
 
 
-def test_proxy_fix_applies_trusted_forwarded_headers(app_module):
+def test_proxy_fix_applies_trusted_forwarded_headers():
     probe = Flask("proxy-fix-probe")
 
     @probe.route("/")
@@ -1180,8 +1192,8 @@ def test_proxy_fix_applies_trusted_forwarded_headers(app_module):
 
         return jsonify(scheme=request.scheme, host=request.host, addr=request.remote_addr)
 
-    assert app_module.apply_proxy_fix(probe, 0) is False
-    assert app_module.apply_proxy_fix(probe, 1) is True
+    assert apply_proxy_fix(probe, 0) is False
+    assert apply_proxy_fix(probe, 1) is True
     response = probe.test_client().get(
         "/",
         environ_base={"REMOTE_ADDR": "10.0.0.2"},
@@ -1195,8 +1207,8 @@ def test_proxy_fix_applies_trusted_forwarded_headers(app_module):
 def behind_one_proxy(app_module, monkeypatch):
     """The real app as docker-compose.prod.yml runs it: TRUSTED_PROXY_HOPS=1 (ProxyFix)."""
     original = app_module.app.wsgi_app
-    monkeypatch.setattr(app_module, "TRUSTED_PROXY_HOPS", 1)
-    assert app_module.apply_proxy_fix(app_module.app, 1) is True
+    monkeypatch.setitem(app_module.app.config, "TRUSTED_PROXY_HOPS", 1)
+    assert apply_proxy_fix(app_module.app, 1) is True
     try:
         yield app_module
     finally:
@@ -1268,7 +1280,7 @@ def test_other_port_or_scheme_refused_when_host_has_no_port(logged_in_client):
 
 def _same_origin(app_module, origin, headers):
     with app_module.app.test_request_context("/api/benchmark/log", method="POST", headers=headers):
-        return app_module.origin_is_same(origin)
+        return origin_is_same(origin)
 
 
 def test_forwarded_origin_compared_exactly(app_module):
@@ -1289,15 +1301,16 @@ def test_forwarded_origin_compared_exactly(app_module):
 
 def test_forwarded_headers_left_to_proxy_fix_when_hops_are_set(app_module, monkeypatch):
     # With TRUSTED_PROXY_HOPS, ProxyFix (not the raw headers) supplies the origin.
-    monkeypatch.setattr(app_module, "TRUSTED_PROXY_HOPS", 1)
+    monkeypatch.setitem(app_module.app.config, "TRUSTED_PROXY_HOPS", 1)
     headers = {"Host": "demo.lab", "X-Forwarded-Proto": "https", "X-Forwarded-Host": "other.lab"}
     assert _same_origin(app_module, "http://demo.lab", headers)
     assert not _same_origin(app_module, "https://other.lab", headers)
 
 
 def test_app_origin_is_matched_exactly(app_module, monkeypatch):
-    monkeypatch.setattr(app_module, "APP_ORIGINS", app_module.parse_cors_origins("https://demo.example.com, *"))
-    assert app_module.APP_ORIGINS == ["https://demo.example.com"]
+    listed = parse_cors_origins("https://demo.example.com, *")
+    assert listed == ["https://demo.example.com"]
+    monkeypatch.setitem(app_module.app.config, "APP_ORIGINS", listed)
     internal = {"Host": "web:9000"}
     assert _same_origin(app_module, "https://demo.example.com", internal)
     assert _same_origin(app_module, "https://demo.example.com:443", internal)
@@ -1385,7 +1398,7 @@ def test_endpoint_changed_in_the_database_is_not_used(app_module, logged_in_clie
 
 
 def test_migration_upgrades_old_rows(app_module, clean_settings, pre_upgrade_install):
-    ss = app_module.secure_settings
+    ss = secure_settings
     value = fake_key()
     with app_module.app.app_context():
         app_module.db.session.add(app_module.Settings(key="GEMINI_API_KEY", value=ss.encrypt(value)))  # enc:v1
@@ -1412,8 +1425,8 @@ def test_upgrade_never_launders_rows_written_later(app_module, clean_settings, c
     # This install already upgraded (conftest's instance dir has the marker). A
     # database write that copies an old enc:v1 Guard key into another key's row
     # and adds an untagged endpoint must stay ignored after a restart.
-    ss = app_module.secure_settings
-    assert os.path.isfile(os.path.join(app_module.instance_dir, ".settings_format"))
+    ss = secure_settings
+    assert os.path.isfile(os.path.join(instance_dir, ".settings_format"))
     guard_key = fake_key("lk")
     with app_module.app.app_context():
         app_module.db.session.add(app_module.Settings(key="AZURE_OPENAI_API_KEY", value=ss.encrypt(guard_key)))
@@ -1465,7 +1478,7 @@ def test_migration_leaves_no_plaintext_in_the_database_file(app_module, clean_se
 # ---------------------------------------------------------------------------
 
 
-def test_settings_refuse_http_for_keyed_endpoints(app_module, logged_in_client, clean_settings, no_model_lists):
+def test_settings_refuse_http_for_keyed_endpoints(logged_in_client, clean_settings, no_model_lists):
     for field in ("azure_openai_endpoint", "azure_cs_endpoint"):
         response = logged_in_client.post("/settings", data={field: "http://contoso.cognitiveservices.azure.com"})
         assert response.status_code == 400, field
@@ -1614,9 +1627,10 @@ def test_login_page_loads_no_third_party_script(client):
 
 
 def test_chart_pages_allow_only_the_pinned_chartjs(app_module, logged_in_client, no_model_lists):
-    url = app_module.CHARTJS_CDN_URL
+    url = CHARTJS_CDN_URL
     assert re.fullmatch(r"https://cdn\.jsdelivr\.net/npm/chart\.js@\d+\.\d+\.\d+/dist/[\w.]+\.js", url)
-    vendored = app_module.chartjs_vendored()
+    with app_module.app.app_context():
+        vendored = chartjs_vendored()
     for path in ("/", "/playground", "/dashboard", "/benchmarking"):
         response = logged_in_client.get(path)
         assert response.status_code == 200, path
@@ -1697,16 +1711,16 @@ def test_benchmark_counts_a_key_only_guard_as_configured():
 
 
 
-def test_quoted_admin_values_from_docker_env_file_are_unquoted(app_module, monkeypatch):
+def test_quoted_admin_values_from_docker_env_file_are_unquoted(monkeypatch):
     """docker run --env-file keeps quotes around values; sign-in must still work."""
     from werkzeug.security import generate_password_hash
     monkeypatch.setenv("DEFAULT_ADMIN_EMAIL", "'quoted@example.com'")
     monkeypatch.setenv("DEFAULT_ADMIN_PASSWORD_HASH", "'%s'" % generate_password_hash("s3cret-pass-123"))
-    email, pw_hash, password, problem = app_module.admin_login_config()
+    email, pw_hash, password, problem = admin_login_config()
     assert problem is None
     assert email == "quoted@example.com"
-    assert app_module._password_matches("s3cret-pass-123", pw_hash, password)
+    assert password_matches("s3cret-pass-123", pw_hash, password)
     monkeypatch.delenv("DEFAULT_ADMIN_PASSWORD_HASH")
     monkeypatch.setenv("DEFAULT_ADMIN_PASSWORD", '"another-long-pass-456"')
-    email, pw_hash, password, problem = app_module.admin_login_config()
+    email, pw_hash, password, problem = admin_login_config()
     assert problem is None and password == "another-long-pass-456"

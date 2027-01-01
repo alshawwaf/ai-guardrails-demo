@@ -4,11 +4,8 @@ import hmac
 import json
 import logging
 import os
-import threading
-import time
 from datetime import datetime
 from functools import wraps
-from urllib.parse import urlsplit
 
 from flask import (
     Flask,
@@ -23,14 +20,12 @@ from flask import (
 )
 from flask_limiter.util import get_remote_address
 from flask_login import (
-    UserMixin,
     current_user,
     login_required,
     login_user,
     logout_user,
 )
 from sqlalchemy.exc import SQLAlchemyError
-from werkzeug.security import check_password_hash
 
 # Before guardrails.config loads .env, so that the Hugging Face libraries read their
 # cache folder from the real environment only, as they always did.
@@ -99,6 +94,17 @@ from guardrails.runs.store import (  # noqa: F401 - some names are only for the 
 from guardrails.scanners import azure_content_safety
 from guardrails.scanners.azure_content_safety import scan_with_azure
 from guardrails.scanners.lakera import scan_guardrails_wrapper
+from guardrails.security.auth import (
+    GATEWAY_SESSION_KEY,
+    LOGIN_NOT_CONFIGURED_MSG,
+    User,
+    admin_login_config,
+    end_gateway_session,
+    password_matches,
+)
+from guardrails.security.gate import enforce_same_origin_and_login
+from guardrails.security.headers import add_security_headers, chartjs_src
+from guardrails.security.origin import configure_cors, parse_cors_origins
 from guardrails.security.proxy import apply_proxy_fix
 from guardrails.settings.form import (
     plain_setting_values,
@@ -177,301 +183,27 @@ if secure_settings.key_source() == "generated":
 # --- Flask-Login Configuration ---
 login_manager.init_app(app)
 
-# Paths that answer JSON (401 instead of a redirect to the login page).
-API_PATH_PREFIXES = ("/api/", "/gateway/api/")
-API_EXACT_PATHS = frozenset({"/api", "/gateway/api", "/apispec_1.json"})
-# Endpoints reachable without signing in. Everything else, including 404s and
-# blueprint routes registered later (gateway mode), requires a signed-in user.
-PUBLIC_ENDPOINTS = frozenset({"login", "static", "health_check"})
-STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
-
-def is_api_path(path):
-    path = path or ""
-    return path in API_EXACT_PATHS or path.startswith(API_PATH_PREFIXES)
-
-
-@login_manager.unauthorized_handler
-def unauthorized():
-    if is_api_path(request.path):
-        return jsonify({"error": "Sign in required"}), 401
-    return redirect(url_for("login"))
-
-
-class User(UserMixin):
-    def __init__(self, id):
-        self.id = id
-        self.email = os.getenv("DEFAULT_ADMIN_EMAIL")
-
-    def get_id(self):
-        return self.id
-
-
-@login_manager.user_loader
-def load_user(user_id):
-    if user_id == "admin":
-        return User(id="admin")
-    return None
-
-
-def parse_cors_origins(raw):
-    """Explicit http(s) origins from a comma-separated CORS_ORIGINS value.
-
-    "*" and malformed entries are dropped: a wildcard would let any web page
-    drive the API from a signed-in browser.
-    """
-    origins = []
-    for item in (raw or "").split(","):
-        candidate = item.strip().rstrip("/")
-        if not candidate or candidate == "*":
-            continue
-        try:
-            parts = urlsplit(candidate)
-            _ = parts.port  # raises ValueError on a bad port
-        except ValueError:
-            continue
-        if (
-            parts.scheme.lower() in ("http", "https")
-            and parts.hostname
-            and not parts.path
-            and not parts.query
-            and not parts.fragment
-            and "*" not in parts.netloc
-        ):
-            origin = "%s://%s" % (parts.scheme.lower(), parts.netloc.lower())
-            if origin not in origins:
-                origins.append(origin)
-    return origins
-
-
-def configure_cors(flask_app, raw):
-    """Enable flask_cors for /api/* only for explicit origins. Returns the origins used.
-
-    Every /api/* route needs the signed-in session cookie, so the listed origins
-    get Access-Control-Allow-Credentials and must call with credentials:'include'.
-    The cookie is SameSite=Lax: browsers send it only from same-site origins
-    (another subdomain of the same site, another port of the same host), never
-    from a cross-site origin, so CORS_ORIGINS cannot open the API to other sites.
-    """
-    raw = (raw or "").strip()
-    entries = [e.strip() for e in raw.split(",") if e.strip()]
-    origins = parse_cors_origins(raw)
-    if "*" in entries:
-        startup_warning(
-            "CORS_ORIGINS contains '*', which is not allowed and was ignored. "
-            "List explicit origins (for example https://devhub.example.com) to enable CORS for /api/*."
-        )
-    dropped = [e for e in entries if e != "*" and e.rstrip("/").lower() not in origins]
-    if dropped:
-        startup_warning(
-            "CORS_ORIGINS entries ignored (not an http(s) origin): %d" % len(dropped)
-        )
-    if origins:
-        from flask_cors import CORS  # optional dependency, only needed when enabled
-
-        CORS(
-            flask_app,
-            resources={r"/api/*": {"origins": origins, "supports_credentials": True}},
-        )
-        logging.info(
-            "CORS_ORIGINS: %d origin(s) may call /api/* with the signed-in user's "
-            "session (credentials). The session cookie is SameSite=Lax, so this works "
-            "only for same-site origins; cross-site callers get 401.",
-            len(origins),
-        )
-    return origins
-
-
-# CORS: off unless CORS_ORIGINS lists explicit origins.
-CORS_ALLOWED_ORIGINS = configure_cors(app, os.getenv("CORS_ORIGINS", ""))
-# The browser-facing origin(s) of this app, e.g. https://demo.example.com, for a
-# reverse proxy that sends neither the original Host port nor X-Forwarded-*.
-# Optional: by default the origin is worked out from each request.
-APP_ORIGINS = parse_cors_origins(os.getenv("APP_ORIGIN", ""))
-
-_DEFAULT_PORTS = {"http": 80, "https": 443}
-
-
-def _split_netloc(netloc):
-    """(host, port or None) from 'host', 'host:port' or '[v6]:port'."""
-    try:
-        parts = urlsplit("//" + (netloc or ""))
-        return (parts.hostname or "").lower(), parts.port
-    except ValueError:
-        return "", None
-
-
-def _origin_tuple(value):
-    """(scheme, host, port) of an http(s) origin or URL with the port made explicit; else None."""
-    try:
-        parts = urlsplit((value or "").strip())
-        scheme = parts.scheme.lower()
-        host = (parts.hostname or "").lower()
-        port = parts.port
-    except ValueError:
-        return None
-    if scheme not in _DEFAULT_PORTS or not host:
-        return None
-    return scheme, host, (port if port is not None else _DEFAULT_PORTS[scheme])
-
-
-def _last_header_value(name):
-    values = [v.strip() for v in request.headers.get(name, "").split(",") if v.strip()]
-    return values[-1] if values else ""
-
-
-def request_origin():
-    """(scheme, host, port) the browser addressed this request to.
-
-    With TRUSTED_PROXY_HOPS set, ProxyFix has already applied X-Forwarded-*
-    to the request. Without it, X-Forwarded-Proto/Host/Port (set by a proxy
-    such as nginx or Traefik) are still used here: a browser cannot add them to
-    a cross-site request (custom headers need a CORS preflight, which fails),
-    so they cannot help a forged request pass; they only describe the proxy's
-    public side. Without a port anywhere, the scheme's default port applies.
-    """
-    scheme = (request.scheme or "http").lower()
-    netloc = request.host
-    forwarded_port = None
-    if not TRUSTED_PROXY_HOPS:
-        proto = _last_header_value("X-Forwarded-Proto").lower()
-        if proto in _DEFAULT_PORTS:
-            scheme = proto
-        netloc = _last_header_value("X-Forwarded-Host") or netloc
-        port_text = _last_header_value("X-Forwarded-Port")
-        if port_text.isdigit() and 0 < int(port_text) < 65536:
-            forwarded_port = int(port_text)
-    host, port = _split_netloc(netloc)
-    if port is None:
-        port = forwarded_port or _DEFAULT_PORTS.get(scheme, 80)
-    return scheme, host, port
-
-
-def origin_is_same(value):
-    """True if an Origin/Referer URL is exactly this app's origin (or a listed one).
-
-    Scheme, host name and port must all match the request's own origin (see
-    request_origin), an APP_ORIGIN entry or a CORS_ORIGINS entry. A page on
-    another port or scheme of the same host is another origin and is refused.
-    """
-    origin = _origin_tuple(value)
-    if origin is None:
-        return False
-    for allowed in list(CORS_ALLOWED_ORIGINS) + list(APP_ORIGINS):
-        if origin == _origin_tuple(allowed):
-            return True
-    return origin == request_origin()
-
-
-def _origin_label(value):
-    """'scheme://host:port' of an Origin/Referer value for a log line (no path or query)."""
-    try:
-        parts = urlsplit((value or "").strip())
-    except ValueError:
-        return "invalid"
-    if parts.scheme and parts.netloc:
-        return "%s://%s" % (parts.scheme, parts.netloc)
-    return (value or "").strip()[:40] or "-"
-
-
-def _cross_origin_refused():
-    scheme, host, port = request_origin()
-    sent = request.headers.get("Origin") or request.headers.get("Referer") or ""
-    logging.warning(
-        "Refused cross-origin %s %s (from %s, this app is %s://%s:%s). If this is the "
-        "app's own page behind a reverse proxy, set TRUSTED_PROXY_HOPS or APP_ORIGIN.",
-        request.method,
-        clean_log_text(request.path, 120),
-        clean_log_text(_origin_label(sent), 120),
-        scheme,
-        clean_log_text(host, 120),
-        port,
-    )
-    if is_api_path(request.path):
-        return jsonify({"error": "Cross-origin request refused"}), 403
-    return "Cross-origin request refused", 403
-
-
-@app.before_request
-def enforce_same_origin_and_login():
-    """Global gate: same-origin for state-changing methods, then sign-in."""
-    if request.method in STATE_CHANGING_METHODS:
-        origin = request.headers.get("Origin")
-        if origin is not None:
-            if not origin_is_same(origin):
-                return _cross_origin_refused()
-        else:
-            referer = request.headers.get("Referer")
-            if referer and not origin_is_same(referer):
-                return _cross_origin_refused()
-
-    if request.method == "OPTIONS" and request.headers.get(
-        "Access-Control-Request-Method"
-    ):
-        # CORS preflight: an empty response (no view runs, no data returned).
-        return app.make_default_options_response()
-
-    if request.endpoint in PUBLIC_ENDPOINTS:
-        return None
-    if current_user.is_authenticated:
-        return None
-    return login_manager.unauthorized()
-
-
-# Chart.js: a copy at static/vendor/chart.umd.js (served from this origin) is
-# used when present; otherwise this one pinned file from jsDelivr. It is loaded
-# only on the pages that draw charts, never where keys or passwords are typed
-# (Settings, sign-in, Gateway Mode), and the CSP below allows exactly that file.
-CHARTJS_CDN_URL = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"
-CHARTJS_VENDOR_PATH = "vendor/chart.umd.js"
-CHART_ENDPOINTS = frozenset({"index", "playground", "dashboard", "benchmarking"})
-# Swagger UI (/apidocs/) needs its third-party bundle and an inline init script.
-CSP_SCRIPT_EXEMPT_ENDPOINTS = frozenset({"apidocs"})
-
-
-def chartjs_vendored():
-    return os.path.isfile(os.path.join(app.static_folder, *CHARTJS_VENDOR_PATH.split("/")))
-
-
-def chartjs_src():
-    """URL of the Chart.js bundle for <script src> (templates/_chartjs.html)."""
-    if chartjs_vendored():
-        return url_for("static", filename=CHARTJS_VENDOR_PATH)
-    return CHARTJS_CDN_URL
+app.config.update(
+    TRUSTED_PROXY_HOPS=TRUSTED_PROXY_HOPS,
+    # CORS: off unless CORS_ORIGINS lists explicit origins.
+    CORS_ALLOWED_ORIGINS=configure_cors(app, os.getenv("CORS_ORIGINS", "")),
+    # The browser-facing origin(s) of this app, e.g. https://demo.example.com, for a
+    # reverse proxy that sends neither the original Host port nor X-Forwarded-*.
+    # Optional: by default the origin is worked out from each request.
+    APP_ORIGINS=parse_cors_origins(os.getenv("APP_ORIGIN", "")),
+    GATEWAY_MODE_ENABLED=env_flag("GATEWAY_MODE_ENABLED", False),
+)
+app.before_request(enforce_same_origin_and_login)
+app.after_request(add_security_headers)
 
 
 @app.context_processor
 def _template_helpers():
-    return {"chartjs_src": chartjs_src, "gateway_mode_enabled": GATEWAY_MODE_ENABLED}
-
-
-def content_security_policy(endpoint):
-    """CSP for an HTML page: scripts from this origin only (+ Chart.js on chart pages)."""
-    directives = [
-        "object-src 'none'",
-        "base-uri 'self'",
-        "form-action 'self'",
-        "frame-ancestors 'self'",
-    ]
-    if endpoint not in CSP_SCRIPT_EXEMPT_ENDPOINTS:
-        sources = ["'self'"]
-        if endpoint in CHART_ENDPOINTS and not chartjs_vendored():
-            sources.append(CHARTJS_CDN_URL)
-        directives.insert(0, "script-src " + " ".join(sources))
-    return "; ".join(directives)
-
-
-@app.after_request
-def add_security_headers(response):
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("Referrer-Policy", "same-origin")
-    if is_api_path(request.path):
-        response.headers.setdefault("Cache-Control", "no-store")
-    if response.mimetype == "text/html":
-        response.headers.setdefault(
-            "Content-Security-Policy", content_security_policy(request.endpoint)
-        )
-    return response
+    return {
+        "chartjs_src": chartjs_src,
+        "gateway_mode_enabled": app.config["GATEWAY_MODE_ENABLED"],
+    }
 
 
 # --- Log hygiene helpers -----------------------------------------------------
@@ -546,8 +278,7 @@ db.init_app(app)
 # Its routes sit behind the global login gate (enforce_same_origin_and_login).
 from gateway_mode import init_gateway_mode, install_sigterm_exit  # noqa: E402
 
-GATEWAY_MODE_ENABLED = env_flag("GATEWAY_MODE_ENABLED", False)
-if GATEWAY_MODE_ENABLED:
+if app.config["GATEWAY_MODE_ENABLED"]:
     init_gateway_mode(app, get_setting=get_setting, record_log=record_gateway_log)
 # Python ignores "docker stop" (SIGTERM) when it is process 1, so both modes need this.
 install_sigterm_exit()
@@ -560,104 +291,6 @@ with app.app_context():
     migrate_plaintext_secrets()
     migrate_logs_from_file()
     load_recent_logs_from_db()
-
-
-# --- Auth Routes ---
-
-LOGIN_NOT_CONFIGURED_MSG = (
-    "Set DEFAULT_ADMIN_PASSWORD (or DEFAULT_ADMIN_PASSWORD_HASH) in .env before signing in."
-)
-LOGIN_NO_EMAIL_MSG = "Set DEFAULT_ADMIN_EMAIL in .env before signing in."
-
-
-def _env_unquoted(name):
-    """Env value with one pair of matching surrounding quotes removed.
-
-    docker compose strips the quotes from NAME='value' in .env, but
-    `docker run --env-file` (scripts/lab_run_web.sh) keeps them, which would
-    turn a quoted password hash or password into a different value.
-    """
-    value = os.getenv(name) or ""
-    stripped = value.strip()
-    if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in ("'", '"'):
-        return stripped[1:-1]
-    return value
-
-
-def admin_login_config():
-    """(email, password_hash, password, problem). problem is None when sign-in can work."""
-    email = _env_unquoted("DEFAULT_ADMIN_EMAIL").strip()
-    pw_hash = _env_unquoted("DEFAULT_ADMIN_PASSWORD_HASH").strip()
-    password = _env_unquoted("DEFAULT_ADMIN_PASSWORD")
-    if not email:
-        return email, pw_hash, password, LOGIN_NO_EMAIL_MSG
-    if not pw_hash and (not password or password in PLACEHOLDER_PASSWORDS):
-        return email, pw_hash, password, LOGIN_NOT_CONFIGURED_MSG
-    return email, pw_hash, password, None
-
-
-def _password_matches(submitted, pw_hash, password):
-    if pw_hash:
-        try:
-            return bool(check_password_hash(pw_hash, submitted))
-        except (ValueError, TypeError):
-            logging.warning("DEFAULT_ADMIN_PASSWORD_HASH is not a valid werkzeug hash")
-            return False
-    return hmac.compare_digest(
-        submitted.encode("utf-8"), password.encode("utf-8")
-    )
-
-
-# Gateway Mode keeps one engine Session (logged in to the Management API, with
-# the keys in memory) per (user id, session["gw_sid"]). Signing out ends it and
-# signing in starts from a fresh Flask session, so the next person to sign in
-# on the same browser never inherits it. A running job (install, rollback) is
-# not cut off: the Session is closed as soon as the job ends.
-GATEWAY_EXTENSION = "gateway_mode"
-GATEWAY_SESSION_KEY = "gw_sid"
-SIGNOUT_POLL_SECONDS = 1.0
-SIGNOUT_MAX_WAIT_SECONDS = 6 * 60 * 60
-
-
-def end_gateway_session(user_id, gw_sid, reason="sign-out"):
-    """Close the Gateway Mode engine Session of (user_id, gw_sid).
-
-    Returns "dropped", "deferred" (a job is running; closed when it ends),
-    or "none" (nothing to close). Never raises.
-    """
-    ctx = app.extensions.get(GATEWAY_EXTENSION)
-    if ctx is None or not isinstance(gw_sid, str) or not gw_sid or user_id is None:
-        return "none"
-    owner = (str(user_id), gw_sid)
-
-    def busy():
-        try:
-            return bool(ctx.jobs.is_busy(owner))
-        except Exception:  # a broken probe must not cut off a running install
-            return True
-
-    def drop():
-        try:
-            return bool(ctx.store.drop(owner, reason=reason))
-        except Exception as exc:
-            logging.warning(
-                "Could not close the Gateway Mode session at sign-out: %s",
-                clean_log_text(exc, 200),
-            )
-            return False
-
-    if not busy():
-        return "dropped" if drop() else "none"
-
-    def wait_then_drop():
-        deadline = time.monotonic() + SIGNOUT_MAX_WAIT_SECONDS
-        while busy() and time.monotonic() < deadline:
-            time.sleep(SIGNOUT_POLL_SECONDS)
-        drop()
-
-    threading.Thread(target=wait_then_drop, name="aiguard-signout", daemon=True).start()
-    logging.info("Sign-out: the Gateway Mode session closes when its running job ends")
-    return "deferred"
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -696,7 +329,7 @@ def login():
         email_ok = hmac.compare_digest(
             email.strip().lower().encode("utf-8"), admin_email.lower().encode("utf-8")
         )
-        password_ok = _password_matches(password, pw_hash, admin_pass)
+        password_ok = password_matches(password, pw_hash, admin_pass)
         if email_ok and password_ok:
             # A fresh session: nothing from before this sign-in (an old
             # gw_sid in particular) carries over.
