@@ -1,336 +1,251 @@
-// ============================================
-// Logs Page Module
-// Log fields (prompt, timestamp, attack vectors, id) come from the database and
-// can be attacker-controlled: they are rendered with textContent / DOM only.
-// ============================================
+// Logs: every saved run, filtered and sorted by the server. New runs are announced beside the
+// heading and only join the table when the reader asks for them, so nothing moves while reading.
 
-import { verdictBadge } from "../components/status.js";
-import { apiFetch, createDetectorBadge, createSvg, showNotification } from "../shared/utils.js";
+import { createPagination } from "../components/data-table.js";
+import { icon } from "../components/icons.js";
+import { initMenu } from "../components/menu.js";
+import { toast } from "../components/toast.js";
+import { api, isSignedOut } from "../core/api.js";
+import { announce, el, qs, setBusy, uniqueId } from "../core/dom.js";
+import { downloadFile } from "../core/download.js";
+import { formatCount, plural } from "../core/format.js";
+import { latestOnly, poll } from "../core/poll.js";
+import { formatWhen } from "../domain/runs.js";
+import { deleteMatching, deleteRun } from "./logs/deletion.js";
+import { createFilterBar } from "./logs/filter-bar.js";
+import { createRunPanel } from "./logs/panel.js";
+import { NO_FILTERS, PAGE_SIZES, compareLists, filterParams, isFiltered, listParams, readQuery, writeQuery } from "./logs/query.js";
+import { createRunTable } from "./logs/table.js";
 
-const TRASH_ICON = [
-  ["polyline", { points: "3 6 5 6 21 6" }],
-  ["path", { d: "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" }],
-];
+const CHECK_EVERY = 10000;
+const idsOf = (rows) => rows.map((run) => run.id);
 
-// State-changing calls send a JSON body so they pass the server's same-origin/JSON checks.
-const JSON_HEADERS = { "Content-Type": "application/json" };
-
-/**
- * Initialize logs page
- */
 export function init() {
-    const filterBtn = document.getElementById("filter-btn");
-    const clearAllBtn = document.getElementById("clear-all-btn");
-    const startDateInput = document.getElementById("start-date");
-    const endDateInput = document.getElementById("end-date");
+  let query = readQuery(window.location.search);
+  let rows = [];
+  let shown = null; // {total, ids, at} of the list on screen, null while there is none
+  let counts = null; // {verdicts, kinds} of the last answer
+  let values = { kinds: [], providers: [], models: [], attack_vectors: [] };
+  let wasHidden = false;
 
-    // Modal elements
-    const modal = document.getElementById("log-modal");
-    const closeModal = document.querySelector(".close-modal");
-    const modalRequest = document.getElementById("modal-request");
-    const modalResponse = document.getElementById("modal-response");
+  const news = qs("#logs-news");
+  const filters = createFilterBar({
+    onChange: (change, { typing = false } = {}) => go({ ...change, page: 1 }, { replace: typing }),
+  });
+  const table = createRunTable({
+    onSort: (sort) => go({ sort, page: 1 }),
+    onPreview: (run) => openRun(run.id),
+    onDelete: (run) => removeOne(run),
+  });
+  const panel = createRunPanel({
+    onStep: (by) => openRun(rows[rows.findIndex((run) => run.id === panel.openId) + by]?.id),
+    onDelete: (run) => removeOne(run),
+    onClose: (id) => { table.select(null); table.focusRun(id); },
+  });
+  const pagination = createPagination({
+    onPage: (page) => { go({ page }); qs("#logs").scrollIntoView({ block: "start" }); },
+  });
+  const perPage = el("select", { class: "select logs-size", id: uniqueId("logs"), onchange: () => go({ per_page: Number(perPage.value), page: 1 }) },
+    PAGE_SIZES.map((size) => el("option", { value: size }, size)));
+  pagination.element.firstElementChild.after(el("label", { class: "logs-per-page" }, "Runs per page", perPage));
+  const actions = createActions({ onExport: exportRuns, onDelete: removeMatching });
 
-    // Confirmation Modal elements
-    const confirmModal = document.getElementById("confirmation-modal");
-    const closeConfirmModal = document.getElementById("close-confirm-modal");
-    const confirmCancelBtn = document.getElementById("confirm-cancel-btn");
-    const confirmOkBtn = document.getElementById("confirm-ok-btn");
-    const confirmMessage = document.getElementById("confirmation-message");
-    let logIdToDelete = null;
-    let isDeleteAll = false;
+  qs("#logs-actions").append(...actions.nodes);
+  qs("#logs").append(filters.element, table.element, pagination.element);
 
-    // Export Buttons
-    const exportJsonBtn = document.getElementById("export-json-btn");
-    const exportCsvBtn = document.getElementById("export-csv-btn");
+  // ---- the list
 
-    // Pagination elements
-    const firstPageBtn = document.getElementById("first-page-btn");
-    const prevPageBtn = document.getElementById("prev-page-btn");
-    const nextPageBtn = document.getElementById("next-page-btn");
-    const lastPageBtn = document.getElementById("last-page-btn");
-    const pageIndicator = document.getElementById("page-indicator");
-    const paginationInfoText = document.getElementById("pagination-info-text");
-    const perPageSelect = document.getElementById("per-page-select");
+  const fetchList = latestOnly((signal) => api.get("/api/logs", { params: listParams(query), signal }));
+  const fetchNews = latestOnly((signal) => api.get("/api/logs", { params: listParams(query), signal }));
 
-    // Pagination state
-    let currentPage = 1;
-    let perPage = 20;
-    let totalPages = 1;
-    let totalLogs = 0;
+  function go(change, { replace = false } = {}) {
+    query = { ...query, ...change };
+    const address = `${window.location.pathname}${writeQuery(query)}`;
+    if (replace) history.replaceState(null, "", address);
+    else history.pushState(null, "", address);
+    return load();
+  }
 
-    function triggerDownload(url, filename) {
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = filename;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+  async function load({ markNew = false } = {}) {
+    fetchNews.cancel();
+    drawControls();
+    table.setLoading();
+    try {
+      const answer = await fetchList();
+      if (!answer) return; // a newer request is on its way
+      const last = answer.pagination.total_pages;
+      if (last > 0 && query.page > last) { // the last run of the last page was deleted
+        await go({ page: last }, { replace: true });
+        return;
+      }
+      draw(answer, { markNew });
+    } catch (error) {
+      if (isSignedOut(error)) return;
+      shown = counts = null;
+      rows = [];
+      panel.close();
+      pagination.element.hidden = true;
+      actions.update(null);
+      showNews();
+      drawControls();
+      table.setError(error.message, () => load());
     }
+  }
 
-    if (exportJsonBtn) {
-      exportJsonBtn.addEventListener("click", () => {
-        const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-        triggerDownload("/api/logs/export/json", `guardrails_logs_${timestamp}.json`);
-      });
-    }
+  function draw(answer, { markNew }) {
+    const before = new Set(shown?.ids);
+    rows = answer.logs;
+    counts = answer.counts;
+    const total = answer.pagination.total_logs;
+    shown = { total, ids: idsOf(rows), at: new Date() };
 
-    if (exportCsvBtn) {
-      exportCsvBtn.addEventListener("click", () => {
-        const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-        triggerDownload("/api/logs/export/csv", `guardrails_logs_${timestamp}.csv`);
-      });
-    }
-
-    // Pagination event listeners
-    if (firstPageBtn) {
-      firstPageBtn.addEventListener("click", () => {
-        currentPage = 1;
-        loadLogs();
-      });
-    }
-
-    if (prevPageBtn) {
-      prevPageBtn.addEventListener("click", () => {
-        if (currentPage > 1) {
-          currentPage--;
-          loadLogs();
-        }
-      });
-    }
-
-    if (nextPageBtn) {
-      nextPageBtn.addEventListener("click", () => {
-        if (currentPage < totalPages) {
-          currentPage++;
-          loadLogs();
-        }
-      });
-    }
-
-    if (lastPageBtn) {
-      lastPageBtn.addEventListener("click", () => {
-        currentPage = totalPages;
-        loadLogs();
-      });
-    }
-
-    if (perPageSelect) {
-      perPageSelect.addEventListener("change", () => {
-        perPage = parseInt(perPageSelect.value);
-        currentPage = 1; // Reset to first page when changing per-page
-        loadLogs();
-      });
-    }
-
-    if (filterBtn) filterBtn.addEventListener("click", () => {
-      currentPage = 1; // Reset to first page when filtering
-      loadLogs();
+    const nothingSaved = total === 0 && !isFiltered(query);
+    table.setEmpty(nothingSaved
+      ? { title: "No runs yet", text: "Every prompt you send is saved here with its result.", action: el("a", { class: "btn btn--primary", href: "/playground" }, "Open the Playground") }
+      : { title: "No runs match these filters", text: "Change the filters, or clear them to see every run.", action: el("button", { class: "btn", type: "button", onclick: clearFilters }, "Clear filters") });
+    table.setRows(rows);
+    if (markNew) table.markNew(new Set(shown.ids.filter((id) => !before.has(id))));
+    filters.element.hidden = nothingSaved;
+    pagination.element.hidden = total === 0;
+    const first = (query.page - 1) * query.per_page + 1;
+    pagination.update({
+      page: query.page, totalPages: answer.pagination.total_pages,
+      text: `${formatCount(first)} to ${formatCount(first + rows.length - 1)} of ${plural(total, "run")}`,
     });
+    qs("#logs-actions").hidden = nothingSaved;
+    actions.update(total, isFiltered(query));
+    drawControls();
+    showNews();
+    if (panel.openId && !shown.ids.includes(panel.openId)) panel.close();
+    table.select(panel.openId);
+    loadValues();
+  }
 
-    if (clearAllBtn) {
-        clearAllBtn.addEventListener("click", () => {
-            isDeleteAll = true;
-            if (confirmMessage) confirmMessage.textContent = "Are you sure you want to clear all logs? This action cannot be undone.";
-            if (confirmModal) confirmModal.classList.remove("hidden");
-        });
+  function drawControls() {
+    filters.update(query, { values, counts: counts?.verdicts });
+    table.setSort(query.sort);
+    perPage.value = String(query.per_page);
+  }
+
+  // The values that occur in the data. Without them the menus offer less, and everything else works.
+  const fetchValues = latestOnly((signal) => api.get("/api/logs/filters", { signal }));
+  async function loadValues() {
+    const answer = await fetchValues().catch(() => null);
+    if (!answer) return;
+    values = answer;
+    drawControls();
+  }
+
+  function clearFilters() {
+    go({ ...NO_FILTERS, page: 1 });
+    filters.focus();
+  }
+
+  // ---- new runs
+
+  async function check() {
+    const returned = wasHidden;
+    wasHidden = document.hidden;
+    if (!shown || table.element.hasAttribute("aria-busy")) return;
+    try {
+      const answer = await fetchNews();
+      if (!answer || !shown) return;
+      const { added, changed } = compareLists(shown, { total: answer.pagination.total_logs, ids: idsOf(answer.logs) });
+      // Nobody is reading an empty list, or one they have just come back to.
+      const nobodyReads = shown.total === 0 || (returned && !panel.openId && !document.querySelector("dialog:modal") && query.page === 1);
+      if (changed && nobodyReads) draw(answer, { markNew: shown.total > 0 });
+      else if (changed) showNews(added ? plural(added, "new run") : "The list has changed");
+      else showNews();
+    } catch (error) {
+      if (!isSignedOut(error) && shown) showProblem(error);
     }
+  }
 
-    // Close modal logic
-    if (closeModal) closeModal.addEventListener("click", () => modal.classList.add("hidden"));
-    
-    // Close confirmation modal logic
-    const hideConfirmModal = () => {
-        confirmModal.classList.add("hidden");
-        logIdToDelete = null;
-        isDeleteAll = false;
-    };
+  function showNews(text = null) {
+    if (news.textContent === (text || "") && !news.dataset.problem) return;
+    delete news.dataset.problem;
+    news.replaceChildren(...(text ? [el("button", { class: "logs-new", type: "button", title: "Show it in the table", onclick: showNewRuns }, icon("up"), text)] : []));
+  }
 
-    if (closeConfirmModal) closeConfirmModal.addEventListener("click", hideConfirmModal);
-    if (confirmCancelBtn) confirmCancelBtn.addEventListener("click", hideConfirmModal);
-    
-    if (confirmOkBtn) {
-        confirmOkBtn.addEventListener("click", async () => {
-            try {
-                if (isDeleteAll) {
-                    const response = await apiFetch("/api/logs", { method: "DELETE", headers: JSON_HEADERS, body: "{}" });
-                    if (!response.ok) throw new Error(`Could not delete the logs (HTTP ${response.status})`);
-                    hideConfirmModal();
-                    currentPage = 1;
-                    loadLogs();
-                } else if (logIdToDelete) {
-                    const response = await apiFetch(`/api/logs/${encodeURIComponent(logIdToDelete)}`, { method: "DELETE", headers: JSON_HEADERS, body: "{}" });
-                    if (!response.ok) throw new Error(`Could not delete the log (HTTP ${response.status})`);
-                    hideConfirmModal();
-                    loadLogs();
-                }
-            } catch (error) {
-                hideConfirmModal();
-                showNotification(error.message, "error");
-            }
-        });
-    }
+  function showProblem(error) {
+    const text = `Not up to date since ${formatWhen(shown.at)}`;
+    if (news.dataset.problem === text) return;
+    news.dataset.problem = text;
+    news.replaceChildren(el("span", { class: "pill pill--failed tone-warn", title: error.message }, icon("error"), text));
+  }
 
-    window.addEventListener("click", (e) => {
-      if (e.target === modal) modal.classList.add("hidden");
-      if (e.target === confirmModal) hideConfirmModal();
+  function showNewRuns() {
+    query = { ...query, page: 1 };
+    history.replaceState(null, "", `${window.location.pathname}${writeQuery(query)}`);
+    load({ markNew: true }).then(() => {
+      announce("The list is up to date.");
+      table.element.focus({ preventScroll: true }); // the button is gone
     });
+  }
 
-    // Check for URL filter parameter
-    const urlParams = new URLSearchParams(window.location.search);
-    const filterParam = urlParams.get("filter");
+  // ---- what can be done with runs
 
-    // Initial load
-    loadLogs();
-    // Auto-refresh every 30s if no filter
-    setInterval(() => {
-      if (startDateInput && endDateInput && !startDateInput.value && !endDateInput.value) loadLogs();
-    }, 30000);
+  function openRun(id) {
+    const index = rows.findIndex((run) => run.id === id);
+    if (index < 0) return;
+    table.select(id);
+    table.reveal(id);
+    panel.open(id, { first: index === 0, last: index === rows.length - 1 });
+  }
 
-    async function loadLogs() {
-      try {
-        let url = "/api/logs";
-        const params = new URLSearchParams();
-        params.append("page", currentPage);
-        params.append("per_page", perPage);
-        if (startDateInput && startDateInput.value)
-          params.append("start_date", startDateInput.value);
-        if (endDateInput && endDateInput.value) params.append("end_date", endDateInput.value);
-        url += `?${params.toString()}`;
+  async function removeOne(run) {
+    const index = rows.findIndex((row) => row.id === run.id);
+    if (!await deleteRun(run)) return;
+    await load();
+    table.focusRun((rows[index] || rows.at(-1))?.id); // the run that took its place
+  }
 
-        // apiFetch sends the browser to /login when the session has ended (401).
-        const response = await apiFetch(url);
-        const data = await response.json();
-        if (!response.ok || !data || typeof data !== "object") {
-          // Keep the table as it is: an error is not "0 logs".
-          throw new Error((data && data.error) || `Logs request failed (HTTP ${response.status})`);
-        }
+  async function removeMatching(button) {
+    if (!setBusy(button, true)) return;
+    const changed = await deleteMatching(query);
+    setBusy(button, false);
+    if (changed) await go({ page: 1 }, { replace: true });
+  }
 
-        let logs = Array.isArray(data.logs) ? data.logs : [];
-        const pagination = data.pagination || {};
-
-        // Update pagination state
-        totalPages = pagination.total_pages || 1;
-        totalLogs = pagination.total_logs || 0;
-
-        // Apply attack vector filter if present (client-side)
-        if (filterParam) {
-          logs = logs.filter(
-            (log) =>
-              Array.isArray(log.attack_vectors) && log.attack_vectors.includes(filterParam)
-          );
-        }
-
-        // Update pagination UI
-        updatePaginationUI(pagination);
-
-        window.currentLogs = logs; // Store for modal access
-        updateLogsTable(logs);
-      } catch (error) {
-        console.error("Failed to load logs:", error);
-      }
-    }
-
-    function updatePaginationUI(pagination) {
-      // Update page indicator
-      const current = pagination.current_page || 1;
-      const pages = pagination.total_pages || 1;
-      const total = pagination.total_logs || 0;
-      const per = pagination.per_page || perPage;
-      if (pageIndicator) {
-        pageIndicator.textContent = `Page ${current} of ${pages}`;
-      }
-
-      // Update info text
-      if (paginationInfoText) {
-        const start = total > 0 ? ((current - 1) * per) + 1 : 0;
-        const end = Math.min(current * per, total);
-        paginationInfoText.textContent = `Showing ${start}-${end} of ${total} logs`;
-      }
-
-      // Enable/disable buttons
-      if (firstPageBtn) firstPageBtn.disabled = !pagination.has_prev;
-      if (prevPageBtn) prevPageBtn.disabled = !pagination.has_prev;
-      if (nextPageBtn) nextPageBtn.disabled = !pagination.has_next;
-      if (lastPageBtn) lastPageBtn.disabled = !pagination.has_next;
-    }
-
-    function updateLogsTable(logs) {
-      const tbody = document.querySelector("#logs-table tbody");
-      if (!tbody) return;
-      tbody.replaceChildren();
-
-      logs.forEach((log, index) => {
-        const row = document.createElement("tr");
-        row.onclick = () => window.openLogDetails(index);
-
-        const prompt = log.prompt == null ? "" : String(log.prompt);
-        const promptText =
-          prompt.length > 50
-            ? prompt.substring(0, 50) + "..."
-            : prompt;
-
-        const tdTime = document.createElement("td");
-        tdTime.textContent = log.timestamp == null ? "" : String(log.timestamp);
-
-        const tdPrompt = document.createElement("td");
-        tdPrompt.title = prompt;
-        tdPrompt.textContent = promptText;
-
-        const tdStatus = document.createElement("td");
-        tdStatus.appendChild(verdictBadge(log.verdict));
-
-        // Display attack vectors as colored badges (fixed palette, text labels)
-        const tdVectors = document.createElement("td");
-        const vectors = Array.isArray(log.attack_vectors) ? log.attack_vectors : [];
-        if (vectors.length > 0) {
-          vectors.forEach((v, i) => {
-            if (i > 0) tdVectors.appendChild(document.createTextNode(" "));
-            tdVectors.appendChild(createDetectorBadge(v, "attack-badge"));
-          });
-        } else {
-          tdVectors.textContent = "-";
-        }
-
-        const tdActions = document.createElement("td");
-        const delBtn = document.createElement("button");
-        delBtn.className = "delete-btn";
-        delBtn.type = "button";
-        delBtn.title = "Delete Log";
-        delBtn.appendChild(createSvg(TRASH_ICON, {
-          width: 16, height: 16, fill: "none", stroke: "currentColor", "stroke-width": 2,
-        }));
-        const logId = log.id;
-        delBtn.addEventListener("click", (e) => window.deleteLog(e, logId));
-        tdActions.appendChild(delBtn);
-
-        row.append(tdTime, tdPrompt, tdStatus, tdVectors, tdActions);
-        tbody.appendChild(row);
+  async function exportRuns(format, button) {
+    if (!setBusy(button, true)) return;
+    try {
+      const name = await downloadFile(`/api/logs/export/${format}`, {
+        params: { ...filterParams(query), sort: query.sort }, fallbackName: `guardrails_logs.${format}`,
       });
+      toast(`Saved as ${name}. The file holds the full prompts${format === "json" ? " and replies" : ""}.`, "success");
+    } catch (error) {
+      if (!isSignedOut(error)) toast(error.message, "error");
+    } finally {
+      setBusy(button, false);
     }
+  }
 
-    // Expose global functions for table actions
-    window.openLogDetails = (index) => {
-      const log = window.currentLogs[index];
-      if (log) {
-        const requestData = log.request || {};
-        const responseData = log.response || log.result || log.error || {};
-        
-        modalRequest.textContent = Object.keys(requestData).length > 0 
-            ? JSON.stringify(requestData, null, 2) 
-            : "No request data available (Log may be from before migration)";
-            
-        modalResponse.textContent = JSON.stringify(responseData, null, 2);
-        modal.classList.remove("hidden");
-      }
-    };
+  window.addEventListener("popstate", () => {
+    query = readQuery(window.location.search);
+    load();
+  });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) wasHidden = true; });
+  poll(check, CHECK_EVERY);
+  return load();
+}
 
-    window.deleteLog = (e, id) => {
-      e.stopPropagation();
-      logIdToDelete = id;
-      isDeleteAll = false;
-      if (confirmMessage) confirmMessage.textContent = "Are you sure you want to delete this log?";
-      if (confirmModal) {
-          confirmModal.classList.remove("hidden");
-      }
-    };
+/** Export menu and delete button. They act on every run the filters show, not on one page of it. */
+function createActions({ onExport, onDelete }) {
+  const id = uniqueId("logs-export");
+  const item = (format, text) => el("button", { class: "menu__item", type: "button", onclick: () => onExport(format, button) }, text);
+  const button = el("button", { class: "btn", type: "button", "aria-controls": id, disabled: true }, icon("download"), "Export", icon("chevron"));
+  button.lastElementChild.classList.add("menu__chevron");
+  const list = el("div", { class: "menu__panel menu__panel--end", id }, item("csv", "CSV, for a spreadsheet"), item("json", "JSON, with every field"));
+  initMenu(button, list);
+  const label = el("span", {}, "Delete all");
+  const remove = el("button", { class: "btn btn--danger", type: "button", disabled: true, onclick: () => onDelete(remove) }, icon("trash"), label);
+  return {
+    nodes: [el("div", { class: "menu" }, button, list), remove],
+    /** @param {number|null} total null: not known, because the list did not load */
+    update(total, filtered = false) {
+      button.disabled = remove.disabled = !total;
+      label.textContent = filtered && total ? `Delete these ${formatCount(total)}` : "Delete all";
+    },
+  };
 }

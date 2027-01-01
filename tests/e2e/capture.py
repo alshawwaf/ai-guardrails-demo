@@ -3,19 +3,24 @@
     python tests/e2e/capture.py OUT                         every view, 1366x768, dark
     python tests/e2e/capture.py OUT --size 390x844 --theme light --view settings --view login
 
+    python tests/e2e/capture.py OUT --fake-servers --view logs-quick-view
+
+--fake-servers answers for AI Guardrails and the models, and fills the logs with runs of every
+kind. The views in NEED_RUNS are only taken with it.
+
 --size, --theme and --view can be given more than once. Files: <view>-<width>-<theme>.png
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 from pathlib import Path
 
 from app_process import running_app
 from browser import launch, sign_in, signed_in_state
-
-NO_EFFECTS = "*, *::before, *::after { caret-color: transparent !important; }"
+from saved_runs import environment, seed
 
 
 def _wrong_password(page, app):
@@ -56,6 +61,16 @@ def _open_call(page, app):
     page.wait_for_selector(".opblock-body")
 
 
+def _open_quick_view(page, app):
+    page.locator("tr", has_text="Charge card").locator("[data-action=panel]").click()
+    page.wait_for_selector(".run-panel .verdict")
+
+
+def _ask_before_deleting(page, app):
+    page.click("text=Delete these")
+    page.wait_for_selector(".dialog--sm")
+
+
 # name: (path, signed in, what to do before the picture, what to do after it)
 VIEWS = {
     "login": ("/login", False, None, None),
@@ -72,7 +87,11 @@ VIEWS = {
     "benchmarking": ("/benchmarking", True, None, None),
     "dashboard": ("/dashboard", True, None, None),
     "logs": ("/logs", True, None, None),
+    "logs-filtered": ("/logs?verdict=blocked,masked&range=24h", True, None, None),
+    "logs-quick-view": ("/logs", True, _open_quick_view, None),
+    "logs-delete": ("/logs?verdict=blocked&range=24h", True, _ask_before_deleting, None),
 }
+NEED_RUNS = {"logs-filtered", "logs-quick-view", "logs-delete"}
 
 
 def parse_size(text):
@@ -98,7 +117,6 @@ def capture(browser, app, state, name, size, theme, folder):
         if before:
             before(page, app)
             page.wait_for_load_state("networkidle")
-        page.add_style_tag(content=NO_EFFECTS)
         page.evaluate("document.fonts.ready.then(() => scrollTo(0, 0))")
         page.screenshot(path=folder / ("%s-%d-%s.png" % (name, size[0], theme)), full_page=True)
     finally:
@@ -114,19 +132,28 @@ def main(argv=None):
     parser.add_argument("--theme", choices=("dark", "light"), action="append")
     parser.add_argument("--view", choices=sorted(VIEWS), action="append")
     parser.add_argument("--port", type=int, help="port for the app (default: a free one)")
+    parser.add_argument("--fake-servers", action="store_true", help="real runs without a key")
     args = parser.parse_args(argv)
+    views = args.view or [name for name in VIEWS if args.fake_servers or name not in NEED_RUNS]
+    if NEED_RUNS & set(views) and not args.fake_servers:
+        parser.error("these views need --fake-servers: %s" % ", ".join(sorted(NEED_RUNS & set(views))))
     args.folder.mkdir(parents=True, exist_ok=True)
 
     from playwright.sync_api import sync_playwright
 
-    with running_app(args.port) as app, sync_playwright() as playwright:
+    servers, settings = environment() if args.fake_servers else (contextlib.nullcontext(), None)
+    with servers, running_app(args.port, settings) as app, sync_playwright() as playwright:
         browser = launch(playwright)
         if browser is None:
             sys.exit("No Chromium browser is installed (Edge, Chrome, or `playwright install chromium`).")
         state = signed_in_state(browser, app)
+        if args.fake_servers:
+            context = browser.new_context(storage_state=state)
+            seed(app, context.request)
+            context.close()
         for size in args.size or [(1366, 768)]:
             for theme in args.theme or ["dark"]:
-                for name in args.view or VIEWS:
+                for name in views:
                     capture(browser, app, state, name, size, theme, args.folder)
         browser.close()
 

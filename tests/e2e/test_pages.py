@@ -14,7 +14,8 @@ PAGES = {
     "apidocs": "/apidocs/",
 }
 # Built on the components. The others still use static/css/legacy.
-REBUILT = {"login": "/login", "settings": "/settings", "apidocs": "/apidocs/", "error": "/no-such-page"}
+REBUILT = {"login": "/login", "settings": "/settings", "apidocs": "/apidocs/", "error": "/no-such-page",
+           "logs": "/logs"}
 
 
 def fits(page):
