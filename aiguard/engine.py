@@ -1796,9 +1796,9 @@ class Session(object):
             points = []
             if client is not None:
                 try:
-                    for p in self.state.list_rollbacks()[-10:]:
-                        if p.get("server") != client.server:
-                            continue
+                    ours = [p for p in self.state.list_rollbacks()
+                            if p.get("server") == client.server]
+                    for p in ours[-10:]:
                         item = {k: p.get(k) for k in ("id", "created_at", "status", "summary",
                                                       "gateway", "plan_id", "install_pending",
                                                       "template", "package", "install")}

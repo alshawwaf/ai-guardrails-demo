@@ -1431,3 +1431,14 @@ def test_a_key_set_after_the_session_expired_stays_with_its_server(make_session,
     session.set_lakera(lakera_srv.valid_key, lakera_srv.project_id)
     assert connect(session, second, pki)["lakera_cleared"] is True
     assert session.lakera["masked_key"] == ""
+
+
+def test_status_lists_this_servers_points_behind_those_of_another(make_session, mgmt, pki):
+    srv = mgmt()
+    session = make_session()
+    connect(session, srv, pki)
+    ours = session.state.add_rollback({"server": "127.0.0.1", "status": "installed",
+                                       "objects": []})
+    for _ in range(10):
+        session.state.add_rollback({"server": "192.0.2.77", "status": "installed", "objects": []})
+    assert [p["id"] for p in session.status()["rollbacks"]] == [ours]
