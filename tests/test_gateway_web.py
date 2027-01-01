@@ -150,8 +150,11 @@ def engine_factory(monkeypatch, pki, provider, lakera_srv):
 
 
 @pytest.fixture
-def clean_store(gw_ctx):
+def clean_store(gw_ctx, monkeypatch, tmp_path):
+    """No open sessions, and no rollback points of an earlier test: they decide whether the
+    demo policy counts as installed."""
     gw_ctx.store.close_all()
+    monkeypatch.setattr(gw_ctx.store, "home", tmp_path / "aiguard-home")
     yield gw_ctx
     gw_ctx.store.close_all()
 
@@ -1107,7 +1110,7 @@ def test_web_ca_upload_is_not_remembered_for_the_cli(logged_in_client, clean_sto
     from aiguard.state import State
 
     srv = mgmt()
-    state = State(paths.state_path(clean_store.home))
+    state = State(paths.state_path(clean_store.store.home))
     cli_ca = str(Path(pki.ca_pem_path))
     state.set_last(server="127.0.0.1", ca_file=cli_ca)
     try:
