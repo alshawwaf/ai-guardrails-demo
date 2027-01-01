@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # AI Guard Demo Kit: one-shot lab installer for a Linux host behind a Check Point gateway.
 #
-#   bash aiguard-lab-install.sh --mgmt 10.1.1.100
+#   bash aiguard-lab-install.sh --mgmt 192.0.2.100
 #
 # Everything is automatic by default:
 #   1. unpacks the kit (from this self-extracting file, or uses the repo it sits in)
@@ -25,7 +25,7 @@
 # logged or put on a command line (the container gets it as an environment variable).
 #
 # Options (all optional):
-#   --mgmt HOST            management server (SMS/MDS) address, e.g. 10.1.1.100
+#   --mgmt HOST            management server (SMS/MDS) address, e.g. 192.0.2.100
 #   --mgmt-port N          management web API port (default 443)
 #   --mgmt-name NAME       name to verify the management certificate against
 #   --mgmt-fingerprint HEX SHA-1 or SHA-256 of the management certificate, as "api

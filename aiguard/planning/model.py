@@ -219,7 +219,7 @@ class ApplyResult:
 
 
 def client_host_name(ip: str) -> str:
-    """``"10.1.1.50"`` -> ``"aiguard-client-10-1-1-50"`` (IPv6 ``:`` become ``-`` too)."""
+    """``"192.0.2.50"`` -> ``"aiguard-client-192-0-2-50"`` (IPv6 ``:`` become ``-`` too)."""
     return "aiguard-client-" + str(ip).strip().replace(".", "-").replace(":", "-")
 
 

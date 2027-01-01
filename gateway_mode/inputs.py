@@ -27,7 +27,7 @@ def ip_field(data: Dict[str, Any], name: str, *, label: str) -> Optional[str]:
     try:
         return str(ipaddress.ip_address(value))
     except ValueError:
-        raise BadInput("%s must be an IP address such as 10.1.1.20" % label, field=name) from None
+        raise BadInput("%s must be an IP address such as 192.0.2.20" % label, field=name) from None
 
 
 def text_field(data: Dict[str, Any], name: str, *, label: str, required: bool = False,
