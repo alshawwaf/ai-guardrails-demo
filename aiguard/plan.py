@@ -1241,9 +1241,8 @@ def _outcome_unknown(exc: BaseException) -> bool:
     submitted = bool(details.get("publish_submitted") or details.get("task_submitted")
                      or details.get("install_submitted"))
     if isinstance(exc, ConnectError):
-        # refused / unknown name / no route: the request never reached the server
-        return submitted or exc.code not in ("connect.refused", "connect.dns",
-                                             "connect.unreachable")
+        # No "request_sent" fact (not raised by MgmtClient): assume it may have arrived.
+        return submitted or bool(details.get("request_sent", True))
     if getattr(exc, "code", None) == "mgmt.task_timeout":
         return True
     return submitted

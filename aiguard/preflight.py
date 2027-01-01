@@ -50,6 +50,7 @@ from urllib.parse import urlsplit
 from . import gateways as _gateways
 from . import probe as _probe
 from . import redact as _redact
+from . import tlsutil
 from .errors import AiguardError, MgmtApiError
 from . import mgmt as _mgmt
 from .mgmt import api_version_tuple, release_for_api
@@ -651,8 +652,8 @@ def _check_tls_path(hosts: Sequence[str], *, ca_file: Optional[str], timeout: fl
             evidence[name] = "cannot connect: %s" % (r.get("connect_error") or err.get("what") or "")
             sentences.append("Cannot reach %s:%d from this computer" % (name, logical_port))
             fix.extend((err.get("fix") or []) + [
-                "Check proxy settings (HTTPS_PROXY), DNS and the route from this computer to "
-                "the internet through %s" % getattr(gw, "name", "the gateway")])
+                "Check DNS and the route from this computer to the internet through %s (%s)"
+                % (getattr(gw, "name", "the gateway"), tlsutil.DIRECT_NOTE)])
             continue
         # tls_error: a verification problem other than an unknown CA, or a handshake failure.
         if r.get("verify_error"):

@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import socket
+import struct
 import sys
 import threading
 import time
@@ -24,7 +25,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from fakes import FakeMgmtServer, make_server_cert, make_test_pki  # noqa: E402
+from fakes import FakeMgmtServer, _Reply, make_server_cert, make_test_pki  # noqa: E402
 
 from aiguard import redact  # noqa: E402
 from aiguard.errors import ConnectError, MgmtApiError, TlsTrustError  # noqa: E402
@@ -718,6 +719,50 @@ def test_timeout_when_server_never_answers(pki, runlog):
         for c in accepted:
             c.close()
         lsock.close()
+
+
+@pytest.mark.parametrize("command, processed", [("add-host", True), ("show-host", False)])
+def test_timeout_after_sending_does_not_claim_no_connection(mgmt, runlog, monkeypatch,
+                                                              command, processed):
+    srv, client = mgmt()
+    client.login(api_key=fake_key())
+    monkeypatch.setattr(srv, "_dispatch", lambda req: _Reply(action="timeout", wait=5))
+    with pytest.raises(ConnectError) as ei:
+        client.call(command, {"name": "h1"}, timeout=0.5)
+    err = ei.value
+    assert err.code == "connect.timeout" and err.details["request_sent"] is True
+    assert "No connection was made" not in err.state
+    assert ("may or may not have been processed" in err.state) is processed
+    assert ("Nothing was changed" in err.state) is not processed
+    assert any("already there" in f for f in err.fix) is processed
+    assert "No connection was made" not in Path(runlog.path).read_text(encoding="utf-8")
+
+
+def test_reset_during_connect_says_nothing_was_sent(pki, runlog):
+    lsock = socket.socket()
+    lsock.bind(("127.0.0.1", 0))
+    lsock.listen(5)
+
+    def accept_and_reset():
+        conn, _ = lsock.accept()
+        conn.recv(64)            # the start of the TLS handshake
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                        struct.pack("HH" if os.name == "nt" else "ii", 1, 0))
+        conn.close()
+
+    t = threading.Thread(target=accept_and_reset, daemon=True)
+    t.start()
+    try:
+        client = MgmtClient("127.0.0.1", lsock.getsockname()[1], ca_file=pki.ca_pem_path,
+                            log=runlog, timeout=5)
+        with pytest.raises(ConnectError) as ei:
+            client.login(api_key=fake_key())
+    finally:
+        t.join(5)
+        lsock.close()
+    err = ei.value
+    assert err.code == "connect.reset" and err.details["request_sent"] is False
+    assert err.state == "No connection was made. Nothing was changed."
 
 
 def test_dns_failure(pki, runlog, monkeypatch):

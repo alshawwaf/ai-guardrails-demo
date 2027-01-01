@@ -39,6 +39,9 @@ __all__ = [
     "classify_verify_error",
 ]
 
+# Fix steps that mention proxies: nothing in the kit reads the proxy variables.
+DIRECT_NOTE = "aiguard connects directly and does not use HTTPS_PROXY"
+
 # --------------------------------------------------------------------------- context
 
 
@@ -496,7 +499,8 @@ def _provider_text(category: str, host: str, port: int, target: str,
                "mismatch usually means a proxy, captive portal or DNS entry is redirecting "
                "%s." % host)
         fix = ["Check DNS for %s on this computer (nslookup %s)" % (host, host),
-               "Check proxy settings (HTTPS_PROXY) and any captive portal",
+               "Check for a transparent proxy or a captive portal on this network (%s)"
+               % DIRECT_NOTE,
                "See who issued it: openssl s_client -connect %s:%d -servername %s </dev/null"
                " | openssl x509 -noout -subject -issuer" % (host, port, host)]
         return what, why, fix, state

@@ -39,6 +39,8 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from . import validate as _validate
+
 __all__ = [
     "ENV_SERVER",
     "ENV_PORT",
@@ -71,8 +73,6 @@ VARIABLES = (ENV_SERVER, ENV_PORT, ENV_SERVER_NAME, ENV_TYPE, ENV_DOMAIN, ENV_CA
 
 CA_FILE_MAX_BYTES = 64 * 1024
 
-# Same address pattern as the web console's connect form (gateway_mode.routes._HOST_RE).
-_HOST_RE = re.compile(r"^[A-Za-z0-9._:\-\[\]%]+$")
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _HEX40_RE = re.compile(r"^[0-9A-Fa-f]{40}$")
 _CERT_BLOCK_RE = re.compile(
@@ -164,8 +164,14 @@ def from_env(environ: Optional[Mapping[str, str]] = None) -> Defaults:
     """Parse the variables from ``environ`` (default ``os.environ``), read at call time."""
     env = os.environ if environ is None else environ
     problems: List[str] = []
-    server = _text(env, ENV_SERVER, problems, max_len=253, pattern=_HOST_RE,
+    server = _text(env, ENV_SERVER, problems, max_len=253, pattern=_validate.ADDRESS_RE,
                    what="management address")
+    if server is not None:
+        try:
+            _validate.host_port(server)
+        except ValueError as exc:
+            problems.append("%s %s (ignored)" % (ENV_SERVER, exc))
+            server = None
     port: Optional[int] = None
     raw_port = _get(env, ENV_PORT)
     if raw_port is not None:
@@ -173,7 +179,7 @@ def from_env(environ: Optional[Mapping[str, str]] = None) -> Defaults:
             port = int(raw_port)
         else:
             problems.append("%s is not a port number from 1 to 65535: ignored" % ENV_PORT)
-    server_name = _text(env, ENV_SERVER_NAME, problems, max_len=253, pattern=_HOST_RE,
+    server_name = _text(env, ENV_SERVER_NAME, problems, max_len=253, pattern=_validate.ADDRESS_RE,
                         what="certificate name")
     server_type: Optional[str] = None
     raw_type = _get(env, ENV_TYPE)

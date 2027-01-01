@@ -71,6 +71,7 @@ from . import probe as _probe
 from . import redact as _redact
 from . import report as _report
 from . import scenes as _scenes
+from . import validate as _validate
 from .errors import AiguardError, ConnectError, LakeraError, MgmtApiError, PlanError
 from .gateways import GatewayInfo
 from .mgmt import MgmtClient, release_for_api
@@ -639,11 +640,13 @@ class Session(object):
             if not key:
                 raise LakeraError("No AI Agent Security key was given", code="lakera.no_key",
                                   fix=list(PORTAL_FIX[:1]), state="Nothing was changed.")
-            if any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in key):
-                raise LakeraError("The AI Agent Security key contains spaces or control "
-                                  "characters", code="lakera.bad_key_format",
+            try:
+                key = _validate.header_key(key)
+            except ValueError as exc:
+                raise LakeraError("The AI Agent Security key %s" % exc,
+                                  code="lakera.bad_key_format",
                                   fix=["Copy the key again without spaces or line breaks"],
-                                  state="Nothing was changed.")
+                                  state="Nothing was changed.") from None
             if not pid:
                 raise LakeraError("A project ID is required", code="lakera.no_project",
                                   why="The threat profile tells the gateway which AI Guardrails "
@@ -789,11 +792,12 @@ class Session(object):
                 self._provider_keys.pop(name, None)
                 self.log.info("engine", "provider key cleared", provider=name)
                 return
-            if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in key):
-                raise AiguardError("The %s key contains control characters" % name,
-                                   code="probe.bad_key",
+            try:
+                key = _validate.header_key(key)
+            except ValueError as exc:
+                raise AiguardError("The %s key %s" % (name, exc), code="probe.bad_key",
                                    fix=["Copy the key again without spaces or line breaks"],
-                                   state="Nothing was changed.")
+                                   state="Nothing was changed.") from None
             self._remember_secret(key)
             self._provider_keys[name] = key
             self.log.info("engine", "provider key set", provider=name,
@@ -1115,12 +1119,7 @@ class Session(object):
             if not base and info.get("endpoint_env"):
                 base = os.environ.get(str(info["endpoint_env"])) or None
             if base:
-                try:
-                    parts = urlsplit(base)
-                    if parts.hostname:
-                        target, port = parts.hostname, int(parts.port or 443)
-                except ValueError:
-                    pass
+                target, port, _path = _probe.parse_base_url(base)
             endpoints = self._endpoints()
             if host and host in endpoints:
                 _n, target, port = _preflight._endpoint(host, endpoints)

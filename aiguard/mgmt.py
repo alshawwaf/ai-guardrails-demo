@@ -40,6 +40,7 @@ from urllib.parse import urlsplit
 from . import __version__
 from . import redact as _redact
 from . import tlsutil
+from . import validate as _validate
 from .errors import AiguardError, ConnectError, MgmtApiError
 
 __all__ = [
@@ -277,6 +278,14 @@ class _NullLog(object):
         return 0
 
 
+# They open, keep or end a session; they never change the policy.
+_SESSION_COMMANDS = frozenset({"login", "login-to-domain", "logout", "discard", "keepalive"})
+
+
+def _changes_nothing(command: str) -> bool:
+    return command.startswith(("show-", "test-", "verify-")) or command == "keepalive"
+
+
 def _is_read_only_command(command: str) -> bool:
     return command.startswith("show-") or command in ("keepalive",)
 
@@ -296,25 +305,35 @@ def _parse_server(server: str, port: int) -> Tuple[str, int, str]:
                 "(or Multi-Domain Server).",
             fix=["Pass --server <address> (web console: the Server field)"],
             state="No connection was made.")
-    prefix = ""
-    if "://" not in text and (text.count(":") == 1 or text.startswith("[")):
-        text = "https://" + text
-    if "://" in text:
-        parts = urlsplit(text)
-        host = parts.hostname or ""
-        try:
-            if parts.port:
-                port = parts.port
-        except ValueError:
-            pass
-        path = (parts.path or "").rstrip("/")
-        if path.endswith("/web_api"):
-            path = path[: -len("/web_api")]
-        prefix = path
-    else:
-        host = text
-    host = host.strip().strip("[]")
-    return host, int(port or 443), prefix
+    url = text if "://" in text else "https://" + text
+    try:
+        _scheme, host, own_port, prefix = _validate.split_url(url)
+        real_port = own_port or _validate.port_number(port or 443)
+    except ValueError as exc:
+        raise ConnectError(
+            "The management server address %s" % exc,
+            code="connect.bad_port" if "port" in str(exc) else "connect.bad_server",
+            why="aiguard could not read '%s' as an address." % _redact.redact(text)[:100],
+            fix=["Use an IP address or a name, with the port after a colon when it is not 443: "
+                 "192.0.2.10 or mgmt.example.com:4434"],
+            state="No connection was made.") from None
+    if prefix.endswith("/web_api"):
+        prefix = prefix[: -len("/web_api")]
+    return host, real_port, prefix
+
+
+def _parse_server_name(name: Optional[str]) -> Optional[str]:
+    """The name to check the certificate against, or None."""
+    if not (name or "").strip():
+        return None
+    try:
+        return _validate.hostname(name)
+    except ValueError as exc:
+        raise ConnectError(
+            "The certificate name %s" % exc, code="connect.bad_server_name",
+            fix=["Use the Common Name or a Subject Alternative Name from the management "
+                 "server's certificate"],
+            state="No connection was made.") from None
 
 
 def _decode_body(data: Any) -> Any:
@@ -858,7 +877,7 @@ class MgmtClient(object):
         self.port: int = real_port
         self.base_path: str = prefix + "/web_api"
         self.ca_file: Optional[str] = str(ca_file) if ca_file else None
-        self.server_name: Optional[str] = (server_name or "").strip() or None
+        self.server_name: Optional[str] = _parse_server_name(server_name)
         self.timeout: float = float(timeout or 60)
         self.log = log if log is not None else _NullLog()
         self.task_poll: float = 2.0
@@ -929,7 +948,9 @@ class MgmtClient(object):
 
     # ------------------------------------------------------------------ transport
 
-    def _connect_error(self, kind: str, exc: BaseException, timeout: float) -> ConnectError:
+    def _connect_error(self, kind: str, exc: BaseException, timeout: float, *,
+                       command: str, sent: bool) -> ConnectError:
+        """``sent``: the TLS connection was up, so the server may have the request."""
         target = "%s:%d" % (self.server, self.port)
         port_step = ("Check the address and port %d: the Management API uses the Gaia portal "
                      "web port (443 by default; some servers use 4434, see the url in "
@@ -938,9 +959,19 @@ class MgmtClient(object):
                     "Started'); if it is stopped: api start")
         fw_step = ("Check that firewalls between this computer and the management server allow "
                    "TCP %d" % self.port)
-        state = "No connection was made. Nothing was changed."
+        check_first: List[str] = []
+        if not sent:
+            state = "No connection was made. Nothing was changed."
+        elif _changes_nothing(command):
+            state = "The request was sent, but no full reply arrived. Nothing was changed."
+        else:
+            state = "The request may or may not have been processed; nothing else was sent."
+            if command not in _SESSION_COMMANDS:
+                check_first = ["Check in SmartConsole whether the change is already there before "
+                               "you try again"]
         said = "%s: %s" % (type(exc).__name__, exc)
-        details = {"server": self.server, "port": self.port, "error": said}
+        details = {"server": self.server, "port": self.port, "error": said,
+                   "request_sent": sent}
         if kind == "refused":
             return ConnectError(
                 "Cannot connect to the management server at %s (connection refused)" % target,
@@ -948,6 +979,14 @@ class MgmtClient(object):
                 why="Nothing accepted the connection on port %d. The Management API may be "
                     "stopped, or the port is wrong." % self.port,
                 fix=[port_step, api_step, fw_step], state=state, details=details)
+        if kind == "timeout" and sent:
+            return ConnectError(
+                "The management server at %s did not answer within %gs" % (target, timeout),
+                code="connect.timeout", server_said=said,
+                why="The server accepted the connection, but no reply to %s arrived in time. It "
+                    "may be busy, or still working on the request." % command,
+                fix=check_first + [api_step, "Try again in a moment"],
+                state=state, details=details)
         if kind == "timeout":
             return ConnectError(
                 "The management server at %s did not answer within %gs" % (target, timeout),
@@ -964,7 +1003,7 @@ class MgmtClient(object):
                      "Or connect by IP address and add --server-name <name in the certificate>",
                      "Check this computer's DNS settings (nslookup %s)" % self.server],
                 state=state, details=details)
-        if kind == "unreachable":
+        if kind == "unreachable" and not sent:
             return ConnectError(
                 "No network route to the management server %s" % target,
                 code="connect.unreachable", server_said=said,
@@ -976,15 +1015,15 @@ class MgmtClient(object):
             return ConnectError(
                 "The management server %s closed the connection" % target,
                 code="connect.reset", server_said=said,
-                why="The connection was closed before a full reply arrived.",
-                fix=[api_step, fw_step, "Try again"],
-                state="The request may or may not have been processed; nothing else was sent.",
-                details=details)
+                why=("The connection was closed before a full reply arrived." if sent else
+                     "The connection was closed before the request could be sent."),
+                fix=check_first + [api_step, fw_step, "Try again"],
+                state=state, details=details)
         return ConnectError(
             "Cannot talk to the management server at %s" % target,
             code="connect.error", server_said=said,
             why="A network error stopped the request.",
-            fix=[port_step, api_step, fw_step], state=state, details=details)
+            fix=check_first + [port_step, api_step, fw_step], state=state, details=details)
 
     def _note_peer(self, conn: tlsutil.VerifiedHTTPSConnection) -> None:
         peer = getattr(conn, "peer", None)
@@ -1021,18 +1060,23 @@ class MgmtClient(object):
         if sid:
             headers["X-chkp-sid"] = sid
         path = "%s/%s" % (self.base_path, command)
+
+        def fail(kind: str, exc: BaseException) -> ConnectError:
+            return self._connect_error(kind, exc, t, command=command, sent=sent)
+
+        sent = False     # True from the moment the request can reach the server
         attempts = 2 if _is_read_only_command(command) else 1
         for attempt in range(attempts):
             t0 = time.monotonic()
             conn = tlsutil.VerifiedHTTPSConnection(self.server, self.port, context=self._context,
                                                    server_hostname=self.server_name, timeout=t)
-            phase = "connect"
+            sent = False
             err: Optional[AiguardError] = None
             retry = False
             try:
                 conn.connect()
                 self._note_peer(conn)
-                phase = "request"
+                sent = True
                 conn.request("POST", path, body=body, headers=headers)
                 resp = conn.getresponse()
                 data = resp.read()
@@ -1047,31 +1091,31 @@ class MgmtClient(object):
                 eof = isinstance(exc, (ssl.SSLEOFError, ssl.SSLZeroReturnError))
                 if eof and attempt + 1 < attempts:
                     retry = True
-                elif phase == "connect":
+                elif not sent:
                     err = tlsutil.trust_error(exc, self.server, "management", port=self.port,
                                               ca_file=self.ca_file, server_name=self.server_name)
                 else:
-                    err = self._connect_error("reset", exc, t)
+                    err = fail("reset", exc)
             except socket.gaierror as exc:
-                err = self._connect_error("dns", exc, t)
+                err = fail("dns", exc)
             except (socket.timeout, TimeoutError) as exc:
-                err = self._connect_error("timeout", exc, t)
+                err = fail("timeout", exc)
             except ConnectionRefusedError as exc:
-                err = self._connect_error("refused", exc, t)
+                err = fail("refused", exc)
             except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
                     http.client.RemoteDisconnected, http.client.IncompleteRead) as exc:
                 if attempt + 1 < attempts:
                     retry = True
                 else:
-                    err = self._connect_error("reset", exc, t)
+                    err = fail("reset", exc)
             except OSError as exc:
                 unreachable = {getattr(errno, n, None) for n in
                                ("EHOSTUNREACH", "ENETUNREACH", "EHOSTDOWN", "ENETDOWN",
                                 "WSAEHOSTUNREACH", "WSAENETUNREACH")} - {None}
                 kind = "unreachable" if exc.errno in unreachable else "other"
-                err = self._connect_error(kind, exc, t)
+                err = fail(kind, exc)
             except http.client.HTTPException as exc:
-                err = self._connect_error("other", exc, t)
+                err = fail("other", exc)
             finally:
                 try:
                     conn.close()

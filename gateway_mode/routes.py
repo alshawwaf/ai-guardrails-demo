@@ -74,6 +74,7 @@ from aiguard import scenes as _scenes
 from aiguard.errors import (AiguardError, ConnectError, MgmtApiError, TlsTrustError)
 from aiguard.plan import THREAT_TRACKS, PlanOptions
 from aiguard.preflight import CHECK_IDS, TITLES
+from aiguard.validate import ADDRESS_RE
 
 from . import store as _store
 from . import webtext as _webtext
@@ -111,7 +112,6 @@ PROVIDER_SETTINGS: Dict[str, Tuple[str, ...]] = {
 LAKERA_KEY_SETTING = ("DEMO_API_KEY", "LAKERA_API_KEY")
 LAKERA_PROJECT_SETTING = ("DEMO_PROJECT_ID", "LAKERA_PROJECT_ID")
 
-_HOST_RE = re.compile(r"^[A-Za-z0-9._:\-\[\]%]+$")
 _ID_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 _FILTER_RE = re.compile(r"^[A-Za-z_,\-]{0,100}$")
 _JOB_ID_RE = re.compile(r"^[0-9a-f]{16}$")
@@ -1022,7 +1022,7 @@ def api_connect():
     ctx = _ctx()
     data = _body()
     server = _text(data, "server", label="The management server address", required=True,
-                   max_len=253, pattern=_HOST_RE)
+                   max_len=253, pattern=ADDRESS_RE)
     port = _int(data, "port", label="The port", default=443, lo=1, hi=65535)
     server_type = _choice(data, "server_type", ("SMS", "MDS"), label="Server type",
                           default="SMS")
@@ -1036,7 +1036,7 @@ def api_connect():
         user = _text(data, "user", label="The username", required=True, max_len=128)
         password = _secret(data, "password", label="The password", max_len=512)
     server_name = _text(data, "server_name", label="The certificate name", max_len=253,
-                        pattern=_HOST_RE)
+                        pattern=ADDRESS_RE)
     pem = _pem(data, "ca_pem")
     clear_ca = _bool(data, "clear_ca")
     local_ip = _ip(data, "local_ip", label="This server's IP address")

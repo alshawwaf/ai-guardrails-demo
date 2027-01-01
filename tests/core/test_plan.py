@@ -938,6 +938,23 @@ def test_install_warnings_reach_the_result(connect, runlog, state, monkeypatch):
     assert "(with 1 warning)" in plan.step("install").message
 
 
+@pytest.mark.parametrize("sent, status", [(True, "publish-unknown"), (False, "discarded")])
+def test_publish_timeout_is_uncertain_only_when_it_was_sent(connect, runlog, state, monkeypatch,
+                                                            sent, status):
+    srv, client = connect()
+    plan = build_plan(client, opts(), secrets={"lakera_api_key": guard_key()}, log=runlog)
+
+    def publish(progress_cb=None):
+        raise client._connect_error("timeout", TimeoutError("timed out"), 5, command="publish",
+                                    sent=sent)
+
+    monkeypatch.setattr(client, "publish", publish)
+    result = apply_plan(client, plan, approved_plan_id=plan.plan_id, log=runlog, state=state)
+    assert not result.ok and not srv.state.published
+    assert ("may or may not" in result.error.state) is sent
+    assert state.list_rollbacks()[0]["status"] == status
+
+
 def test_api_error_while_polling_publish_is_uncertain(connect, runlog, state, monkeypatch):
     from aiguard.errors import MgmtApiError
 
