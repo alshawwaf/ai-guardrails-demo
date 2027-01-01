@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/gateway.css') }}?v=2" />
 <div class="gateway-page" data-step="{{ gw_step }}"
      data-api="{{ url_for('gateway.index') }}api/"
-     data-login="{{ url_for('login') }}"
+     data-login="{{ url_for('auth.login') }}"
      data-idle-minutes="{{ gw_idle_minutes }}">
   <aside class="gw-side" aria-label="Gateway Mode">
     <div class="gw-brand">

@@ -1,15 +1,18 @@
 """Shared pytest setup for the Flask app.
 
-1. Stubs heavy optional modules (transformers, llm_guard, azure, google.genai,
-   flasgger, flask_cors) with ``types.ModuleType`` ONLY when they are not
-   installed, so ``import app`` works on a laptop without torch.
+1. Replaces the ML stack (transformers, llm_guard) with stubs, also when it is
+   installed: no test may load a real model, and a test that reaches for one
+   fails. flasgger and flask_cors are stubbed only when they are not installed.
 2. Points the app at throw-away locations and random credentials BEFORE any
-   test module imports ``app`` (tests/test_migration.py imports it at
-   collection time): DATABASE_URL, LOGS_DIR, INSTANCE_DIR, AIGUARD_HOME,
+   test module imports the app's code (guardrails.config reads them once):
+   DATABASE_URL, LOGS_DIR, INSTANCE_DIR, AIGUARD_HOME,
    FLASK_SECRET_KEY, SETTINGS_ENCRYPTION_KEY, DEFAULT_ADMIN_EMAIL/PASSWORD.
    All values are generated at runtime; nothing here is a real secret.
-3. Fixtures: ``app_module``, ``client``, ``logged_in_client``,
-   ``admin_credentials``.
+3. Fixtures. New tests use ``app`` (a fresh app with its own empty database, without
+   Gateway Mode) and ``signed_in`` (a client of it), with ``save_settings`` and
+   ``fake_http``. ``app_module``, ``client``, ``logged_in_client`` and
+   ``clean_settings`` share the one app of app.py, with Gateway Mode, for the
+   whole run.
 """
 
 from __future__ import annotations
@@ -30,6 +33,8 @@ import pytest
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
+# Not a package, because tests/core has a module "fakes" too.
+sys.path.append(os.path.join(REPO_ROOT, "tests", "fakes"))
 
 
 # ---------------------------------------------------------------------------
@@ -70,47 +75,30 @@ def _stub(name, **attrs):
     return module
 
 
-def _unavailable(what):
-    def _raise(*_args, **_kwargs):
-        raise RuntimeError("%s is not installed (test stub)" % what)
+class MlStackUsed(BaseException):
+    """A test reached for a real model.
 
-    return _raise
-
-
-class _StubCallable:
-    """Constructible placeholder that fails loudly if a test actually uses it."""
-
-    _what = "dependency"
-
-    def __init__(self, *args, **kwargs):
-        raise RuntimeError("%s is not installed (test stub)" % self._what)
+    Not an Exception: the app turns most of those into an error result, which
+    would hide the mistake.
+    """
 
 
-def _stub_class(qualname):
-    return type(qualname.rsplit(".", 1)[-1], (_StubCallable,), {"_what": qualname})
+def _ml_stub(name):
+    def refuse(*_args, **_kwargs):
+        raise MlStackUsed("%s is a test stub: replace it with a fake in this test" % name)
+
+    return refuse
+
+
+def install_ml_stubs():
+    _stub("transformers")
+    _stub("llm_guard")
+    _stub("llm_guard.input_scanners", **{
+        name: _ml_stub(name) for name in ("PromptInjection", "Toxicity", "BanTopics")})
+    _stub("huggingface_hub", snapshot_download=_ml_stub("snapshot_download"))
 
 
 def install_stubs():
-    if _is_missing("transformers"):
-
-        class AutoTokenizer:
-            @classmethod
-            def from_pretrained(cls, *args, **kwargs):
-                raise RuntimeError("transformers is not installed (test stub)")
-
-        class AutoModel(AutoTokenizer):
-            pass
-
-        _stub(
-            "transformers",
-            AutoTokenizer=AutoTokenizer,
-            AutoModel=AutoModel,
-            set_seed=lambda seed: None,
-        )
-
-    if _is_missing("google.genai"):
-        _stub("google.genai", Client=_stub_class("google.genai.Client"))
-
     if _is_missing("flasgger"):
 
         class Swagger:
@@ -145,39 +133,8 @@ def install_stubs():
 
         _stub("flask_cors", CORS=CORS)
 
-    if _is_missing("azure.ai.contentsafety"):
-        _stub("azure")
-        _stub("azure.ai")
-        _stub(
-            "azure.ai.contentsafety",
-            ContentSafetyClient=_stub_class("azure.ai.contentsafety.ContentSafetyClient"),
-        )
-        _stub(
-            "azure.ai.contentsafety.models",
-            AnalyzeTextOptions=_stub_class("azure.ai.contentsafety.models.AnalyzeTextOptions"),
-        )
-    if _is_missing("azure.core"):
-        _stub("azure")
-        _stub("azure.core")
-        _stub("azure.core.credentials", AzureKeyCredential=_stub_class("azure.core.credentials.AzureKeyCredential"))
 
-        class HttpResponseError(Exception):
-            pass
-
-        _stub("azure.core.exceptions", HttpResponseError=HttpResponseError)
-
-    if _is_missing("llm_guard"):
-        _stub("llm_guard")
-        _stub(
-            "llm_guard.input_scanners",
-            PromptInjection=_stub_class("llm_guard.input_scanners.PromptInjection"),
-            Toxicity=_stub_class("llm_guard.input_scanners.Toxicity"),
-            BanTopics=_stub_class("llm_guard.input_scanners.BanTopics"),
-        )
-        _stub("llm_guard.vault", Vault=_stub_class("llm_guard.vault.Vault"))
-        _stub("llm_guard.model", Model=_stub_class("llm_guard.model.Model"))
-
-
+install_ml_stubs()
 install_stubs()
 
 
@@ -222,6 +179,14 @@ for _name in (
     "DEFAULT_LLM_MODEL",
     "AIGUARD_LOCAL_IP",
     "TRUSTED_PROXY_HOPS",
+    "APP_ORIGIN",
+    "APP_VERSION",
+    "FRAME_ANCESTORS",
+    "RATE_LIMIT_STORAGE",
+    "SESSION_IDLE_MINUTES",
+    "SESSION_MAX_HOURS",
+    "AIGUARD_MGMT_LOCK",
+    "AIGUARD_MAX_SESSIONS",
     # connection defaults a lab installer writes to .env (aiguard/envdefaults.py)
     "AIGUARD_MGMT_SERVER",
     "AIGUARD_MGMT_PORT",
@@ -241,6 +206,8 @@ os.environ.update(
         "LOGS_DIR": TEST_LOGS_DIR,
         "INSTANCE_DIR": TEST_INSTANCE_DIR,
         "AIGUARD_HOME": os.path.join(TEST_ROOT, "aiguard-home"),
+        # Off by default in the app; tests/test_gateway_mode_switch.py covers "off".
+        "GATEWAY_MODE_ENABLED": "true",
         "FLASK_SECRET_KEY": secrets.token_hex(32),
         "SETTINGS_ENCRYPTION_KEY": base64.b64encode(secrets.token_bytes(32)).decode("ascii"),
         "DEFAULT_ADMIN_EMAIL": ADMIN_EMAIL,
@@ -257,6 +224,38 @@ os.environ.update(
 # ---------------------------------------------------------------------------
 # 3. Fixtures
 # ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    """A fresh app with its own empty database, without Gateway Mode."""
+    from guardrails import extensions
+    from guardrails.factory import create_app
+    from guardrails.last_contact import forget_all
+    from guardrails.providers.base import MODEL_CACHE
+
+    # Afterwards, background threads find the app of app.py again.
+    monkeypatch.setattr(extensions, "_bound_app", None)
+    MODEL_CACHE.clear()
+    forget_all()
+    fresh = create_app({
+        "TESTING": True,
+        "GATEWAY_MODE_ENABLED": False,
+        "SQLALCHEMY_DATABASE_URI": "sqlite:///" + (tmp_path / "fresh.db").as_posix(),
+    })
+    yield fresh
+    MODEL_CACHE.clear()
+    with fresh.app_context():
+        extensions.db.session.remove()
+        extensions.db.engine.dispose()  # Windows cannot delete an open file
+
+
+@pytest.fixture
+def signed_in(app, admin_credentials):
+    """A test client of ``app``, signed in through the real /login form."""
+    client = app.test_client()
+    assert client.post("/login", data=admin_credentials).status_code == 302
+    return client
 
 
 @pytest.fixture(scope="session")
@@ -291,3 +290,57 @@ def logged_in_client(client, admin_credentials):
     response = client.post("/login", data=admin_credentials)
     assert response.status_code == 302, "login fixture failed: HTTP %s" % response.status_code
     return client
+
+
+@pytest.fixture
+def clean_settings(app_module):
+    """Empty Settings table and empty model lists before and after a test."""
+    from guardrails.providers.base import MODEL_CACHE
+
+    def _wipe():
+        with app_module.app.app_context():
+            app_module.db.create_all()
+            app_module.Settings.query.delete()
+            app_module.db.session.commit()
+        MODEL_CACHE.clear()
+
+    _wipe()
+    yield
+    _wipe()
+
+
+@pytest.fixture
+def save_settings(app):
+    """save_settings(NAME="value"): store Settings values in ``app``."""
+    from guardrails.settings.store import set_setting
+
+    def _save(**values):
+        with app.app_context():
+            for key, value in values.items():
+                set_setting(key, value)
+
+    return _save
+
+
+@pytest.fixture
+def fake_http(monkeypatch):
+    """Replace every outgoing call with a FakeHTTP (see fake_http.py)."""
+    from fake_http import FakeHTTP
+
+    fake = FakeHTTP()
+    monkeypatch.setattr("requests.get", fake.get)
+    monkeypatch.setattr("requests.post", fake.post)
+    yield fake
+    assert fake.unexpected == [], "the app called URLs the test did not expect"
+
+
+@pytest.fixture
+def demo_servers(monkeypatch):
+    """The servers of tests/fakes, with the environment set so that the app uses them."""
+    from demo_servers import FakeServers
+
+    with FakeServers() as servers:
+        for name, value in servers.environment.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv("DEFAULT_LLM_PROVIDER", "openai")
+        yield servers

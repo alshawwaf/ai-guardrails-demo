@@ -155,6 +155,12 @@
   font-size: 0.9rem;
 }
 
+button.nav-link {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}
+
 .nav-link:hover {
   background: var(--nav-link-hover);
   border-color: var(--border-color);

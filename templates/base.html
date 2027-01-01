@@ -5,12 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AI Guardrails Playground</title>
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Unbounded:wght@300;400;500;700;800;900&family=Bricolage+Grotesque:opsz,wght@12..96,200;12..96,400;12..96,600;12..96,800&display=swap"
-      rel="stylesheet"
-    />
     <link
       rel="stylesheet"
       href="{{ url_for('static', filename='css/main.css') }}?v=26"
@@ -27,7 +21,7 @@
     <div class="app-container">
       <header class="main-header">
         <div class="logo">
-          <a href="{{ url_for('playground') }}" class="brand-link">
+          <a href="{{ url_for('pages.playground') }}" class="brand-link">
             <span class="brand-text">AI Guardrails Playground</span>
           </a>
         </div>
@@ -45,8 +39,8 @@
         <nav class="main-nav" id="main-nav">
           {% if current_user.is_authenticated %}
           <a
-            href="{{ url_for('playground') }}"
-            class="nav-link {{ 'active' if request.endpoint in ['playground', 'index'] else '' }}"
+            href="{{ url_for('pages.playground') }}"
+            class="nav-link {{ 'active' if request.endpoint in ['pages.playground', 'pages.index'] else '' }}"
           >
             <svg
               width="14"
@@ -60,6 +54,7 @@
             </svg>
             Playground
           </a>
+          {% if gateway_mode_enabled %}
           <a
             href="{{ url_for('gateway.index') }}"
             class="nav-link {{ 'active' if request.blueprint == 'gateway' else '' }}"
@@ -77,8 +72,9 @@
             </svg>
             Gateway Mode
           </a>
+          {% endif %}
           <div class="nav-item dropdown">
-            <a href="#" class="nav-link dropdown-toggle {{ 'active' if request.endpoint in ['dashboard', 'logs', 'benchmarking'] else '' }}">
+            <a href="#" class="nav-link dropdown-toggle {{ 'active' if request.endpoint in ['pages.dashboard', 'pages.logs', 'pages.benchmarking'] else '' }}">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
                 <line x1="8" y1="21" x2="16" y2="21"></line>
@@ -91,7 +87,7 @@
             </a>
             <div class="dropdown-menu">
               <div class="dropdown-header">Analytics</div>
-              <a href="{{ url_for('dashboard') }}" class="dropdown-item {{ 'active' if request.endpoint == 'dashboard' else '' }}">
+              <a href="{{ url_for('pages.dashboard') }}" class="dropdown-item {{ 'active' if request.endpoint == 'pages.dashboard' else '' }}">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <rect x="3" y="3" width="7" height="7"></rect>
                   <rect x="14" y="3" width="7" height="7"></rect>
@@ -100,7 +96,7 @@
                 </svg>
                 Dashboard
               </a>
-              <a href="{{ url_for('logs') }}" class="dropdown-item {{ 'active' if request.endpoint == 'logs' else '' }}">
+              <a href="{{ url_for('pages.logs') }}" class="dropdown-item {{ 'active' if request.endpoint == 'pages.logs' else '' }}">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
                   <polyline points="14 2 14 8 20 8"></polyline>
@@ -112,7 +108,7 @@
               </a>
               <div class="dropdown-divider"></div>
               <div class="dropdown-header">Competitors</div>
-              <a href="{{ url_for('benchmarking') }}" class="dropdown-item {{ 'active' if request.endpoint == 'benchmarking' else '' }}">
+              <a href="{{ url_for('pages.benchmarking') }}" class="dropdown-item {{ 'active' if request.endpoint == 'pages.benchmarking' else '' }}">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <rect x="18" y="3" width="4" height="18" rx="1"></rect>
                   <rect x="10" y="8" width="4" height="13" rx="1"></rect>
@@ -123,7 +119,7 @@
             </div>
           </div>
           <div class="nav-item dropdown">
-            <a href="#" class="nav-link dropdown-toggle {{ 'active' if request.endpoint in ['settings', 'apidocs'] else '' }}">
+            <a href="#" class="nav-link dropdown-toggle {{ 'active' if request.endpoint in ['settings.form', 'pages.apidocs'] else '' }}">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="12" cy="12" r="3"></circle>
                 <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
@@ -134,14 +130,14 @@
               </svg>
             </a>
             <div class="dropdown-menu">
-              <a href="{{ url_for('settings') }}" class="dropdown-item {{ 'active' if request.endpoint == 'settings' else '' }}">
+              <a href="{{ url_for('settings.form') }}" class="dropdown-item {{ 'active' if request.endpoint == 'settings.form' else '' }}">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <circle cx="12" cy="12" r="3"></circle>
                   <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
                 </svg>
                 Settings
               </a>
-              <a href="/apidocs/" class="dropdown-item {{ 'active' if request.endpoint == 'apidocs' else '' }}">
+              <a href="/apidocs/" class="dropdown-item {{ 'active' if request.endpoint == 'pages.apidocs' else '' }}">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
                   <polyline points="14 2 14 8 20 8"></polyline>
@@ -153,13 +149,15 @@
               </a>
             </div>
           </div>
-          <a href="{{ url_for('logout') }}" class="nav-link" title="Logout">
+          <form method="post" action="{{ url_for('auth.logout') }}">
+            <button type="submit" class="nav-link" title="Sign out" aria-label="Sign out">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
                   <polyline points="16 17 21 12 16 7"></polyline>
                   <line x1="21" y1="12" x2="9" y2="12"></line>
               </svg>
-          </a>
+            </button>
+          </form>
           {% endif %}
           <button class="theme-toggle" id="theme-toggle" aria-label="Toggle theme">
             <svg class="sun-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

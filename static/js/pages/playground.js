@@ -50,6 +50,7 @@ function loadPageData() {
     window.llmData = (data && typeof data.llmData === "object" && data.llmData) || {};
     window.defaultProvider = data.defaultProvider || null;
     window.defaultModel = data.defaultModel || null;
+    window.modelListsPending = true;
 }
 
 /**
@@ -191,10 +192,12 @@ export function initPlayground() {
                 
                 updateSelection(targetModel);
             } else {
-                selectedModelText.textContent = provider === 'ollama' ? "No connection" : "No models available";
+                const waiting = window.modelListsPending;
+                selectedModelText.textContent = waiting ? "Loading models..."
+                    : provider === 'ollama' ? "No connection" : "No models available";
                 modelWrapper.style.pointerEvents = "none";
                 modelWrapper.style.opacity = "0.7";
-                if (provider === 'ollama') setOllamaHint(true);
+                if (provider === 'ollama' && !waiting) setOllamaHint(true);
             }
         }
     }
@@ -289,7 +292,29 @@ export function initPlayground() {
             })
             .catch(err => console.error("Error fetching settings:", err));
 
-        // Load defaults
+        applyDefaultModel();
+        loadModelLists();
+    }
+
+    // The page does not wait for the providers: their models arrive afterwards.
+    async function loadModelLists() {
+        let providerChanged = false;
+        providerSelect.addEventListener("change", () => { providerChanged = true; });
+        try {
+            const response = await apiFetch("/api/providers/models");
+            const lists = response.ok ? await response.json() : {};
+            Object.keys(lists).forEach((id) => {
+                if (id !== "azure") window.llmData[id] = lists[id].models;
+            });
+        } catch (error) {
+            console.error("Could not read the lists of models:", error);
+        }
+        window.modelListsPending = false;
+        if (providerChanged) populateModels();
+        else applyDefaultModel();
+    }
+
+    function applyDefaultModel() {
         const savedProvider = localStorage.getItem("default_provider");
         const savedModel = localStorage.getItem("default_model");
 

@@ -20,7 +20,7 @@ Key source, in order:
 
 Values without an ``enc:`` prefix are returned unchanged by ``decrypt`` so
 plaintext rows written by older versions keep working until the startup
-migration re-encrypts them (app.py then stops accepting them).
+migration re-encrypts them (the app then stops accepting them).
 
 Nothing in this module logs or prints key material or setting values.
 """
@@ -36,8 +36,9 @@ import re
 import secrets as _secrets
 import tempfile
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional, Union
+from typing import Union
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
@@ -79,10 +80,10 @@ KEY_HELP = (
 PathLike = Union[str, "os.PathLike[str]"]
 
 _lock = threading.Lock()
-_instance_dir: Optional[Path] = None
-_cipher: Optional[AESGCM] = None
-_mac_key: Optional[bytes] = None
-_key_source: Optional[str] = None
+_instance_dir: Path | None = None
+_cipher: AESGCM | None = None
+_mac_key: bytes | None = None
+_key_source: str | None = None
 
 
 class SettingsCryptoError(Exception):
@@ -106,14 +107,14 @@ class SettingsIntegrityError(SettingsCryptoError):
 # ---------------------------------------------------------------------------
 
 
-def is_secret_key(key: Optional[str]) -> bool:
+def is_secret_key(key: str | None) -> bool:
     """True when a Settings key holds a secret that must be encrypted at rest."""
     k = (key or "").strip().upper()
     if not k:
         return False
     if k in KNOWN_SECRET_KEYS:
         return True
-    if k.endswith("_KEY") or k.endswith("_API_KEY"):
+    if k.endswith("_KEY"):
         return True
     return any(word in k for word in _SECRET_WORDS)
 
@@ -133,7 +134,7 @@ def is_signed(value: object) -> bool:
     return isinstance(value, str) and value.startswith(MAC_PREFIX)
 
 
-def mask(value: Optional[str]) -> str:
+def mask(value: str | None) -> str:
     """Display-safe hint: '' when empty, '****' when short, else '****' + last 4."""
     if not value:
         return ""
@@ -144,7 +145,7 @@ def mask(value: Optional[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Secret files (shared with app.py for instance/.flask_secret)
+# Secret files (shared with the app for instance/.flask_secret)
 # ---------------------------------------------------------------------------
 
 
@@ -160,7 +161,7 @@ def _tighten_permissions(path: Path) -> None:
         pass
 
 
-def read_or_create_secret_file(path: PathLike, factory: Callable[[], str]) -> "tuple[str, bool]":
+def read_or_create_secret_file(path: PathLike, factory: Callable[[], str]) -> tuple[str, bool]:
     """Return (value, created) for a small secret file, creating it atomically.
 
     The value is written to a 0o600 temp file in the same directory and then
@@ -219,7 +220,7 @@ def read_or_create_secret_file(path: PathLike, factory: Callable[[], str]) -> "t
 # ---------------------------------------------------------------------------
 
 
-def configure(instance_dir: Optional[PathLike] = None) -> None:
+def configure(instance_dir: PathLike | None = None) -> None:
     """Set the directory holding .settings_key and drop any cached key."""
     global _instance_dir, _cipher, _mac_key, _key_source
     with _lock:
@@ -230,6 +231,7 @@ def configure(instance_dir: Optional[PathLike] = None) -> None:
 
 
 def instance_dir() -> Path:
+    """The folder of the key files: from configure(), INSTANCE_DIR, or next to this file."""
     if _instance_dir is not None:
         return _instance_dir
     env_dir = os.getenv("INSTANCE_DIR")
@@ -254,6 +256,7 @@ def decode_key(text: str) -> bytes:
 
 
 def generate_key_text() -> str:
+    """A new random key in the form SETTINGS_ENCRYPTION_KEY accepts."""
     return base64.b64encode(_secrets.token_bytes(KEY_BYTES)).decode("ascii")
 
 
@@ -276,7 +279,7 @@ def _load_cipher() -> AESGCM:
             key_path = instance_dir() / KEY_FILENAME
             text, created = read_or_create_secret_file(key_path, generate_key_text)
             key = decode_key(text)
-            # The caller (app.py) reports a generated key once at startup.
+            # The caller (create_app()) reports a generated key once at startup.
             source = "generated" if created else "file"
         _mac_key = _derive_mac_key(key)
         _cipher = AESGCM(key)
@@ -290,7 +293,7 @@ def _load_mac_key() -> bytes:
     return _mac_key
 
 
-def key_source() -> Optional[str]:
+def key_source() -> str | None:
     """'env', 'file' or 'generated' once the key has been loaded, else None."""
     return _key_source
 
@@ -316,7 +319,7 @@ def _aad(name: str) -> bytes:
     return _AAD_PREFIX + name.encode("utf-8")
 
 
-def encrypt(plaintext: str, name: Optional[str] = None) -> str:
+def encrypt(plaintext: str, name: str | None = None) -> str:
     """Encrypt a string for the Settings row ``name``: 'enc:v2:<b64 nonce>:<b64 ciphertext>'.
 
     The name is the associated data, so the value only decrypts under that name.
@@ -324,7 +327,7 @@ def encrypt(plaintext: str, name: Optional[str] = None) -> str:
     'enc:' is still a key).
 
     Without ``name`` this writes the older unbound 'enc:v1:' format and returns
-    already encrypted values unchanged; app.py always passes the name.
+    already encrypted values unchanged; the app always passes the name.
     """
     if plaintext is None:
         raise TypeError("encrypt() needs a string")
@@ -345,7 +348,7 @@ def encrypt(plaintext: str, name: Optional[str] = None) -> str:
     )
 
 
-def decrypt(value: str, name: Optional[str] = None, *, allow_v1: bool = True) -> str:
+def decrypt(value: str, name: str | None = None, *, allow_v1: bool = True) -> str:
     """Decrypt an 'enc:v2:' (needs ``name``) or 'enc:v1:' value.
 
     Anything without an 'enc:' prefix is returned unchanged. ``allow_v1=False``
