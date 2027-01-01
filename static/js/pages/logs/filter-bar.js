@@ -48,12 +48,16 @@ export function createFilterBar({ onChange }) {
 
   const more = el("button", { class: "btn logs-more", type: "button", "aria-expanded": "false", onclick: () => more.setAttribute("aria-expanded", String(more.getAttribute("aria-expanded") !== "true")) });
   const results = el("div", { class: "logs-results", role: "group", "aria-label": "Result" });
-  const clear = el("button", { class: "btn btn--ghost btn--sm", type: "button", onclick: () => { onChange({ ...NO_FILTERS }); search.focus(); } }, icon("close"), "Clear filters");
+  const clear = el("button", { class: "btn btn--ghost btn--sm", type: "button", onclick: () => { sent = null; onChange({ ...NO_FILTERS }); search.focus(); } }, icon("close"), "Clear filters");
 
   let pause = null;
+  let sent = null; // the text of the last query
   const searchNow = (typing) => {
     clearTimeout(pause);
-    if (search.value.trim() !== search.dataset.sent) onChange({ q: search.value.trim() }, { typing });
+    const text = search.value.trim();
+    if (text === sent) return;
+    sent = text;
+    onChange({ q: text }, { typing });
   };
   search.addEventListener("input", () => { clearTimeout(pause); pause = setTimeout(searchNow, TYPING_PAUSE, true); });
   search.addEventListener("keydown", (event) => { if (event.key === "Enter") searchNow(false); });
@@ -72,9 +76,11 @@ export function createFilterBar({ onChange }) {
     /** Show a query, with the values that occur in the data and the numbers of the last answer
         (counts is null when it failed). */
     update(query, { values, counts }) {
-      search.dataset.sent = query.q;
-      // Never take letters away from somebody who is typing.
-      if (document.activeElement !== search || !query.q) search.value = query.q;
+      // An answer can arrive while somebody types. Their text stays, unless the query was changed elsewhere.
+      if (query.q !== sent) {
+        clearTimeout(pause);
+        search.value = sent = query.q;
+      }
       const hasDays = Boolean(query.start_date || query.end_date);
       time.set([...Object.entries(TIME_SPANS), [DAYS, "Choose days"]], hasDays ? DAYS : query.range, "Any time");
       kind.set(kindChoices(values.kinds, query.kind.join()), query.kind.join(), "All");

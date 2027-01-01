@@ -106,6 +106,24 @@ def test_filters_are_in_the_address_and_survive_a_reload(open_page, saved):
     has_rows(page, 1)
 
 
+def test_an_answer_does_not_take_away_what_is_being_typed(open_page, saved):
+    page = open_page("/logs")
+    page.route("**/api/logs?*", lambda route: (page.wait_for_timeout(200), route.continue_()))
+    page.click("[data-result=blocked]")
+    page.locator("input[type=search]").press_sequentially("card 4", delay=60)
+    page.wait_for_url("**q=card+4&verdict=blocked")
+    assert page.input_value("input[type=search]") == "card 4"
+    page.unroute_all(behavior="ignoreErrors")
+
+
+def test_an_ended_session_goes_to_the_sign_in_page(open_page, saved):
+    page = open_page("/logs")
+    page.watch.expected = ["401"]
+    page.context.clear_cookies()
+    page.click("[data-result=blocked]")
+    page.wait_for_url("**/login")
+
+
 def test_no_match_says_so_and_offers_a_way_out(open_page, saved):
     page = open_page("/logs?q=nothing+has+this+text")
     assert page.inner_text(".state__title") == "No runs match these filters"
@@ -162,7 +180,7 @@ def test_quick_view_with_the_keyboard(open_page, saved):
     now = page.get_attribute(ROWS + "[aria-selected]", "data-key")
     page.keyboard.press("Escape")
     assert not page.locator(".run-panel").is_visible()
-    assert page.evaluate("document.activeElement.closest('tr').dataset.key") == now
+    expect(page.locator("tr[data-key='%s'] [data-action=panel]" % now)).to_be_focused()
     assert page.locator(ROWS + "[aria-selected]").count() == 0
 
 

@@ -1665,20 +1665,19 @@ def test_frontend_redirects_to_login_on_401():
     api_fetch = _js_function(utils, "export async function apiFetch")
     assert "response.status === 401" in api_fetch and "redirectToLogin()" in api_fetch
     assert 'window.location.assign("/login")' in _js("core/api.js")
-    for page in ("pages/dashboard.js", "pages/logs.js", "pages/playground.js", "pages/benchmarking.js"):
+    for page in ("pages/dashboard.js", "pages/playground.js", "pages/benchmarking.js"):
         source = _js(page)
         assert "apiFetch(" in source, page
         assert not re.search(r"(?<![\w.])fetch\(", source), page  # every API call goes through apiFetch
     dashboard = _js("pages/dashboard.js")
     assert "if (!response.ok" in _js_function(dashboard, "async function loadAnalytics")
-    assert "if (!response.ok" in _js_function(_js("pages/logs.js"), "async function loadLogs")
 
 
 def test_frontend_never_shows_a_failed_scan_as_safe():
     # The lists show the verdict of the server; they work nothing out from the other fields.
-    for page, function in (("pages/dashboard.js", "function updateFeed"), ("pages/logs.js", "function updateLogsTable")):
-        source = _js_function(_js(page), function)
-        assert "verdictBadge(log.verdict)" in source and '"Safe"' not in source, page
+    # tests/e2e/test_logs.py checks the same for Logs in a browser.
+    feed = _js_function(_js("pages/dashboard.js"), "function updateFeed")
+    assert "verdictBadge(log.verdict)" in feed and '"Safe"' not in feed
     assert "trace.verdict" in _js_function(_js("shared/pipeline.js"), "export function scanToStages")
     display = _js_function(_js("shared/traffic-flow.js"), "export function displayResults")
     assert "data.guardrails_outbound_error" in display and "scanToStages(" in display
