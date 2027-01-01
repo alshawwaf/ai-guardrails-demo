@@ -1,6 +1,7 @@
 """Run all: every scenario against the fake servers, expected against actual."""
 
 import threading
+from dataclasses import replace
 
 import pytest
 
@@ -46,6 +47,21 @@ def test_the_whole_library_without_a_model(app, signed_in, demo_servers):
     assert found["leaked-secret"] == ["pii/custom"] and found["code-help"] == []
     item = batch["items"][0]
     assert signed_in.get("/api/runs/" + item["run_id"]).get_json()["verdict"] == item["verdict"]
+
+
+def test_the_median_is_the_time_of_a_real_scan(signed_in, demo_servers, monkeypatch):
+    """Of two scans the faster one, as on the Dashboard, and not a time between them."""
+    times = iter([100, 200])
+
+    def timed(request, guard):
+        run = run_guarded(request, guard)
+        run.inbound.exchange = replace(run.inbound.exchange, ms=next(times))
+        return run
+
+    monkeypatch.setattr("guardrails.batch.run_guarded", timed)
+    batch = finished(signed_in, scenarios=["iban", "code-help"])
+    assert sorted(item["scan_ms"] for item in batch["items"]) == [100, 200]
+    assert batch["summary"]["median_scan_ms"] == 100
 
 
 def test_detect_mode_is_not_a_miss_and_not_a_block(signed_in, demo_servers, monkeypatch):
