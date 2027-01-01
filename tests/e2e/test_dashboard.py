@@ -315,6 +315,30 @@ def test_the_charts_follow_presentation_mode(open_page, saved):
     assert page.evaluate("Chart.getChart(document.querySelector('.dash-activity canvas')).scales.x.ctx.font").startswith("16.25px")
 
 
+@pytest.mark.parametrize("present", [False, True])
+def test_the_table_of_the_chart_has_all_columns_in_view(open_page, saved, present):
+    page = open_page("/dashboard?range=30d")
+    page.wait_for_selector(NUMBERS)
+    if present:
+        page.click("#present-toggle")
+    page.click(".dash-activity .chart__data summary")
+    page.wait_for_selector(".dash-activity .chart__data td")
+    assert page.evaluate("(() => { const n = document.querySelector('.dash-activity .table-wrap'); return n.scrollWidth - n.clientWidth; })()") <= 0
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_the_report_is_short_and_says_what_is_not_counted(open_page, saved, present):
+    page = open_page("/dashboard?range=30d")
+    page.wait_for_selector(NUMBERS)
+    if present:
+        page.click("#present-toggle")
+    assert len(re.findall(rb"/Type\s*/Page\b", page.pdf(prefer_css_page_size=True))) <= 3
+    page.emulate_media(media="print")
+    expect(page.locator(".dash-speed > .help")).to_be_visible()
+    expect(page.locator(".dash-models > .help")).to_contain_text("are not counted here")
+    expect(page.locator(".dash-only-screen")).to_be_hidden()
+
+
 def test_the_report_fits_the_paper(open_page, saved):
     page = open_page("/dashboard?range=24h", color_scheme="dark")
     page.wait_for_selector(NUMBERS)

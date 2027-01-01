@@ -99,7 +99,8 @@ export function createStepTimes() {
 export function createModels() {
   const body = scrollBox("Models in Playground runs");
   // The list in Logs is longer than "Asked": it has the runs that were stopped before the model too.
-  const note = el("p", { class: "muted small help" }, "A name opens all runs with this model, also those that were stopped before it was asked. Runs that an older version saved without times are not counted here.");
+  const note = el("p", { class: "muted small help" },
+    el("span", { class: "dash-only-screen" }, "A name opens all runs with this model, also those that were stopped before it was asked. "), "Runs that an older version saved without times are not counted here.");
   return {
     element: el("section", { class: "card card--flush dash-models" }, el("div", { class: "card__head" }, el("h2", { class: "dash-title" }, "Models in Playground runs")), body, note),
     update({ models }, period) {

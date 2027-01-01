@@ -17,6 +17,8 @@
   .dash-findings { grid-column: span 5; }
   .dash-speed { grid-column: span 7; }
   .dash-models { grid-column: span 5; }
+  /* Large type: the open table gets the whole line, or its last columns are out of sight */
+  :root[data-present] .dash-activity:has(.chart__data[open]) { grid-column: 1 / -1; }
   .dash-title { font-size: var(--fs-md); }
   .dash-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-4); margin-bottom: var(--sp-4); }
   .dash-card-head .card__lead { order: 3; width: 100%; margin: 0; }
@@ -159,7 +161,9 @@
   }
 
   /* ------------------------------------------------------------- the report */
-  .dash.is-printing { width: 43.75rem; } /* A4 without the margins */
+  .dash.is-printing { width: 700px; } /* A4 without the margins */
+  .is-printing .dash-activity .chart__box { height: 10rem; }
+  .is-printing .dash-speed .chart__box { height: 9.5rem; }
   .is-printing .dash-activity,
   .is-printing .dash-findings,
   .is-printing .dash-speed,
@@ -170,14 +174,29 @@
     .dash-bar-row,
     .dash .chart__data,
     .dash .dash-more,
-    .dash .help,
+    .dash-only-screen,
     .dash-latest .btn { display: none; }
+    :root[data-present] { font-size: 16px; } /* paper needs no large type */
     .dash-report { display: block; color: var(--text-muted); }
     .dash-report__title { color: var(--text); font-size: var(--fs-2xl); font-weight: 700; }
     .dash { gap: var(--sp-3); }
     .dash .card { box-shadow: none; break-inside: avoid; }
-    .dash-result { min-height: 1.75rem; } /* leaves room for the chart on the first page */
-    .dash-run { grid-template-columns: 6.5rem 11.5rem minmax(0, 1fr) 4rem; gap: var(--sp-1) var(--sp-4); align-items: start; min-height: 0; padding-block: var(--sp-1); }
+    .dash .card:not(.card--flush) { padding: var(--sp-4); }
+    /* Low parts, so that a page has more than one of them */
+    .dash-first { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: var(--sp-5); }
+    .dash-outcome { padding: 0 0 0 var(--sp-5); border: 0; border-left: 1px solid var(--border); }
+    .dash-results { grid-template-columns: minmax(0, 1fr); }
+    .dash-result { min-height: 1.5rem; }
+    .dash-headline__count { font-size: 3rem; }
+    .dash-headline__text { font-size: var(--fs-md); }
+    .dash-card-head { margin-bottom: var(--sp-2); }
+    .dash-bars { display: block; columns: 2; column-gap: var(--sp-5); }
+    .dash-bars li { break-inside: avoid; }
+    .dash-bar { grid-template-columns: 9.5rem minmax(0, 1fr) 2rem; min-height: 1.75rem; }
+    .dash-latest { break-inside: auto; }
+    .dash-latest .card__head { break-after: avoid; }
+    .dash-run { break-inside: avoid; }
+    .dash-run { grid-template-columns: 5.5rem 11rem minmax(0, 1fr) 3.5rem; gap: var(--sp-1) var(--sp-2); align-items: start; min-height: 0; padding-block: var(--sp-1); }
     .dash-run__prompt { white-space: normal; }
     .dash-run__ms { grid-area: 1 / 4; }
     .dash-run__tags { grid-column: 3; flex-wrap: wrap; justify-content: flex-start; }

@@ -113,6 +113,7 @@ test("every result has its place in the bar", () => {
 });
 
 test("places, sources and shares in words", () => {
+  assert.deepEqual(blockedPlaces({ prompt: 0, reply: 2, agent: 0, gateway: 0, unknown: 0 }), ["2 stopped at the reply"]); // a model did not have to write it
   assert.deepEqual(blockedPlaces({ prompt: 3, reply: 0, agent: 0, gateway: 1, unknown: 2 }),
     ["3 stopped at the prompt, before the model saw it", "1 stopped by the gateway", "2 saved by an older version, which did not say where"]);
   assert.equal(sources({ playground: 1, gateway: 2, benchmark: 1 }),
@@ -132,6 +133,19 @@ test("an interval is named as the server sent it, in the time of the reader", ()
   assert.equal(intervalName("2026-03-02T09:05:00+05:30", 60), "09:05");
   assert.equal(intervalName("2026-03-02T09:55:00Z", 300), "09:55 to 10:00");
   assert.equal(intervalName("2026-03-02T23:00:00Z", 3600), "2 Mar, 23:00 to 00:00");
+});
+
+test("the last interval ends when the numbers were counted", () => {
+  const start = "2026-03-02T15:40:00+02:00";
+  assert.equal(intervalName(start, 300, "2026-03-02T13:42:30Z"), "15:40 to 15:42"); // the server can have another time zone
+  assert.equal(intervalName(start, 300, "2026-03-02T14:10:00Z"), "15:40 to 15:45");
+  assert.equal(intervalName(start, 300, "2026-03-02T13:40:20Z"), "15:40");
+  const one = point(start, { passed: 3 });
+  assert.equal(activityText([one], 300, "2026-03-02T13:42:30Z"), "All 3 runs from 15:40 to 15:42, none of them blocked.");
+  assert.equal(activityText([one], 300, "2026-03-02T13:40:20Z"), "All 3 runs at 15:40, none of them blocked.");
+  const hour = point("2026-03-02T15:00:00+02:00", { passed: 3 });
+  assert.equal(activityText([hour], 3600, "2026-03-02T13:42:30Z"), "All 3 runs on 2 Mar from 15:00 to 15:42, none of them blocked.");
+  assert.equal(activityText([hour], 3600, "2026-03-02T13:00:30Z"), "All 3 runs on 2 Mar at 15:00, none of them blocked.");
 });
 
 test("the sentence of the timeline", () => {

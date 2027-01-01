@@ -33,6 +33,7 @@ export const presentSeries = (points) => SERIES.filter((series) => points.some((
 export function createActivity() {
   let points = [];
   let step = 60;
+  let until; // when the numbers were counted
   const text = el("p", { class: "card__lead" });
   const legend = el("ul", { class: "dash-legend" });
 
@@ -65,7 +66,7 @@ export function createActivity() {
             multiKeyBackground: "transparent",
             filter: (item) => item.raw > 0,
             callbacks: {
-              title: ([item]) => (item ? intervalName(points[item.dataIndex].start, step) : ""),
+              title: ([item]) => (item ? intervalName(points[item.dataIndex].start, step, until) : ""),
               footer: (items) => (items.length ? `${formatCount(points[items[0].dataIndex].runs)} in all` : ""),
             },
           },
@@ -80,7 +81,7 @@ export function createActivity() {
       const series = presentSeries(points);
       return {
         head: ["Time", "Runs", ...series.map((one) => one.label)],
-        rows: points.filter((point) => point.runs).map((point) => [intervalName(point.start, step),
+        rows: points.filter((point) => point.runs).map((point) => [intervalName(point.start, step, until),
           formatCount(point.runs), ...series.map((one) => formatCount(countOf(point, one)))]),
       };
     },
@@ -93,7 +94,8 @@ export function createActivity() {
     update(data) {
       points = data.timeline_points;
       step = data.period.step_seconds;
-      text.textContent = activityText(points, step);
+      until = data.period.end;
+      text.textContent = activityText(points, step, until);
       legend.replaceChildren(...presentSeries(points).map((series) => el("li", {},
         el("span", { class: partClass(series.verdicts[0]) }), series.label)));
       return chart.draw();

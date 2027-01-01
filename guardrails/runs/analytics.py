@@ -165,9 +165,9 @@ def _timeline(period, intervals, scans, finds):
 
 
 def _count_blocked_at(period):
-    """Where the blocked runs were stopped: at the prompt, before the model saw it, at the reply
-    of the model, at a step of an agent walk-through, or by the gateway. ``unknown`` are runs of
-    older versions, which did not save it."""
+    """Where the blocked runs were stopped: at the prompt, before the model saw it, at the reply,
+    at a step of an agent walk-through, or by the gateway. ``unknown`` are runs of older versions,
+    which did not save it."""
     places = {"inbound": "prompt", "outbound": "reply"}
     counted = Counter()
     for kind, stage, count in db.session.execute(

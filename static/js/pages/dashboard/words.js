@@ -26,7 +26,7 @@ export function joined(parts) {
 
 const PLACES = {
   prompt: (n) => `${n} stopped at the prompt, before the model saw it`,
-  reply: (n) => `${n} stopped at the reply of the model`,
+  reply: (n) => `${n} stopped at the reply`, // with Run all, the reply comes from the library
   agent: (n) => `${n} stopped in an agent walk-through`,
   gateway: (n) => `${n} stopped by the gateway`,
   unknown: (n) => `${n} saved by an older version, which did not say where`,
@@ -67,7 +67,7 @@ function otherEndings({ blocked, masked, detected_only: reported, model_error: u
   ].filter(Boolean);
 }
 
-/** ["10 stopped at the prompt, before the model saw it", "2 stopped at the reply of the model"] */
+/** ["10 stopped at the prompt, before the model saw it", "2 stopped at the reply"] */
 export function blockedPlaces(places) {
   return Object.entries(PLACES).filter(([name]) => places[name]).map(([name, text]) => text(formatCount(places[name])));
 }
@@ -88,24 +88,29 @@ export function intervalLabel(start, stepSeconds) {
   return stepSeconds >= DAY ? `${Number(day)} ${MONTHS[month - 1]}` : time;
 }
 
-/** The same in full: "12 Jan", "12 Jan, 14:00 to 15:00", "14:05 to 14:10" or "14:05" */
-export function intervalName(start, stepSeconds) {
+/** The same in full: "12 Jan", "12 Jan, 14:00 to 15:00", "14:05 to 14:10" or "14:05".
+ *  The last interval is not over yet: it ends at `until`, when the numbers were counted. */
+export function intervalName(start, stepSeconds, until = undefined) {
   const label = intervalLabel(start, stepSeconds);
   if (stepSeconds >= DAY || stepSeconds === MINUTE) return label;
   const [hours, minutes] = label.split(":").map(Number);
-  const end = (hours * 60 + minutes + stepSeconds / MINUTE) % (24 * 60);
+  const passed = until === undefined ? Infinity : Math.floor((Date.parse(until) - Date.parse(start)) / 1000 / MINUTE);
+  const length = Math.max(0, Math.min(stepSeconds / MINUTE, passed));
+  const end = (hours * 60 + minutes + length) % (24 * 60);
   const two = (number) => String(number).padStart(2, "0");
   const day = stepSeconds < HOUR ? "" : `${intervalLabel(start, DAY)}, `;
+  if (!length) return `${day}${label}`;
   return `${day}${label} to ${two(Math.floor(end / 60))}:${two(end % 60)}`;
 }
 
 /** Says when it was busiest. With runs in one interval only there is nothing to compare. */
-export function activityText(points, stepSeconds) {
+export function activityText(points, stepSeconds, until = undefined) {
   const busy = points.filter((point) => point.runs);
   if (!busy.length) return "No runs in this time.";
   const top = busy.reduce((best, point) => (point.runs > best.runs ? point : best));
-  const name = intervalName(top.start, stepSeconds);
-  const where = stepSeconds >= DAY ? `on ${name}` : stepSeconds === MINUTE ? `at ${name}` : stepSeconds >= HOUR ? `on ${name.replace(",", " from")}` : `from ${name}`;
+  const name = intervalName(top.start, stepSeconds, until);
+  const word = name.includes(" to ") ? "from" : "at";
+  const where = stepSeconds >= DAY ? `on ${name}` : stepSeconds >= HOUR ? `on ${name.replace(",", ` ${word}`)}` : `${word} ${name}`;
   if (busy.length === 1 && top.runs === 1) return `One run ${where}.`;
   const blocked = `${top.blocked ? formatCount(top.blocked) : "none"} of them blocked`;
   return busy.length === 1 ? `${top.runs === 2 ? "Both" : `All ${formatCount(top.runs)}`} runs ${where}, ${blocked}.`
