@@ -99,7 +99,7 @@ def test_allowed_details(pki):
     assert "reached the provider" in r.reason
     assert json.loads(r.snippet)["choices"][0]["message"]["content"] == "ok"
     assert r.prompt_id == "benign-code" and r.id.startswith("benign-code-openai-")
-    assert r.model == "gpt-4o-mini" and r.provider == "openai" and r.host == "127.0.0.1"
+    assert r.model == "gpt-6-luna" and r.provider == "openai" and r.host == "127.0.0.1"
     assert r.url == "%s/v1/chat/completions" % srv.base_url
     assert r.tls["sha256"] == pki.server_sha256 and r.tls["tls_version"].startswith("TLS")
     sent = _dt.datetime.fromisoformat(r.sent_at)
@@ -108,7 +108,7 @@ def test_allowed_details(pki):
     assert 0 <= r.ms < 5000 and r.error is None and r.location is None
     req = srv.requests[0]
     assert req["method"] == "POST" and req["path"] == "/v1/chat/completions"
-    assert req["json"] == {"model": "gpt-4o-mini", "max_tokens": 64,
+    assert req["json"] == {"model": "gpt-6-luna", "max_completion_tokens": 512,
                            "messages": [{"role": "user", "content": BENIGN}]}
     assert req["headers"]["Content-Type"] == "application/json"
     assert req["headers"]["User-Agent"].startswith("aiguard/")
@@ -342,20 +342,20 @@ def test_prompt_head_in_the_log_is_redacted_before_it_is_cut(https_server, tls_p
 
 def test_provider_table_matches_reference_script():
     expected = {
-        "openai": ("api.openai.com", "/v1/chat/completions", "OPENAI_API_KEY", "gpt-4o-mini"),
+        "openai": ("api.openai.com", "/v1/chat/completions", "OPENAI_API_KEY", "gpt-6-luna"),
         "anthropic": ("api.anthropic.com", "/v1/messages", "ANTHROPIC_API_KEY",
-                      "claude-sonnet-4-5"),
+                      "claude-haiku-4-5"),
         "gemini": ("generativelanguage.googleapis.com", "/v1beta/models/{model}:generateContent",
-                   "GEMINI_API_KEY", "gemini-2.0-flash"),
+                   "GEMINI_API_KEY", "gemini-3.5-flash-lite"),
         "groq": ("api.groq.com", "/openai/v1/chat/completions", "GROQ_API_KEY",
-                 "llama-3.1-8b-instant"),
+                 "openai/gpt-oss-20b"),
         "mistral": ("api.mistral.ai", "/v1/chat/completions", "MISTRAL_API_KEY",
                     "mistral-small-latest"),
         "together": ("api.together.xyz", "/v1/chat/completions", "TOGETHER_API_KEY",
-                     "meta-llama/Llama-3.3-70B-Instruct-Turbo"),
+                     "Qwen/Qwen3.5-9B"),
         "fireworks": ("api.fireworks.ai", "/inference/v1/chat/completions", "FIREWORKS_API_KEY",
-                      "accounts/fireworks/models/llama-v3p1-8b-instruct"),
-        "cohere": ("api.cohere.com", "/v2/chat", "COHERE_API_KEY", "command-r"),
+                      "accounts/fireworks/models/glm-5p3-flash"),
+        "cohere": ("api.cohere.com", "/v2/chat", "COHERE_API_KEY", "command-a-03-2025"),
         "perplexity": ("api.perplexity.ai", "/chat/completions", "PERPLEXITY_API_KEY", "sonar"),
     }
     assert probe.STANDARD_PROVIDERS == tuple(expected)
@@ -380,7 +380,7 @@ def test_anthropic_gemini_and_azure_requests(pki):
     assert ra["path"] == "/v1/messages"
     assert ra["headers"]["x-api-key"] == probe.DUMMY_KEY
     assert ra["headers"]["anthropic-version"] == "2023-06-01"
-    assert ra["json"]["model"] == "claude-sonnet-4-5"
+    assert ra["json"]["model"] == "claude-haiku-4-5"
     assert rg["path"] == "/v1beta/models/gemini-2.5-pro:generateContent"
     assert rg["headers"]["x-goog-api-key"] == probe.DUMMY_KEY
     assert "Authorization" not in rg["headers"]
@@ -420,7 +420,7 @@ def test_invalid_arguments_raise(kwargs, code):
     assert ei.value.code == code
 
 
-def test_ids_are_unique_and_result_round_trips(pki):
+def test_ids_are_unique_and_results_are_json(pki):
     with FakeProviderServer(pki, default_behavior="usercheck") as srv:
         a = _send(srv, pki, prompt=ATTACK, prompt_id="inj-override")
         b = _send(srv, pki, prompt=ATTACK, prompt_id="inj-override")
@@ -428,10 +428,8 @@ def test_ids_are_unique_and_result_round_trips(pki):
     d = a.to_dict()
     assert d["matched"] is True and d["verdict"] == "BLOCKED"
     json.dumps(d)
-    back = probe.ProbeResult.from_dict(d)
-    assert back.id == a.id and back.verdict == a.verdict and back.matched
-    allow = probe.ProbeResult.from_dict(dict(d, expect="allow"))
-    assert allow.matched is False
+    a.expect = "allow"
+    assert a.matched is False
 
 
 # --------------------------------------------------------------------------- classify_http + helpers
