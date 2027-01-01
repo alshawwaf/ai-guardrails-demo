@@ -62,7 +62,6 @@ max-complexity = 10
 "aiguard/cli/checks.py" = ["C90"]
 "aiguard/cli/commands/info.py" = ["C90"]
 "aiguard/cli/commands/trust_ca.py" = ["C90"]
-"aiguard/cli/connection.py" = ["C90"]
 "aiguard/cli/demo.py" = ["C90"]
 "aiguard/cli/failures.py" = ["C90"]
 "aiguard/cli/plans.py" = ["C90"]
