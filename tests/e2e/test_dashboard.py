@@ -132,6 +132,16 @@ def test_latest_runs_have_the_verdict_of_the_server(open_page, app, saved):
         "/runs/" + run["id"] for run in runs]
 
 
+def test_a_harmless_prompt_that_was_blocked_names_its_scenario(open_page, app, saved):
+    page = open_page("/dashboard?range=24h")
+    page.wait_for_selector(NUMBERS)
+    assert page.locator(".dash-run", has_text="(scenario: Email with a hidden comment)").count() == 1
+    page.goto(app.url + "/logs")
+    row = page.locator("tbody tr", has_text="Scenario: Email with a hidden comment")
+    row.first.wait_for()
+    assert "Blocked" in row.first.inner_text()
+
+
 def test_a_latest_run_opens_as_a_page(open_page, saved):
     page = open_page("/dashboard?range=24h")
     page.wait_for_selector(NUMBERS)
@@ -188,6 +198,72 @@ def test_later_failures_keep_the_numbers_and_say_how_old_they_are(open_page, sav
     page.unroute("**/api/analytics*")
     refresh(page)
     expect(page.locator("#dashboard-fresh")).to_contain_text("Updated")
+    assert not page.get_attribute("#dashboard-fresh", "title")  # the reason went with the problem
+
+
+def test_only_numbers_that_were_drawn_are_announced(open_page, saved):
+    page = open_page("/dashboard?range=24h")
+    page.watch.expected = ["500"]
+    page.wait_for_selector(NUMBERS)
+    page.route("**/api/analytics*", lambda route: route.fulfill(status=500, json={"error": "Broken"}))
+    page.click("text=7 days")
+    page.wait_for_selector(".dash-notice [role=alert]")
+    page.wait_for_timeout(200)
+    assert page.locator("#announce").count() == 0 or "Numbers" not in page.inner_text("#announce")
+
+
+def test_the_report_has_every_detector(open_page, saved):
+    page = open_page("/settings")
+
+    def many(route):
+        data = route.fetch().json()
+        data["top_threats"] = [{"name": "moderated_content/made_up_%d" % number, "runs": 20 - number} for number in range(12)]
+        route.fulfill(json=data)
+
+    page.route("**/api/analytics*", many)
+    page.goto(page.url.replace("/settings", "/dashboard?range=24h"))
+    page.wait_for_selector(NUMBERS)
+    assert page.locator(".dash-bar:visible").count() == 7
+    page.emulate_media(media="print")
+    assert page.locator(".dash-bar:visible").count() == 12
+    page.emulate_media(media="screen")
+    page.click("text=Show 5 more")
+    assert page.locator(".dash-bar:visible").count() == 12
+
+
+def test_the_table_of_a_chart_fits_its_card(open_page, saved):
+    page = open_page("/settings")
+
+    def all_results(route):
+        data = route.fetch().json()
+        ids = ["blocked", "masked", "detected_only", "scan_error", "not_scanned", "passed", "unknown"]
+        for point in data["timeline_points"]:
+            point["verdicts"] = dict.fromkeys(ids, 10)
+            point["runs"] = 70
+        route.fulfill(json=data)
+
+    page.route("**/api/analytics*", all_results)
+    page.goto(page.url.replace("/settings", "/dashboard?range=24h"))
+    page.wait_for_selector(NUMBERS)
+    page.click(".dash-activity summary")
+    wrap = page.locator(".dash-activity .table-wrap")
+    assert wrap.evaluate("(n) => n.scrollWidth - n.clientWidth") <= 0
+    assert wrap.evaluate("(n) => [...n.querySelectorAll('td')].every((cell) => getComputedStyle(cell).textAlign === 'right')")
+    assert wrap.get_attribute("tabindex") == "0" and wrap.get_attribute("aria-label")
+
+
+def test_a_chart_comes_back_when_its_library_loads_later(open_page, saved):
+    page = open_page("/settings")
+    page.watch.expected = ["ERR_FAILED", "chart library could not be loaded"]
+    page.route("**/vendor/chart.umd.js", lambda route: route.abort())
+    page.goto(page.url.replace("/settings", "/dashboard?range=24h"))
+    page.wait_for_selector(".dash-activity [role=alert]")
+    assert page.locator(".dash-activity table").is_visible()
+    page.unroute("**/vendor/chart.umd.js")
+    page.click("text=7 days")
+    page.wait_for_selector(".dash-activity canvas")
+    assert page.locator(".dash-activity [role=alert]").count() == 0
+    assert not page.locator(".dash-activity table").is_visible()
 
 
 def test_a_request_that_never_ends_makes_the_numbers_old(open_page, saved):

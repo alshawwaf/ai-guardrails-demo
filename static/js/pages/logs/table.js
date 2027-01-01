@@ -6,7 +6,7 @@ import { detectorTag, verdictBadge } from "../../components/status.js";
 import { el, qsa } from "../../core/dom.js";
 import { formatMoment, formatMs, formatWhen, shorten } from "../../core/format.js";
 import { providerLabel } from "../../domain/providers.js";
-import { kindLabel, runUrl } from "../../domain/runs.js";
+import { kindLabel, runUrl, scenarioTitle } from "../../domain/runs.js";
 
 const TAGS_SHOWN = 2;
 // The first click on a column: the newest and the slowest first, words from A to Z.
@@ -79,7 +79,11 @@ export function createRunTable({ onSort, onPreview, onDelete }) {
 }
 
 // A link and not a button, so that a run can be opened in a new tab.
-const promptCell = (run) => el("a", { class: "logs-prompt", href: runUrl(run.id) }, shorten(run.prompt, 240).trim() || "No text");
+function promptCell(run) {
+  const scenario = scenarioTitle(run);
+  return el("div", {}, el("a", { class: "logs-prompt", href: runUrl(run.id) }, shorten(run.prompt, 240).trim() || "No text"),
+    scenario && el("span", { class: "logs-scenario" }, `Scenario: ${scenario}`));
+}
 
 function detectorCell(run) {
   const names = run.attack_vectors || [];

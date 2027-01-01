@@ -195,4 +195,6 @@ def _in_short(run):
         "provider": run.provider,
         "model": run.model,
         "total_ms": run.total_ms,
+        # With a harmless prompt the title says where the attack was.
+        "scenario": ((run.request_json or {}).get("scenario") or {}).get("title"),
     }

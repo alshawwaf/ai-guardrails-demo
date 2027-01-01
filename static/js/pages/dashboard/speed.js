@@ -1,6 +1,7 @@
 // What scanning costs in milliseconds, and how fast each model was.
 
 import { createChart } from "../../components/chart.js";
+import { scrollBox } from "../../components/scroll-box.js";
 import { emptyState } from "../../components/state.js";
 import { scanTitle } from "../../components/trace/words.js";
 import { el } from "../../core/dom.js";
@@ -96,7 +97,7 @@ export function createStepTimes() {
 }
 
 export function createModels() {
-  const body = el("div", { class: "table-wrap" });
+  const body = scrollBox("Models in Playground runs");
   // The list in Logs is longer than "Asked": it has the runs that were stopped before the model too.
   const note = el("p", { class: "muted small help" }, "A name opens all runs with this model, also those that were stopped before it was asked. Runs that an older version saved without times are not counted here.");
   return {

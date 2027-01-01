@@ -2,8 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { VERDICT_IDS } from "../../static/js/domain/verdicts.js";
+import { scenarioTitle } from "../../static/js/domain/runs.js";
 import { sameNumbers } from "../../static/js/pages/dashboard.js";
-import { countOf, presentSeries } from "../../static/js/pages/dashboard/activity.js";
+
+test("a low part of a bar keeps its colour", () => {
+  assert.deepEqual([1, 4, 6, 7, 100].map(gapAbove), [0, 0, 0, 2, 2]);
+});
+
+test("a run names its scenario, from Logs and from the Dashboard", () => {
+  assert.equal(scenarioTitle({ request: { scenario: { title: "Email" } } }), "Email");
+  assert.equal(scenarioTitle({ scenario: "Email" }), "Email");
+  assert.equal(scenarioTitle({ request: { scenario: null }, scenario: null }), "");
+});
+import { countOf, gapAbove, presentSeries } from "../../static/js/pages/dashboard/activity.js";
 import { logsUrl } from "../../static/js/pages/dashboard/links.js";
 import { clock, describePeriod, periodParams, readPeriod, savedStart, startDemo, writePeriod } from "../../static/js/pages/dashboard/period.js";
 import { RESULT_ORDER } from "../../static/js/pages/dashboard/results.js";

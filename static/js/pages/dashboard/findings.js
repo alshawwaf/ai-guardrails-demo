@@ -29,10 +29,11 @@ export function createFindings() {
     }
     const most = threats[0].runs;
     // A button that reveals a single line would take the place of that line.
-    const shown = all || threats.length <= SHOWN + 1 ? threats : threats.slice(0, SHOWN);
+    const shown = all || threats.length <= SHOWN + 1 ? threats.length : SHOWN;
     body.replaceChildren(
-      el("ol", { class: "dash-bars" }, shown.map((threat) => line(threat, most, period))),
-      threats.length > shown.length
+      // Paper has no button, so it gets every line.
+      el("ol", { class: "dash-bars" }, threats.map((threat, index) => line(threat, most, period, index < shown ? null : "dash-only-print"))),
+      threats.length > shown
         ? el("button", { class: "btn btn--ghost btn--sm dash-more", type: "button", onclick: showAll }, `Show ${threats.length - SHOWN} more`) : "");
   }
 
@@ -49,10 +50,10 @@ export function createFindings() {
   };
 }
 
-function line({ name, runs }, most, period) {
+function line({ name, runs }, most, period, className) {
   const bar = el("span", { class: "dash-bar__fill", dataset: { family: detectorInfo(name).family } });
   bar.style.width = `${(100 * runs) / most}%`;
-  return el("li", {}, el("a", { class: "dash-bar", href: logsUrl(period, { attack_vector: name }) },
+  return el("li", { class: className }, el("a", { class: "dash-bar", href: logsUrl(period, { attack_vector: name }) },
     detectorTag(name), el("span", { class: "dash-bar__track" }, bar),
     el("span", { class: "dash-bar__value" }, formatCount(runs), el("span", { class: "sr-only" }, runs === 1 ? " run" : " runs"))));
 }

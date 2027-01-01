@@ -32,6 +32,9 @@ const GATEWAY_DELIVERY = {
   blocked: "Nothing from the model. The gateway stopped the prompt.",
   model_error: "Nothing. The request got no answer.",
 };
+/** The title of the scenario that was run, or "". With a harmless prompt it says where the attack was. */
+export const scenarioTitle = (run) => run.request?.scenario?.title ?? run.scenario ?? "";
+
 /** What the user received in a run through the gateway. */
 export const gatewayDelivery = (verdict) => (Object.hasOwn(GATEWAY_DELIVERY, String(verdict)) ? GATEWAY_DELIVERY[verdict] : "The reply. Gateway Mode does not save its text.");
 

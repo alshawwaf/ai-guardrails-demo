@@ -5,7 +5,6 @@ import { icon } from "../components/icons.js";
 import { emptyState, errorState, loadingState } from "../components/state.js";
 import { api, isSignedOut, messageOf } from "../core/api.js";
 import { announce, el, qs } from "../core/dom.js";
-import { withinTime } from "../core/patience.js";
 import { latestOnly, poll } from "../core/poll.js";
 import { createActivity } from "./dashboard/activity.js";
 import { createFindings } from "./dashboard/findings.js";
@@ -46,42 +45,47 @@ export function init() {
 
   // ---- loading
 
-  const fetchNumbers = latestOnly((newer) => withinTime((signal) => api.get("/api/analytics", { params: periodParams(period), signal }), { signal: newer }));
+  const fetchNumbers = latestOnly((signal) => api.get("/api/analytics", { params: periodParams(period), signal }));
 
   function show(next) {
     period = next;
     history.pushState(null, "", `${window.location.pathname}${writePeriod(period)}`);
-    return load().then(() => announce(`Numbers ${describePeriod(period)}`));
+    return load().then((isDrawn) => isDrawn && announce(`Numbers ${describePeriod(period)}`));
   }
 
+  /** Resolves to true when new numbers were drawn. */
   async function load({ quietly = false } = {}) {
     times.update(period);
     if (!quietly) numbers.setAttribute("aria-busy", "true");
+    let isDrawn = false;
     try {
       const answer = await fetchNumbers();
-      if (!answer) return; // a newer request is on its way
+      if (!answer) return false; // a newer request is on its way
       shownAt = new Date();
       await draw(answer);
-      freshness.className = "dash-fresh";
-      freshness.replaceChildren(`Updated ${clock(shownAt)}`);
+      showFreshness(`Updated ${clock(shownAt)}`);
+      isDrawn = true;
     } catch (error) {
-      if (isSignedOut(error)) return;
-      if (quietly && data) showStale(error);
+      if (isSignedOut(error)) return false;
+      // The numbers stay, and the page says how old they are.
+      if (quietly && data) showFreshness(`Not up to date since ${clock(shownAt)}`, messageOf(error));
       else showFailure(error);
     }
     numbers.removeAttribute("aria-busy");
+    return isDrawn;
   }
 
-  /** The numbers stay, and the page says how old they are. */
-  function showStale(error) {
-    freshness.className = "pill pill--failed tone-warn";
-    freshness.title = messageOf(error);
-    freshness.replaceChildren(icon("error"), `Not up to date since ${clock(shownAt)}`);
+  /** How old the numbers are. `problem`: why they are not newer. */
+  function showFreshness(text, problem = "") {
+    freshness.className = problem ? "pill pill--failed tone-warn" : "dash-fresh";
+    freshness.title = problem;
+    freshness.replaceChildren(...(problem ? [icon("error")] : []), text);
   }
 
   function showFailure(error) {
     data = null;
-    lead.textContent = freshness.textContent = "";
+    showFreshness("");
+    lead.textContent = "";
     lead.hidden = true;
     showNotice(errorState("Could not load the numbers", messageOf(error), () => {
       showNotice(loadingState("Counting the runs"));
@@ -132,7 +136,7 @@ export function init() {
         period.range !== "30d" && el("button", { class: "btn", type: "button", onclick: () => show({ range: "30d" }) }, "Show the last 30 days"));
       return emptyState(`No runs ${describePeriod(period)}`, "Choose a longer time, or send a prompt.", actions);
     }
-    return firstNotice(await withinTime((signal) => api.get("/api/readiness", { signal })).catch(() => null), playground);
+    return firstNotice(await api.get("/api/readiness").catch(() => null), playground);
   }
 
   // ---- the report
