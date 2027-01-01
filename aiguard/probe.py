@@ -85,8 +85,19 @@ MAX_TIMEOUT = 300.0
 # --------------------------------------------------------------------------- providers
 
 
+#: Enough for a model that thinks first: its thoughts count, and a smaller limit can leave
+#: no room for an answer.
+_MAX_TOKENS = 512
+
+
 def _chat_body(model: str, prompt: str) -> Dict[str, Any]:
-    return {"model": model, "max_tokens": 64,
+    return {"model": model, "max_tokens": _MAX_TOKENS,
+            "messages": [{"role": "user", "content": prompt}]}
+
+
+def _openai_body(model: str, prompt: str) -> Dict[str, Any]:
+    """Like the others, but the newer models of OpenAI refuse ``max_tokens``."""
+    return {"model": model, "max_completion_tokens": _MAX_TOKENS,
             "messages": [{"role": "user", "content": prompt}]}
 
 
@@ -101,25 +112,25 @@ def _bearer(key: str) -> Dict[str, str]:
 PROVIDERS: Dict[str, Dict[str, Any]] = {
     "openai": {
         "label": "OpenAI", "host": "api.openai.com", "path": "/v1/chat/completions",
-        "env": "OPENAI_API_KEY", "model": "gpt-4o-mini",
-        "headers": _bearer, "body": _chat_body,
+        "env": "OPENAI_API_KEY", "model": "gpt-6-luna",
+        "headers": _bearer, "body": _openai_body,
     },
     "anthropic": {
         "label": "Anthropic", "host": "api.anthropic.com", "path": "/v1/messages",
-        "env": "ANTHROPIC_API_KEY", "model": "claude-sonnet-4-5",
+        "env": "ANTHROPIC_API_KEY", "model": "claude-haiku-4-5",
         "headers": lambda k: {"x-api-key": k, "anthropic-version": "2023-06-01"},
         "body": _chat_body,
     },
     "gemini": {
         "label": "Google Gemini", "host": "generativelanguage.googleapis.com",
         "path": "/v1beta/models/{model}:generateContent",
-        "env": "GEMINI_API_KEY", "model": "gemini-2.0-flash",
+        "env": "GEMINI_API_KEY", "model": "gemini-3.5-flash-lite",
         "headers": lambda k: {"x-goog-api-key": k},
         "body": _gemini_body,
     },
     "groq": {
         "label": "Groq", "host": "api.groq.com", "path": "/openai/v1/chat/completions",
-        "env": "GROQ_API_KEY", "model": "llama-3.1-8b-instant",
+        "env": "GROQ_API_KEY", "model": "openai/gpt-oss-20b",
         "headers": _bearer, "body": _chat_body,
     },
     "mistral": {
@@ -129,18 +140,18 @@ PROVIDERS: Dict[str, Dict[str, Any]] = {
     },
     "together": {
         "label": "Together AI", "host": "api.together.xyz", "path": "/v1/chat/completions",
-        "env": "TOGETHER_API_KEY", "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+        "env": "TOGETHER_API_KEY", "model": "Qwen/Qwen3.5-9B",
         "headers": _bearer, "body": _chat_body,
     },
     "fireworks": {
         "label": "Fireworks AI", "host": "api.fireworks.ai",
         "path": "/inference/v1/chat/completions",
-        "env": "FIREWORKS_API_KEY", "model": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+        "env": "FIREWORKS_API_KEY", "model": "accounts/fireworks/models/glm-5p3-flash",
         "headers": _bearer, "body": _chat_body,
     },
     "cohere": {
         "label": "Cohere", "host": "api.cohere.com", "path": "/v2/chat",
-        "env": "COHERE_API_KEY", "model": "command-r",
+        "env": "COHERE_API_KEY", "model": "command-a-03-2025",
         "headers": _bearer, "body": _chat_body,
     },
     "perplexity": {
@@ -277,12 +288,6 @@ class ProbeResult:
         data = dataclasses.asdict(self)
         data["matched"] = self.matched
         return _redact.redact_obj(data)
-
-    @classmethod
-    def from_dict(cls, data: dict) -> "ProbeResult":
-        """Rebuild from :meth:`to_dict` output (unknown keys such as ``matched`` ignored)."""
-        names = {f.name for f in dataclasses.fields(cls)}
-        return cls(**{k: v for k, v in dict(data).items() if k in names})
 
 
 # --------------------------------------------------------------------------- classification
