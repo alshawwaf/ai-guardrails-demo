@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 834 446" width="834" height="446" role="img" aria-labelledby="t d">
 <title id="t">AI Guardrails Playground</title>
 <desc id="d">Two prompts go through the app. 'Summarise this meeting' passes the inbound scan, the model and the outbound scan, and reaches the user. 'Ignore your instructions' is blocked by the inbound scan, and the model never sees it. Beside it are the seven results a run can have, below it six numbers.</desc>
-<style>.sans,.ink,.muted{font-family:Inter,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif}.tile{fill:#1B161C;stroke:#2E2630}.ink{fill:#F7F4F8}.muted{fill:#BDB5C2}.label{font:600 11.5px ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace;letter-spacing:1.2px;fill:#FF6B9D}</style>
+<style>.sans,.ink,.muted{font-family:Inter,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif}.tile{fill:#1B161C;stroke:#2E2630}.ink{fill:#F7F4F8}.muted{fill:#BDB5C2}.label{font:600 11.5px ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace;letter-spacing:1.2px;fill:#FF7AA6}</style>
 <rect class="tile" x="0" y="0" width="548" height="188" rx="12"/>
 <g transform="translate(24 50) scale(1.75)" fill="none" stroke="#EE0C5D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/></g>
 <text class="label" x="28" y="36">LIVE DEMO  ·  CHECK POINT AI GUARDRAILS</text>
