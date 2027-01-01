@@ -26,7 +26,7 @@ __all__ = ["web_text", "web_fix", "web_actions", "webify", "action_id", "check_a
 # Keys whose string (or list of strings) values are rewritten wherever they appear.
 TEXT_KEYS = frozenset({
     "why", "fix", "state", "message", "detail", "diagnosis", "reasons", "warnings", "note",
-    "after", "manual_steps",
+    "after", "manual_steps", "what", "describe",
 })
 _ROLLBACK_ID = r"[0-9a-fA-F]{4,32}"   # state.add_rollback ids: 6 hex characters
 _MGMT_CA = '"Management CA certificate (PEM)" on Connect'
@@ -154,8 +154,10 @@ _RULE_SOURCE: Sequence[Tuple[str, Replacement]] = (
     # ---- this computer's address as the gateway sees it (NAT, Docker)
     (r"--local-ip(?: IP)?(?: or AIGUARD_LOCAL_IP)?",
      '"Network address translation" on Connect'),
-    # ---- what is left of the program name
-    (r"(?<![\w./\\~-])aiguard(?![\w/\\-])(?!\.\w)", "AI Guard"),
+    # ---- where the demo traffic starts: the browser's computer is another one
+    (r"\b([Tt])his computer\b", r"\1his server"),
+    # ---- what is left of the program name (a quoted one is an object's or a user's name)
+    (r"(?<![\w./\\~'\"-])aiguard(?![\w/\\'\"-])(?!\.\w)", "AI Guard"),
 )
 _RULES: List[Tuple[Pattern[str], Replacement]] = [(re.compile(p), r) for p, r in _RULE_SOURCE]
 
