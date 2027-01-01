@@ -10,10 +10,8 @@ SECRET_ENV = {"openai": "OPENAI_API_KEY", "azure-openai": "AZURE_OPENAI_API_KEY"
 
 
 @pytest.fixture
-def settings_page(app_module, logged_in_client, monkeypatch):
-    """settings_page() -> HTML. No model server is asked."""
-    monkeypatch.setattr(app_module, "get_gemini_models", lambda: [])
-    monkeypatch.setattr(app_module, "get_ollama_models", lambda: [])
+def settings_page(logged_in_client, clean_settings):
+    """settings_page() -> HTML."""
     return lambda: logged_in_client.get("/settings").get_data(as_text=True)
 
 
@@ -31,7 +29,7 @@ def test_unknown_page_has_the_header_of_the_app(logged_in_client):
     html = response.get_data(as_text=True)
     assert response.status_code == 404 and response.mimetype == "text/html"
     assert "There is no page at this address" in html and 'id="site-nav"' in html
-    assert "script-src 'self'" in response.headers["Content-Security-Policy"]
+    assert "default-src 'self'" in response.headers["Content-Security-Policy"]
 
 
 def test_error_page_keeps_the_headers_of_the_error(logged_in_client):
@@ -50,12 +48,28 @@ def test_a_crash_shows_the_error_page(app_module, logged_in_client, monkeypatch)
     def crash(*_args, **_kwargs):
         raise RuntimeError("made-up detail")
 
-    monkeypatch.setitem(app_module.app.view_functions, "dashboard", crash)
+    monkeypatch.setitem(app_module.app.view_functions, "pages.dashboard", crash)
     monkeypatch.setitem(app_module.app.config, "PROPAGATE_EXCEPTIONS", False)
     response = logged_in_client.get("/dashboard")
     html = response.get_data(as_text=True)
     assert response.status_code == 500
     assert "The app made a mistake" in html and "made-up detail" not in html
+
+
+def test_a_crash_of_the_database_still_gets_an_answer(app_module, logged_in_client, monkeypatch):
+    def crash(*_args, **_kwargs):
+        raise RuntimeError("made-up detail")
+
+    monkeypatch.setattr("guardrails.api.helpers.render_template", crash)
+    response = logged_in_client.get("/no-such-page")
+    assert response.status_code == 404
+    assert "made-up detail" not in response.get_data(as_text=True)
+
+
+def test_signing_out_is_a_button_of_a_form(logged_in_client):
+    html = logged_in_client.get("/settings").get_data(as_text=True)
+    form = html.split('action="/logout"', 1)[0].rsplit("<form", 1)[1]
+    assert 'method="post"' in form
 
 
 # ---- sign-in -----------------------------------------------------------------------

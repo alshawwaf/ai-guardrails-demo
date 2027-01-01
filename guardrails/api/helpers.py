@@ -1,4 +1,4 @@
-"""Reading API requests, and JSON answers for the ones that cannot be served."""
+"""Reading API requests, and the answers for requests that cannot be served."""
 
 import json
 import logging
@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from functools import wraps
 
-from flask import jsonify, request
+from flask import jsonify, render_template, request
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import InternalServerError
 
@@ -33,12 +33,20 @@ def answer_api_error(error):
 
 
 def answer_http_error(error):
-    """JSON for 404, 405, 413 and the like on API paths, where pages expect it."""
-    if not is_api_path(request.path):
+    """A page with the app's header for 404, 405, 413 and the like; JSON on API paths."""
+    if request.endpoint == "static":
         return error
     response = error.get_response()  # keeps the status and headers such as Allow
-    response.set_data(json.dumps({"error": "%s (HTTP %s)" % (error.description, error.code)}))
-    response.mimetype = "application/json"
+    if is_api_path(request.path):
+        response.set_data(json.dumps({"error": "%s (HTTP %s)" % (error.description, error.code)}))
+        response.mimetype = "application/json"
+        return response
+    try:
+        response.set_data(render_template("error.html", code=error.code))
+    except Exception as exc:  # the header needs the database, which may be what failed
+        logging.error("The error page could not be shown: %s", clean_log_text(exc))
+        return error
+    response.mimetype = "text/html"
     return response
 
 
