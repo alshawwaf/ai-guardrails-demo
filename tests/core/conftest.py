@@ -27,7 +27,10 @@ from __future__ import annotations
 
 import datetime as _dt
 import http.server
+import os
+import socket
 import ssl
+import struct
 import sys
 import threading
 from pathlib import Path
@@ -60,6 +63,23 @@ def _isolate_redact_registry():
     snapshot = redact._registry_snapshot()
     yield
     redact._registry_restore(snapshot)
+
+
+@pytest.fixture(autouse=True)
+def _release_local_ports(monkeypatch: pytest.MonkeyPatch):
+    """Close client connections to 127.0.0.1 with a reset. The kit opens one connection for each
+    Management API command, and a normal close keeps the local port busy for minutes: a few test
+    runs side by side used up all ports of a Windows computer."""
+    connect = socket.create_connection
+    linger = struct.pack("HH", 1, 0) if os.name == "nt" else struct.pack("ii", 1, 0)
+
+    def create_connection(address: Any, *args: Any, **kwargs: Any) -> socket.socket:
+        sock = connect(address, *args, **kwargs)
+        if address[0] in ("127.0.0.1", "localhost"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+        return sock
+
+    monkeypatch.setattr(socket, "create_connection", create_connection)
 
 
 # --------------------------------------------------------------------------- test PKI

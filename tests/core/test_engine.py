@@ -91,7 +91,8 @@ def mgmt(pki):
 
 
 @pytest.fixture
-def make_session(aiguard_home, pki, provider, lakera_srv):
+def make_session(mgmt, aiguard_home, pki, provider, lakera_srv):
+    # ``mgmt`` first: sessions sign out at the end while their server still answers.
     sessions = []
 
     def make(**kw):

@@ -673,3 +673,10 @@ def test_lakera_guard_and_health(pki):
             401, {"error": "Unauthorized", "code": 401, "request_id": "r1"})
         assert srv.requests[-1]["headers"]["Authorization"] == "Bearer wrong-key"
         assert srv.errors == []
+
+
+def test_a_closed_client_connection_keeps_no_local_port(mgmt):
+    srv, _api = mgmt()
+    with socket.create_connection(("127.0.0.1", srv.port), timeout=5) as sock:
+        linger = sock.getsockopt(socket.SOL_SOCKET, socket.SO_LINGER, 4 if os.name == "nt" else 8)
+    assert linger[0] == 1 and not any(linger[2 if os.name == "nt" else 4:])
