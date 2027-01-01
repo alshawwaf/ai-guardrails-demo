@@ -17,8 +17,9 @@ console, error text) goes through :func:`redact` or :func:`redact_obj`.
 
 Passwords are masked without their last characters (``****``): a human-chosen password
 is short, so four characters are a large share of it. Values under password keys
-(``password``, ``passwd``, ``pwd``, ``passphrase`` ...) and secrets registered with
-``keep_tail=False`` are shown as ``****`` everywhere; API keys and tokens keep the
+(``password``, ``passwd``, ``pwd``, ``passphrase`` ...), passwords in URLs, HTTP Basic
+credentials and secrets registered with ``keep_tail=False`` are shown as ``****``
+everywhere; API keys and tokens keep the
 ``prefix****last4`` form so a presenter can tell two keys apart.
 
 Masked output is a fixed point: ``redact(redact(x)) == redact(x)``. The state
@@ -50,7 +51,8 @@ __all__ = [
 MASK = "****"
 
 # Longest first: "sk-ant-" must win over "sk-".
-KNOWN_PREFIXES = ("sk-ant-", "sk-", "lk_", "AKIA", "ghp_", "xoxb-")
+KNOWN_PREFIXES = ("sk-ant-", "sk-", "lk_", "AKIA", "ghp_", "xoxb-", "gsk_", "pplx-", "fw_",
+                  "tgp_v1_")
 
 # --------------------------------------------------------------------------- registry
 
@@ -183,7 +185,7 @@ def mask_secret(value: Optional[str], *, keep_tail: bool = True) -> str:
 
     ``None``/``""`` -> ``""``; fewer than 8 characters -> ``"****"``; otherwise a
     recognised provider prefix (``sk-ant-``, ``sk-``, ``lk_``, ``AKIA``, ``ghp_``,
-    ``xoxb-``) is kept when at least 8 characters follow it, then ``****`` and
+    ``xoxb-``, ``gsk_``, ``pplx-`` ...) is kept when at least 8 characters follow it, then ``****`` and
     the last 4 characters. A 64-hex Guard API key becomes ``****`` + last 4.
     ``keep_tail=False`` (passwords) always gives ``"****"`` for a non-empty value.
     """
@@ -220,8 +222,10 @@ _PRIVATE_KEY_RE = re.compile(
     r"(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|\Z)"
 )
 
+# The scheme length is capped: without it, a long token such as "a-a-a-..." is scanned again
+# from every word boundary (quadratic time).
 _URL_CREDS_RE = re.compile(
-    r"(?i)\b([a-z][a-z0-9+.\-]*://[^\s:/@\"'<>]+:)([^\s@/\"'<>]+)(@)"
+    r"(?i)\b([a-z][a-z0-9+.\-]{0,31}://[^\s:/@\"'<>]+:)([^\s@/\"'<>]+)(@)"
 )
 
 _COOKIE_HEADER_RE = re.compile(
@@ -238,9 +242,9 @@ _BEARER_RE = re.compile(r"(?i)\b(bearer[ \t]+)([A-Za-z0-9\-._~+/]{8,}=*)")
 
 _KV_KEYS = (
     r"x-chkp-sid|aws[-_]?secret[-_]?access[-_]?key|secret[-_]?access[-_]?key|"
-    r"client[-_]?secret|secret[-_]?key|private[-_]?key|"
+    r"client[-_]?secret|secret[-_]?key|private[-_]?key|(?:access|subscription)[-_]?key|"
     r"(?:access|refresh|auth|id|session|bearer)[-_]?token|"
-    r"api[-_]?key|apikey|passw(?:or)?d|passphrase|pwd|secret|token|sid|cookie"
+    r"api[-_]?keys?|passw(?:or)?d|passphrase|pwd|secret|token|sid|cookie"
 )
 
 _KV_RE = re.compile(
@@ -249,6 +253,14 @@ _KV_RE = re.compile(
     r"(?:\\(?P<q1>[\"'])(?P<v1>.*?)\\(?P=q1)"
     r"|(?P<q2>[\"'])(?P<v2>(?:\\.|(?!(?P=q2))[^\\])*)(?P=q2)"
     r"|(?P<v3>(?!(?:null|true|false|none)\b)[^\s\"',;}\])&<>]+))"
+)
+
+# Unquoted passwords: also glued to a prefix (PGPASSWORD=...), and a comma inside the value
+# belongs to it. Masking a neighbour (password=x,user=y) is better than showing half of it.
+_PASSWORD_KV_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9])([A-Za-z0-9]{0,24}passw(?:or)?d|passphrase|pwd)([ \t]*[:=][ \t]*)"
+    r"(?!\\?[\"'])(?!(?:null|true|false|none)\b)"
+    r"(?:[^\s\"',;}\])&<>]|,(?=[^\s,\"']))+"
 )
 
 _GENERIC_RE = re.compile(
@@ -266,6 +278,12 @@ _TOKEN_RES = tuple(
         r"(?<![A-Za-z0-9])xox[abprs]-[A-Za-z0-9\-]{10,}",
         r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])",
         r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_\-]{35}",
+        r"(?<![A-Za-z0-9])gsk_[A-Za-z0-9]{20,}",              # Groq
+        r"(?<![A-Za-z0-9])pplx-[A-Za-z0-9]{20,}",             # Perplexity
+        r"(?<![A-Za-z0-9])fw_[A-Za-z0-9]{20,}",               # Fireworks AI
+        r"(?<![A-Za-z0-9])tgp_v1_[A-Za-z0-9_\-]{20,}",        # Together AI
+        # JSON Web Token: two base64url JSON objects ("{..." is "eyJ...") and a signature
+        r"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}",
     )
 )
 
@@ -278,7 +296,7 @@ def _sub_private_key(m: re.Match[str]) -> str:
 
 
 def _sub_url_creds(m: re.Match[str]) -> str:
-    return m.group(1) + mask_secret(m.group(2)) + m.group(3)
+    return m.group(1) + MASK + m.group(3)
 
 
 def _sub_cookie(m: re.Match[str]) -> str:
@@ -289,7 +307,9 @@ def _sub_cookie(m: re.Match[str]) -> str:
 
 def _sub_auth(m: re.Match[str]) -> str:
     scheme = m.group(2)
-    return m.group(1) + ((scheme + " ") if scheme else "") + mask_secret(m.group(3))
+    # Basic credentials are base64("user:password"): the tail decodes to the password's end.
+    tail = (scheme or "").lower() != "basic"
+    return m.group(1) + ((scheme + " ") if scheme else "") + mask_secret(m.group(3), keep_tail=tail)
 
 
 def _sub_bearer(m: re.Match[str]) -> str:
@@ -302,6 +322,10 @@ def _sub_bearer(m: re.Match[str]) -> str:
 
 
 _PASSWORD_KEY_RE = re.compile(r"(?i)^(?:passw(?:or)?d|passphrase|pwd)$")
+
+
+def _sub_password_kv(m: re.Match[str]) -> str:
+    return m.group(1) + m.group(2) + MASK
 
 
 def _sub_kv(m: re.Match[str]) -> str:
@@ -331,6 +355,7 @@ _PATTERNS = (
     (_COOKIE_HEADER_RE, _sub_cookie),
     (_AUTH_HEADER_RE, _sub_auth),
     (_BEARER_RE, _sub_bearer),
+    (_PASSWORD_KV_RE, _sub_password_kv),
     (_KV_RE, _sub_kv),
     (_GENERIC_RE, _sub_generic),
 ) + tuple((r, _sub_token) for r in _TOKEN_RES)
@@ -360,13 +385,19 @@ _CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _WORD_SPLIT_RE = re.compile(r"[^A-Za-z0-9]+")
 
 _SENSITIVE_WORDS = frozenset((
-    "pass", "password", "passwd", "pwd", "passphrase", "secret", "secrets",
-    "token", "sid", "authorization", "cookie", "cookies", "apikey",
-    "credential", "credentials", "privatekey",
+    "pass", "password", "passwords", "passwd", "pwd", "passphrase", "passphrases",
+    "secret", "secrets", "token", "sid", "authorization", "cookie", "cookies",
+    "apikey", "apikeys", "credential", "credentials", "privatekey",
 ))
-_SENSITIVE_PAIRS = frozenset((("api", "key"), ("private", "key")))
+# "tokens" alone is a counter in LLM replies ("max_tokens": 64); see _holds_token_list.
+_SENSITIVE_PAIRS = frozenset(
+    [(a, b) for a in ("api", "private", "access", "subscription") for b in ("key", "keys")]
+    + [(a, "tokens") for a in ("access", "refresh", "auth", "api", "session", "bearer")]
+    + [("base64", "certificate")])      # a PKCS#12 blob: it can hold the private key
 # Values under these words are human-chosen passwords: masked without a tail.
-_PASSWORD_WORDS = frozenset(("pass", "password", "passwd", "pwd", "passphrase"))
+_PASSWORD_WORDS = frozenset(("pass", "password", "passwords", "passwd", "pwd", "passphrase",
+                             "passphrases"))
+_GLUED_PASSWORD_RE = re.compile(r"passw(?:or)?d$")    # "pgpassword", "dbpasswd"
 # A key whose LAST word is one of these describes a secret without holding it
 # ("api_key_env", "lakera_api_key_configured", "token_count", "password_file").
 _DESCRIPTIVE_SUFFIXES = frozenset((
@@ -388,15 +419,15 @@ def is_sensitive_key(key: Any) -> bool:
     Matches whole words (split on ``-``, ``_``, ``.``, spaces and camelCase) for
     pass/password/api-key/secret/token/sid/authorization/x-chkp-sid/cookie, so
     ``ai-agent-security-api-key``, ``lakera_api_key``, ``X-Chkp-Sid`` and
-    ``apiKey`` match while ``bypass``, ``passed``, ``inside``, ``masked_key``
-    and descriptive keys such as ``api_key_env`` or ``token_count`` do not.
+    ``apiKey`` match while ``bypass``, ``passed``, ``inside``, ``masked_key``,
+    ``tokens`` and descriptive keys such as ``api_key_env`` or ``token_count`` do not.
     """
     if not isinstance(key, str) or not key:
         return False
     words = _key_words(key)
     if len(words) > 1 and words[-1] in _DESCRIPTIVE_SUFFIXES:
         return False
-    if any(w in _SENSITIVE_WORDS for w in words):
+    if any(w in _SENSITIVE_WORDS or _GLUED_PASSWORD_RE.search(w) for w in words):
         return True
     return any((a, b) in _SENSITIVE_PAIRS for a, b in zip(words, words[1:]))
 
@@ -406,7 +437,15 @@ def is_password_key(key: Any) -> bool:
     ``mgmt_password``, ``passphrase`` ...): their values are masked without a tail."""
     if not is_sensitive_key(key):
         return False
-    return any(w in _PASSWORD_WORDS for w in _key_words(key))
+    return any(w in _PASSWORD_WORDS or _GLUED_PASSWORD_RE.search(w) for w in _key_words(key))
+
+
+def _holds_token_list(key: Any, value: Any) -> bool:
+    """``"tokens"`` with text (or a list of texts) holds tokens; with a number it counts."""
+    if not isinstance(key, str) or _key_words(key)[-1:] != ["tokens"]:
+        return False
+    items = value if isinstance(value, (list, tuple, set, frozenset)) else [value]
+    return any(isinstance(v, str) and not v.strip().isdigit() for v in items)
 
 
 _FORCE_SECRET = 1
@@ -424,7 +463,7 @@ def _redact_value(obj: Any, force: int, seen: Tuple[int, ...]) -> Any:
             sub = force
             if is_password_key(k):
                 sub = _FORCE_PASSWORD
-            elif not force and is_sensitive_key(k):
+            elif not force and (is_sensitive_key(k) or _holds_token_list(k, v)):
                 sub = _FORCE_SECRET
             out[new_key] = _redact_value(v, sub, seen)
         return out
@@ -449,7 +488,9 @@ def _redact_value(obj: Any, force: int, seen: Tuple[int, ...]) -> Any:
     if obj is None or isinstance(obj, bool):
         return obj
     if force:
-        return mask_secret(_to_text(obj), keep_tail=force != _FORCE_PASSWORD)
+        text = _to_text(obj)
+        basic = text[:6].lower() == "basic "       # see _sub_auth
+        return mask_secret(text, keep_tail=force != _FORCE_PASSWORD and not basic)
     if isinstance(obj, str):
         return redact(obj)
     if isinstance(obj, (bytes, bytearray)):
