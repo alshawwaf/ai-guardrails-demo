@@ -64,7 +64,7 @@ def test_a_failed_scan_of_an_agent_is_explained_at_once(playground):  # noqa: F8
         data = answer.json()
         trace = data["trace"]
         trace["verdict"] = "scan_error"
-        for step, state in zip(trace["steps"], ("passed", "failed", "not_reached", "not_reached")):
+        for step, state in zip(trace["steps"], ("passed", "failed", "not_reached", "not_reached"), strict=False):
             step["state"] = state
         trace["stages"] = trace["stages"][:2]
         trace["stages"][1].update(status="error", detectors=[], error={
@@ -89,10 +89,10 @@ def test_a_failed_scan_of_an_agent_is_explained_at_once(playground):  # noqa: F8
 @pytest.fixture
 def without_key(browser, request):
     from app_process import running_app
-    from browser import signed_in_state
+    from browser import signed_in_state, static_from_disk
 
     with running_app() as running:
-        context = browser.new_context(storage_state=signed_in_state(browser, running), viewport={"width": 1366, "height": 768}, reduced_motion="reduce")
+        context = static_from_disk(browser.new_context(storage_state=signed_in_state(browser, running), viewport={"width": 1366, "height": 768}, reduced_motion="reduce"))
         page = context.new_page()
         page.goto(running.url + "/")
         page.wait_for_selector("[data-sample]")

@@ -33,14 +33,11 @@ def create_session(*, home):
 
 def main():
     sys.path.insert(0, str(ROOT))
-    from werkzeug.serving import WSGIRequestHandler
-
     from gateway_mode import limits, store
 
     store.session_factory = create_session
     limits.RATE_LIMITS.update(dict.fromkeys(limits.RATE_LIMITS, 10000))  # one user runs all tests
-    # Keep connections open: a page loads some 50 files, and Windows runs out of ports otherwise.
-    WSGIRequestHandler.protocol_version = "HTTP/1.1"
+
     runpy.run_path(str(ROOT / "app.py"), run_name="__main__")
 
 
