@@ -22,6 +22,9 @@ services:
       - path: .env
         required: false
     environment:
+      # Compose has read .env already. The app would find it again in /src, and could
+      # not start when only the owner of the file may read it.
+      PYTHON_DOTENV_DISABLED: "1"
       APP_PORT: "9000"
       TRUSTED_PROXY_HOPS: "0"
       INSTANCE_DIR: /app/instance
