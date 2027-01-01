@@ -1,0 +1,6 @@
+# For work on the code: everything the app needs, and the test tools.
+-r requirements.txt
+pytest
+pytest-timeout
+PyYAML
+ruff

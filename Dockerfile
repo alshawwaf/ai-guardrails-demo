@@ -1,18 +1,20 @@
-# Use an official Python runtime as a parent image
-FROM python:3.11-slim
+# The image for AI Guardrails Playground. Two rules keep the lab installer working:
+# - The first FROM names the image literally (scripts/lab_install.sh reads it).
+# - No BuildKit-only syntax (RUN --mount, COPY --chmod, heredocs): Ubuntu's
+#   docker.io package builds this file with the classic builder.
+# scripts/check_deploy_config.py checks both.
+FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
-# Set the working directory in the container
 WORKDIR /app
 
-# Install system dependencies including curl for healthcheck
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
+# curl is for the health check.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Optional extra CA certificates (PEM, *.crt) from certs/, for example a Check
-# Point gateway's HTTPS Inspection outbound CA when this image is built or run
-# behind the gateway. They are added to the system trust store and used by pip,
-# requests and the aiguard core. TLS verification stays on; this only adds trust.
+# Extra CA certificates from certs/*.crt, for example the outbound CA of a
+# gateway that inspects this machine's HTTPS traffic (certs/README.md). This
+# only adds trust: certificate checks stay on.
 COPY certs/ /usr/local/share/ca-certificates/extra/
 RUN find /usr/local/share/ca-certificates/extra -type f ! -name '*.crt' -delete \
     && update-ca-certificates
@@ -20,32 +22,42 @@ ENV PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
     REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
-# Optimization: Install CPU-only torch first to save 800MB+ in core dependencies
-# This prevents downloading the massive CUDA version of torch
-# We do this BEFORE copying requirements.txt so that adding a small package doesn't trigger a torch redownload
-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+# The CPU build of torch in a layer of its own. It is by far the largest
+# download, and the default build would add several GB of GPU libraries.
+COPY requirements-torch.txt ./
+RUN pip install --no-cache-dir -r requirements-torch.txt
 
-# Copy requirements first for better caching
-COPY requirements.txt /app/
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 
-# Install remaining dependencies
-RUN pip install --no-cache-dir -r requirements.txt sentencepiece
+# Absolute paths, so the data folders do not depend on where the code runs from.
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    APP_PORT=9000 \
+    INSTANCE_DIR=/app/instance \
+    LOGS_DIR=/app/logs \
+    BACKUP_DIR=/app/backups \
+    AIGUARD_HOME=/app/logs/aiguard \
+    HF_HOME=/app/models_cache \
+    OLLAMA_API_URL=http://host.docker.internal:11434
 
-# Environment variables
-ENV APP_PORT=9000
-ENV HF_HOME=/app/models_cache
+# The app runs as this user. It owns the data folders only, so it cannot change
+# its own code. An empty named volume takes its owner and mode from these folders.
+RUN groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid app --create-home --shell /usr/sbin/nologin app \
+    && install -d -o app -g app -m 0700 instance logs backups models_cache
 
-# Copy the rest of the application
-COPY . /app
+COPY . .
+RUN chmod 0755 scripts/*.sh
 
-# Note: Models are NOT pre-downloaded during build.
-# The mounted models_cache volume will cache them at runtime.
-# This makes builds fast while models persist across container restarts.
+ARG GIT_SHA=dev
+ENV APP_VERSION=$GIT_SHA
 
-# Ensure startup script is executable
-RUN chmod +x scripts/start_production.sh
-
+USER app
 EXPOSE 9000
 
-# Run with environment-based configuration
-CMD ["./scripts/start_production.sh"]
+# The first start can take a while on a small machine.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+    CMD curl -fsS "http://127.0.0.1:${APP_PORT:-9000}/health" || exit 1
+
+CMD ["./scripts/entrypoint.sh"]

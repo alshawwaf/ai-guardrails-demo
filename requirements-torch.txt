@@ -1,0 +1,4 @@
+# The CPU build of torch, for LLM Guard on the Benchmarking page. Install this
+# before requirements.txt: the default Linux build adds several GB of GPU libraries.
+--index-url https://download.pytorch.org/whl/cpu
+torch==2.14.1

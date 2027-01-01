@@ -1,29 +1,54 @@
-**/.venv/
-**/venv/
-**/.git/
-**/.github/
-**/.vscode/
+# What stays out of the image. The app's own data files (data/, guardrails/) must
+# ship: without them the scenario library is empty. tests/test_deploy_config.py
+# checks this file.
+
+# Git, tools and caches
+.git
+.github
+.vscode
+.idea
+.claude
+.venv
+venv
+env
+node_modules
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.pre-commit-config.yaml
+.coverage
+htmlcov
+dist
+build
+tmp
+temp
+**/*.bak
+**/*.swp
+
+# Tests, documents and the files around the image
+tests
+docs
+demo_guides
+nginx
+Dockerfile
+Makefile
+docker-compose*.yml
+.dockerignore
+.gitignore
+.gitattributes
+
+# Data of this installation: it lives in volumes, never in the image
+/instance
+/logs
+/backups
+/models_cache
+**/.aiguard
+
+# Secrets. certs/*.crt is wanted (certs/README.md); keys never are
 **/.env
-**/__pycache__/
-data/
-logs/
-instance/
-backups/
-tests/
-debug_imports.py
-node_modules/
-dist/
-build/
-*.bak
-*.swp
-temp/
-tmp/
-models_cache/
-.pytest_cache/
-**/.aiguard/
-# Keys and certificates never go into the image (nginx/ssl holds the TLS key;
-# CA files for Gateway Mode are uploaded at run time, not baked in).
-nginx/ssl/
+**/.env.*
+!.env.example
 **/*.key
 **/*.pem
 **/*.p12
