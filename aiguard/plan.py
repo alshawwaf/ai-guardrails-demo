@@ -43,12 +43,13 @@ import json
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import gateways as _gateways
 from . import redact as _redact
 from .errors import AiguardError, ApprovalError, ConnectError, MgmtApiError, PlanError
 from .mgmt import api_version_tuple, failing_rule, release_for_api, show_outbound_certificate
+from .runlog import NullLog
 from .templates import MARKER, load_template
 
 __all__ = [
@@ -275,22 +276,10 @@ class ApplyResult:
 # --------------------------------------------------------------------------- helpers
 
 
-class _NullLog(object):
-    path = None
-
-    def event(self, *a: Any, **k: Any) -> int:
-        return 0
-
-    debug = info = warn = error = hint = event
-
-    def exception(self, err: BaseException, component: str) -> int:
-        return 0
-
-
 def _log_of(client: Any, log: Any) -> Any:
     if log is not None:
         return log
-    return getattr(client, "log", None) or _NullLog()
+    return getattr(client, "log", None) or NullLog()
 
 
 def _now() -> str:
@@ -336,18 +325,6 @@ def compute_plan_id(plan: Plan) -> str:
                    "payload": s.display_payload} for s in plan.steps],
     }
     return hashlib.sha256(_canonical(data).encode("utf-8")).hexdigest()[:12]
-
-
-def _ident(value: Any) -> Optional[str]:
-    """Name (or uid) of an API object reference (dict or string)."""
-    if isinstance(value, dict):
-        for key in ("name", "uid"):
-            if value.get(key):
-                return str(value[key])
-        return None
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    return None
 
 
 def _is_ours(obj: Any) -> bool:
@@ -679,27 +656,20 @@ def _probe(client: Any, probe: Dict[str, Any], warnings: Optional[List[str]] = N
 
 def _resolve_package(client: Any, options: PlanOptions, gw: Any,
                      warnings: List[str]) -> Tuple[str, dict]:
-    name = (options.package or "").strip() or None
+    name, names = _gateways.choose_package(client, gw, options.package)
     if name and gw.policy_package and gw.policy_package.lower() != name.lower():
         warnings.append("%s has policy package %s installed; this plan changes and installs %s."
                         % (gw.name, gw.policy_package, name))
-    if not name and gw.policy_package:
-        name = gw.policy_package
     if not name:
-        pkgs = client.show_all("show-packages", {"details-level": "standard"}, key="packages")
-        names = [str(p.get("name")) for p in pkgs if isinstance(p, dict) and p.get("name")]
-        if len(names) == 1:
-            name = names[0]
-        else:
-            shown = ", ".join(names) or "none"
-            raise PlanError(
-                "Cannot tell which policy package to change for %s" % gw.name,
-                code="plan.package_unknown",
-                why="The gateway reports no installed policy and the management server has %d "
-                    "packages (%s)." % (len(names), shown),
-                fix=["Choose the package: --package <name> (one of: %s)" % shown,
-                     "Or install a policy on %s first (SmartConsole > Install Policy)" % gw.name],
-                state="Nothing was changed.")
+        shown = ", ".join(names) or "none"
+        raise PlanError(
+            "Cannot tell which policy package to change for %s" % gw.name,
+            code="plan.package_unknown",
+            why="The gateway reports no installed policy and the management server has %d "
+                "packages (%s)." % (len(names), shown),
+            fix=["Choose the package: --package <name> (one of: %s)" % shown,
+                 "Or install a policy on %s first (SmartConsole > Install Policy)" % gw.name],
+            state="Nothing was changed.")
     try:
         pkg = client.call("show-package", {"name": name, "details-level": "full"})
     except MgmtApiError as exc:
@@ -716,15 +686,10 @@ def _resolve_package(client: Any, options: PlanOptions, gw: Any,
 
 
 def _threat_layer(client: Any, pkg: dict, package: str) -> str:
-    layers = pkg.get("threat-layers")
-    if isinstance(layers, list) and layers:
-        names = [n for n in (_ident(x) for x in layers) if n]
-        for n in names:
-            if n.endswith("Threat Prevention"):
-                return n
-        if names:
-            return names[0]
-    no_tp = PlanError(
+    layer = _gateways.find_threat_layer(client, pkg, package)
+    if layer:
+        return layer
+    raise PlanError(
         "Policy package %s has no Threat Prevention policy" % package,
         code="plan.no_threat_layer",
         why="AI Agent Security is enforced by a Threat Prevention rule, so the package needs a "
@@ -732,27 +697,15 @@ def _threat_layer(client: Any, pkg: dict, package: str) -> str:
         fix=["SmartConsole > Security Policies > Manage policies and layers > %s > Edit: select "
              "Threat Prevention" % package, "Publish, then build the plan again"],
         state="Nothing was changed.")
-    if pkg.get("threat-prevention") is False or isinstance(layers, list):
-        raise no_tp
-    # The reply did not list layers at all: look for "<package> Threat Prevention".
-    found = client.show_all("show-threat-layers", {"details-level": "standard"}, key="threat-layers")
-    names = [n for n in (_ident(x) for x in found) if n]
-    preferred = "%s Threat Prevention" % package
-    for n in names:
-        if n.lower() == preferred.lower():
-            return n
-    if len(names) == 1:
-        return names[0]
-    raise no_tp
 
 
 def _https_layer(pkg: dict, package: str) -> str:
     multi = pkg.get("https-inspection-layers")            # API v2 and later
     if isinstance(multi, dict):
-        name = _ident(multi.get("outbound-https-layer"))
+        name = _gateways.object_name(multi.get("outbound-https-layer"))
         if name:
             return name
-    name = _ident(pkg.get("https-inspection-layer"))      # API v1.9.1 (R81.20)
+    name = _gateways.object_name(pkg.get("https-inspection-layer"))      # API v1.9.1 (R81.20)
     if name:
         return name
     raise PlanError(
@@ -1056,6 +1009,10 @@ def build_plan(client: Any, options: PlanOptions, *, secrets: Optional[Dict[str,
             continue
         steps.append(_build_step(client, raw, ctx, secrets, package, gw, warnings))
 
+    lost = _lost_protection(steps, ctx, gw.name, everything=scope_low == "any")
+    if lost:
+        warnings.append(lost)
+
     used = []
     for s in steps:
         for k in s.secret_keys:
@@ -1084,6 +1041,32 @@ def build_plan(client: Any, options: PlanOptions, *, secrets: Optional[Dict[str,
     for w in warnings:
         log.warn("plan", w)
     return plan
+
+
+_BLADES = (("ips", "IPS"), ("anti-bot", "Anti-Bot"), ("anti-virus", "Anti-Virus"),
+           ("threat-emulation", "Threat Emulation"), ("threat-extraction", "Threat Extraction"))
+
+
+def _lost_protection(steps: Sequence[PlanStep], ctx: _Context, gateway: str, *,
+                     everything: bool) -> Optional[str]:
+    """Warning for a threat rule whose profile turns blades off, or None. Threat Prevention
+    uses the first rule of a layer that matches, and the demo rule goes to the top."""
+    profile = next((s for s in steps if (s.command or "").endswith("-threat-profile")), None)
+    if profile is None or not any((s.command or "").endswith("-threat-rule") for s in steps):
+        return None
+    off = [label for key, label in _BLADES if profile.payload.get(key) is False]
+    if not off:
+        return None
+    blades = " and ".join([", ".join(off[:-1]), off[-1]]) if len(off) > 1 else off[0]
+    layer, name = ctx.peek("threat_layer"), profile.payload.get("name")
+    if everything:
+        return ("All traffic through %s loses %s, and your own rules in %s no longer apply to "
+                "it, until you roll back: the demo rule is the first rule, its scope is Any, and "
+                "its profile %s turns these protections off. Use scope Any only on a lab gateway; "
+                "otherwise limit the rule to this computer." % (gateway, blades, layer, name))
+    return ("Until you roll back, %s will not protect %s: the demo rule is the first rule in %s, "
+            "and its profile %s turns these protections off."
+            % (blades, ctx.peek("protected_scope"), layer, name))
 
 
 def _build_step(client: Any, raw: dict, ctx: _Context, secrets: Dict[str, str], package: str,

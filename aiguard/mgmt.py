@@ -42,6 +42,7 @@ from . import redact as _redact
 from . import tlsutil
 from . import validate as _validate
 from .errors import AiguardError, ConnectError, MgmtApiError
+from .runlog import NullLog
 
 __all__ = [
     "MgmtClient",
@@ -57,6 +58,7 @@ __all__ = [
     "outbound_certificate_info",
     "failing_rule",
     "REQUESTED_SESSION_TIMEOUT",
+    "parse_iso8601",
     "api_date_posix",
     "api_date_text",
     "task_start_posix",
@@ -262,20 +264,6 @@ def outbound_certificate_info(reply: Optional[Dict[str, Any]]) -> Dict[str, Any]
     out["base64-public-certificate"] = pem_text
     out["pkcs12_only"] = bool(pem_text is None and reply.get("base64-certificate"))
     return out
-
-
-class _NullLog(object):
-    """Stand-in when no RunLog is given (never writes anything)."""
-
-    path = None
-
-    def event(self, *a: Any, **k: Any) -> int:
-        return 0
-
-    debug = info = warn = warning = error = hint = event
-
-    def exception(self, err: BaseException, component: str) -> int:
-        return 0
 
 
 # They open, keep or end a session; they never change the policy.
@@ -736,6 +724,32 @@ def _level_for(kind: Any) -> str:
     return "info"
 
 
+def parse_iso8601(text: str) -> Optional[_dt.datetime]:
+    """A time from ISO 8601 text as Check Point writes it ("+0300", any number of decimals);
+    UTC when it has no zone. None when it cannot be read."""
+    value = text.strip()
+    if not value:
+        return None
+    if value.endswith(("Z", "z")):
+        value = value[:-1] + "+00:00"
+    # +0000 -> +00:00 (Python 3.8 fromisoformat needs the colon)
+    value = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", value)
+    # more than 6 fractional digits
+    value = re.sub(r"(\.\d{6})\d+", r"\1", value)
+    # 1-5 fractional digits are fine for 3.11+, pad for 3.8-3.10
+    m = re.search(r"\.(\d{1,5})(?=[+-]|$)", value)
+    if m:
+        value = value[:m.start(1)] + m.group(1).ljust(6, "0") + value[m.end(1):]
+    value = value.replace(" ", "T", 1) if re.match(r"^\d{4}-\d{2}-\d{2} \d", value) else value
+    try:
+        ts = _dt.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=_dt.timezone.utc)
+    return ts.astimezone(_dt.timezone.utc)
+
+
 def api_date_posix(value: Any) -> Optional[int]:
     """Milliseconds since the epoch from an ApiDateReply (``{posix, iso-8601}``), a
     number, or an ISO 8601 text; None when it cannot be read."""
@@ -746,21 +760,8 @@ def api_date_posix(value: Any) -> Optional[int]:
         value = value.get("iso-8601")
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return int(value)
-    if isinstance(value, str) and value.strip():
-        text = value.strip()
-        if text.endswith("Z"):
-            text = text[:-1] + "+00:00"
-        m = re.match(r"^(.*[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)([+-]\d{2})(\d{2})$", text)
-        if m:   # Check Point writes "+0300"
-            text = "%s%s:%s" % m.groups()
-        try:
-            ts = _dt.datetime.fromisoformat(text)
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=_dt.timezone.utc)
-            return int(ts.timestamp() * 1000)
-        except ValueError:
-            return None
-    return None
+    ts = parse_iso8601(value) if isinstance(value, str) else None
+    return int(ts.timestamp() * 1000) if ts is not None else None
 
 
 def api_date_text(value: Any) -> Optional[str]:
@@ -879,7 +880,7 @@ class MgmtClient(object):
         self.ca_file: Optional[str] = str(ca_file) if ca_file else None
         self.server_name: Optional[str] = _parse_server_name(server_name)
         self.timeout: float = float(timeout or 60)
-        self.log = log if log is not None else _NullLog()
+        self.log = log if log is not None else NullLog()
         self.task_poll: float = 2.0
         try:
             self._context: ssl.SSLContext = tlsutil.make_context(self.ca_file)

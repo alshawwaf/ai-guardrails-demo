@@ -123,13 +123,20 @@ def _override_dir(home: Optional[Union[str, Path]]) -> Path:
 
 
 def _read_override(name: str, home: Optional[Union[str, Path]]) -> Optional[str]:
+    """The lab's own copy, or None when there is none. A copy that exists but cannot be read
+    is an error: using the built-in file instead would apply something else than asked."""
     path = _override_dir(home) / (name + _SUFFIX)
     try:
-        if path.is_file():
-            return path.read_text(encoding="utf-8")
-    except OSError:
+        return path.read_text(encoding="utf-8")
+    except (FileNotFoundError, NotADirectoryError):
         return None
-    return None
+    except UnicodeDecodeError as exc:
+        why, fix = "It is not UTF-8 text (%s)." % exc.reason, "Save the file as UTF-8"
+    except OSError as exc:
+        why, fix = "%s." % (exc.strerror or type(exc).__name__), "Check the file's permissions"
+    raise _err("Cannot read the template file %s" % path, why=why,
+               fix=[fix, "Or remove the file to use the built-in template"],
+               details={"source": str(path)})
 
 
 def template_names(home: Optional[Union[str, Path]] = None) -> List[str]:

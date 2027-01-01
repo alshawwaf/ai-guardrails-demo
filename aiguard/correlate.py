@@ -30,6 +30,8 @@ from urllib.parse import urlsplit
 
 from . import redact as _redact
 from .errors import MgmtApiError
+from .mgmt import parse_iso8601
+from .runlog import NullLog
 
 __all__ = ["correlate", "BLOCK_ACTIONS", "DETECT_ACTIONS", "log_time", "action_class"]
 
@@ -54,41 +56,10 @@ _CATEGORY_FIELDS = ("category", "ai_category", "detected_category", "threat_cate
 # --------------------------------------------------------------------------- helpers
 
 
-class _NullLog(object):
-    def event(self, *a: Any, **k: Any) -> int:
-        return 0
-
-    info = warn = debug = error = hint = event
-
-
 def _get(obj: Any, name: str, default: Any = None) -> Any:
     if isinstance(obj, dict):
         return obj.get(name, default)
     return getattr(obj, name, default)
-
-
-def _parse_iso(text: str) -> Optional[_dt.datetime]:
-    value = text.strip()
-    if not value:
-        return None
-    if value.endswith(("Z", "z")):
-        value = value[:-1] + "+00:00"
-    # +0000 -> +00:00 (Python 3.8 fromisoformat needs the colon)
-    value = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", value)
-    # more than 6 fractional digits
-    value = re.sub(r"(\.\d{6})\d+", r"\1", value)
-    # 1-5 fractional digits are fine for 3.11+, pad for 3.8-3.10
-    m = re.search(r"\.(\d{1,5})(?=[+-]|$)", value)
-    if m:
-        value = value[:m.start(1)] + m.group(1).ljust(6, "0") + value[m.end(1):]
-    value = value.replace(" ", "T", 1) if re.match(r"^\d{4}-\d{2}-\d{2} \d", value) else value
-    try:
-        ts = _dt.datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=_dt.timezone.utc)
-    return ts.astimezone(_dt.timezone.utc)
 
 
 def _parse_time(value: Any) -> Optional[_dt.datetime]:
@@ -113,7 +84,7 @@ def _parse_time(value: Any) -> Optional[_dt.datetime]:
     if isinstance(value, dict):
         return _parse_time(value.get("posix") or value.get("iso-8601"))
     if isinstance(value, str):
-        return _parse_iso(value)
+        return parse_iso8601(value)
     return None
 
 
@@ -371,7 +342,7 @@ def correlate(client: Any, results: Sequence[Any], *, client_ip: Optional[str],
     Never raises for "no logs" or for a query the server rejects (those are logged at
     WARN); raises for transport, TLS and authentication errors.
     """
-    log = log if log is not None else (getattr(client, "log", None) or _NullLog())
+    log = log if log is not None else (getattr(client, "log", None) or NullLog())
     out: Dict[str, Optional[dict]] = {}
     items = [r for r in (results or []) if _get(r, "id") is not None]
     for r in items:

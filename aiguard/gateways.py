@@ -578,3 +578,45 @@ def policy_state(client: Any, name: str, *, log: Any = None) -> Optional[Dict[st
                  policy=_redact.redact_obj(pol))
             return dict(pol)
     return None
+
+
+# --------------------------------------------------------------------------- policy package
+
+
+def object_name(value: Any) -> Optional[str]:
+    """Name (or uid) of an API object reference (dict or text)."""
+    if isinstance(value, dict):
+        name = value.get("name") or value.get("uid")
+        return str(name) if name else None
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def choose_package(client: Any, gw: Any, wanted: Optional[str]) -> Tuple[Optional[str], List[str]]:
+    """``(package, every package name)``: the one asked for, else the one installed on the
+    gateway, else the only one on the server. The list is read (and filled) only when the
+    first two are unknown; the package is None when there are several to choose from."""
+    name = (wanted or "").strip() or getattr(gw, "policy_package", None)
+    if name:
+        return name, []
+    pkgs = client.show_all("show-packages", {"details-level": "standard"}, key="packages")
+    names = [str(p.get("name")) for p in pkgs if isinstance(p, dict) and p.get("name")]
+    return (names[0] if len(names) == 1 else None), names
+
+
+def find_threat_layer(client: Any, pkg: Dict[str, Any], package: str) -> Optional[str]:
+    """The package's Threat Prevention layer, or None when it has none."""
+    layers = pkg.get("threat-layers")
+    if isinstance(layers, list):
+        names = [n for n in (object_name(x) for x in layers) if n]
+        return next((n for n in names if n.endswith("Threat Prevention")),
+                    names[0] if names else None)
+    if pkg.get("threat-prevention") is False:
+        return None
+    # The reply did not list layers at all: look for "<package> Threat Prevention".
+    found = client.show_all("show-threat-layers", {"details-level": "standard"}, key="threat-layers")
+    names = [n for n in (object_name(x) for x in found) if n]
+    preferred = ("%s Threat Prevention" % package).lower()
+    return next((n for n in names if n.lower() == preferred),
+                names[0] if len(names) == 1 else None)

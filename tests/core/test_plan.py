@@ -235,7 +235,11 @@ def test_build_plan_is_read_only_and_display_safe(connect, runlog):
     assert re.fullmatch(r"[0-9a-f]{12}", plan.plan_id) and plan.plan_id == compute_plan_id(plan)
     assert plan.package == "Standard" and plan.threat_layer == LAYER
     assert plan.protected_scope == HOST and plan.client_host_name == HOST
-    assert plan.field_variant == "ai-agent-security" and plan.warnings == []
+    assert plan.field_variant == "ai-agent-security"
+    assert plan.warnings == [
+        "Until you roll back, Threat Emulation and Threat Extraction will not protect %s: the demo "
+        "rule is the first rule in %s, and its profile AIGuard-Demo turns these protections off."
+        % (HOST, LAYER)]
 
     prof = plan.step("profile")
     assert prof.payload["ai-agent-security-api-key"] == key            # real value, memory only
@@ -1099,3 +1103,46 @@ def test_expired_session_mid_apply_does_not_claim_a_discard(connect, runlog, sta
     assert not result.ok and err.code == "mgmt.session_expired"
     assert err.state.startswith("Nothing was published. aiguard could not discard")
     assert "View Sessions: discard the session aiguard-demo" in err.state
+
+
+# --------------------------------------------------------------------------- protection warning
+
+
+def test_warning_names_the_protections_the_demo_rule_turns_off(connect, aiguard_home, runlog):
+    srv, client = connect()
+    key = {"lakera_api_key": guard_key()}
+    plan = build_plan(client, opts(scope="Any"), secrets=key, log=runlog)
+    warning = [w for w in plan.warnings if "Threat Emulation" in w]
+    assert len(warning) == 1
+    for part in ("All traffic through HQ-GW", "Threat Emulation and Threat Extraction", LAYER,
+                 "your own rules", "until you roll back", "scope Any", "AIGuard-Demo"):
+        assert part in warning[0]
+
+    tpl = load_template("ai-agent-security")
+    tpl.pop("_source")
+    step = next(s for s in tpl["steps"] if s["id"] == "profile")
+    step["payload"].update({"threat-emulation": True, "threat-extraction": True})
+    (aiguard_home / "templates").mkdir()
+    (aiguard_home / "templates" / "ai-agent-security.json").write_text(json.dumps(tpl),
+                                                                       encoding="utf-8")
+    plan = build_plan(client, opts(), secrets=key, log=runlog)
+    assert not [w for w in plan.warnings if "roll back" in w]
+
+
+def test_override_that_cannot_be_read_is_an_error(aiguard_home):
+    """It used to fall back to the built-in template (unreadable) or crash (wrong encoding)."""
+    folder = aiguard_home / "templates"
+    folder.mkdir()
+    path = folder / "ai-agent-security.json"
+    path.write_bytes("{\"title\": \"Pr\u00fcfung\"}".encode("latin-1"))
+    with pytest.raises(PlanError) as ei:
+        load_template("ai-agent-security")
+    assert str(path) in ei.value.what and "UTF-8" in ei.value.why
+    path.unlink()
+    path.mkdir()                     # reading a folder fails for every user, also for root
+    with pytest.raises(PlanError) as ei:
+        load_template("ai-agent-security")
+    assert "Cannot read the template file" in ei.value.what
+    assert ei.value.state == "Nothing was changed."
+    path.rmdir()
+    assert load_template("ai-agent-security")["id"] == "ai-agent-security"

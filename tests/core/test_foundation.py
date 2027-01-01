@@ -33,7 +33,7 @@ from aiguard.redact import mask_secret, redact as do_redact, redact_obj, registe
 
 AIGUARD_DIR = Path(__file__).resolve().parents[2] / "aiguard"
 OWNED_FILES = ["__init__.py", "__main__.py", "errors.py", "redact.py", "paths.py",
-               "runlog.py", "tlsutil.py", "state.py"]
+               "runlog.py", "tlsutil.py", "state.py", "validate.py"]
 
 
 def rand_alnum(n: int, alphabet: str = string.ascii_letters + string.digits) -> str:
@@ -1046,3 +1046,23 @@ def test_state_writers_on_one_file_never_lose_updates(aiguard_home):
     assert len(ids) == 60 and set(ids) <= kept
     assert state.State(path).last()["gateway"] == "GW59"
     assert (aiguard_home / "state.json.lock").exists()
+
+
+# =========================================================================== one helper each
+
+
+def test_null_log_offers_what_runlog_offers():
+    log = runlog.NullLog()
+    for name in ("debug", "info", "warn", "error", "hint", "event"):
+        assert callable(getattr(runlog.RunLog, name)) and getattr(log, name)("x", "y", a=1) == 0
+    assert log.exception(ValueError("x"), "test") == 0 and log.path is None
+
+
+def test_shared_helpers_have_one_definition():
+    """Copies of these drifted apart before."""
+    text = {p.name: p.read_text(encoding="utf-8") for p in AIGUARD_DIR.glob("*.py")}
+    for needle, owner in (("class NullLog", "runlog.py"), ("hashlib.sha1(", "tlsutil.py"),
+                          ("datetime.fromisoformat(", "mgmt.py"), ("def object_name", "gateways.py"),
+                          ('"show-packages"', "gateways.py"),
+                          ('"show-threat-layers"', "gateways.py")):
+        assert [n for n, s in text.items() if needle in s] == [owner], needle

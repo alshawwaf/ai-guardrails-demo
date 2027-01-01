@@ -32,7 +32,7 @@ from . import __version__
 from . import paths as _paths
 from . import redact as _redact
 
-__all__ = ["RunLog", "latest_log", "LEVELS"]
+__all__ = ["RunLog", "NullLog", "latest_log", "LEVELS"]
 
 LEVELS = ("DEBUG", "INFO", "WARN", "ERROR", "HINT")
 _LEVEL_ALIASES = {"WARNING": "WARN", "ERR": "ERROR", "CRITICAL": "ERROR", "FATAL": "ERROR"}
@@ -120,6 +120,20 @@ def _create_exclusive(path: Path) -> IO[str]:
     """Create a new file (fails if it exists), owner read/write only."""
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     return os.fdopen(fd, "w", encoding="utf-8", newline="\n")
+
+
+class NullLog(object):
+    """Stand-in when no RunLog is given (never writes anything)."""
+
+    path = None
+
+    def event(self, *a: Any, **k: Any) -> int:
+        return 0
+
+    debug = info = warn = error = hint = event
+
+    def exception(self, err: BaseException, component: str) -> int:
+        return 0
 
 
 class RunLog:

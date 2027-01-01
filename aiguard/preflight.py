@@ -54,6 +54,7 @@ from . import tlsutil
 from .errors import AiguardError, MgmtApiError
 from . import mgmt as _mgmt
 from .mgmt import api_version_tuple, release_for_api
+from .runlog import NullLog
 
 __all__ = [
     "CheckResult",
@@ -258,18 +259,6 @@ class PreflightReport:
 # --------------------------------------------------------------------------- helpers
 
 
-class _NullLog(object):
-    path = None
-
-    def event(self, *a: Any, **k: Any) -> int:
-        return 0
-
-    debug = info = warn = error = hint = event
-
-    def exception(self, err: BaseException, component: str) -> int:
-        return 0
-
-
 def _now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -308,15 +297,6 @@ def _uniq(items: Iterable[str]) -> List[str]:
         if item and item not in out:
             out.append(item)
     return out
-
-
-def _ident(value: Any) -> Optional[str]:
-    if isinstance(value, dict):
-        name = value.get("name") or value.get("uid")
-        return str(name) if name else None
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    return None
 
 
 def _commands(client: Any) -> set:
@@ -640,9 +620,15 @@ def _check_tls_path(hosts: Sequence[str], *, ca_file: Optional[str], timeout: fl
             msg = r.get("verify_error") or ""
             evidence[name] = "untrusted chain: %s" % msg
             evidence.setdefault("verify_message", msg)
-            sentences.append("%s: Traffic is being inspected, but this computer does not trust "
-                             "the gateway's outbound CA. Apps will fail with certificate "
-                             "errors." % name)
+            if r.get("inspected") is None:
+                sentences.append("%s: cannot tell whether the traffic is inspected, because this "
+                                 "computer has no list of trusted CAs" % name)
+                fix.extend((r.get("error") or {}).get("fix") or [])
+                continue
+            sentences.append("%s: Traffic is probably being inspected, but this computer does "
+                             "not trust the CA that signed the certificate. Apps will fail with "
+                             "certificate errors until it trusts the gateway's outbound CA"
+                             % name)
             fix.extend(TRUST_CA_FIX)
             untrusted = True
             continue
@@ -727,22 +713,17 @@ def _in(ip: str, net: Any) -> bool:
 
 
 def _check_package(client: Any, gw: Any, package: Optional[str]) -> CheckResult:
-    name = (package or "").strip() or getattr(gw, "policy_package", None)
+    name, names = _gateways.choose_package(client, gw, package)
     if not name:
-        pkgs = client.show_all("show-packages", {"details-level": "standard"}, key="packages")
-        names = [str(p.get("name")) for p in pkgs if isinstance(p, dict) and p.get("name")]
-        if len(names) == 1:
-            name = names[0]
-        else:
-            shown = ", ".join(names) or "none"
-            return _result("package", "fail",
-                           "Cannot tell which policy package to change for %s: the gateway "
-                           "reports no installed policy and the server has %d packages (%s)."
-                           % (gw.name, len(names), shown),
-                           blocking=True, evidence=_evidence(packages=names),
-                           fix=["Choose the package: --package <name> (one of: %s)" % shown,
-                                "Or install a policy on %s first (SmartConsole > Install Policy)"
-                                % gw.name])
+        shown = ", ".join(names) or "none"
+        return _result("package", "fail",
+                       "Cannot tell which policy package to change for %s: the gateway "
+                       "reports no installed policy and the server has %d packages (%s)."
+                       % (gw.name, len(names), shown),
+                       blocking=True, evidence=_evidence(packages=names),
+                       fix=["Choose the package: --package <name> (one of: %s)" % shown,
+                            "Or install a policy on %s first (SmartConsole > Install Policy)"
+                            % gw.name])
     try:
         pkg = client.call("show-package", {"name": name, "details-level": "full"})
     except MgmtApiError as exc:
@@ -753,10 +734,7 @@ def _check_package(client: Any, gw: Any, package: Optional[str]) -> CheckResult:
                        fix=["Check the name in SmartConsole > Security Policies (Manage policies "
                             "and layers)", "Then pass --package <name>"])
     real = str(pkg.get("name") or name)
-    layers = pkg.get("threat-layers")
-    names = [n for n in (_ident(x) for x in layers)] if isinstance(layers, list) else []
-    names = [n for n in names if n]
-    layer = next((n for n in names if n.endswith("Threat Prevention")), names[0] if names else None)
+    layer = _gateways.find_threat_layer(client, pkg, real)
     if not layer:
         return _result("package", "fail",
                        "Policy package %s has no Threat Prevention policy (threat layer)." % real,
@@ -870,6 +848,34 @@ def _installed_since(gw: Any, kind: str, start: Optional[int]) -> Optional[bool]
     return at >= start
 
 
+TASK_PAGE = 50
+TASK_PAGES = 4
+
+
+def _install_tasks(client: Any, name: str, package: Optional[str],
+                   hours: int) -> Tuple[List[Dict[str, Any]], int, bool]:
+    """``(installations on this gateway, tasks read, more tasks exist)``. The server lists
+    tasks of every kind, newest first: on a busy one the last installation can be on a later
+    page, so more pages are read until one is found."""
+    read = 0
+    for _page in range(TASK_PAGES):
+        payload = {"status": "all", "from-date": _tasks_since(hours), "details-level": "full",
+                   "limit": TASK_PAGE}
+        if read:
+            payload["offset"] = read
+        reply = client.call("show-tasks", payload)
+        reply = reply if isinstance(reply, dict) else {}
+        raw = reply.get("tasks") if isinstance(reply.get("tasks"), list) else []
+        read += len(raw)
+        found = [t for t in raw if isinstance(t, dict) and _is_install_task(t)
+                 and _mentions(t, name, package)]
+        total = reply.get("total")
+        more = bool(raw) and (total > read if isinstance(total, int) else len(raw) >= TASK_PAGE)
+        if found or not more:
+            return found, read, more
+    return [], read, True
+
+
 def _check_last_install(client: Any, gw: Any, cmds: set, *,
                         hours: int = LAST_INSTALL_WINDOW_HOURS) -> CheckResult:
     """Did the last policy installation on the gateway succeed for both policy types?
@@ -919,19 +925,17 @@ def _check_last_install(client: Any, gw: Any, cmds: set, *,
     if _has(client, cmds, "show-tasks") is False:
         return skip("This management server has no show-tasks command, so the last policy "
                     "installation on %s could not be checked." % name)
-    payload = {"status": "all", "from-date": _tasks_since(hours), "details-level": "full",
-               "limit": 50}
     try:
-        reply = client.call("show-tasks", payload)
+        tasks, read, more = _install_tasks(client, name, package, hours)
     except MgmtApiError as exc:
         return skip("Could not read the task list (show-tasks: %s), so the last policy "
                     "installation on %s was not checked." % (exc.what, name))
-    raw_tasks = reply.get("tasks") if isinstance(reply, dict) else None
-    tasks = [t for t in (raw_tasks if isinstance(raw_tasks, list) else []) if isinstance(t, dict)]
-    tasks = [t for t in tasks if _is_install_task(t) and _mentions(t, name, package)]
     tasks.sort(key=lambda t: (_mgmt.task_start_posix(t) or 0,
                               _mgmt.api_date_posix(t.get("last-update-time")) or 0),
                reverse=True)
+    if not tasks and more:
+        return skip("No policy installation on %s among the latest %d tasks (show-tasks). Older "
+                    "tasks were not checked." % (name, read))
     if not tasks:
         return skip("No policy installation on %s in the last %d hours (show-tasks)."
                     % (name, hours))
@@ -1063,7 +1067,7 @@ def check_last_install(client: Any, gw: Any, *, log: Any = None) -> CheckResult:
     """Only the ``last_install`` check (read-only), e.g. right before a demo run: the same
     result :func:`run_preflight` gives for it. Never raises for a failed check (a
     management error becomes a warning); the result is logged."""
-    log = log if log is not None else (getattr(client, "log", None) or _NullLog())
+    log = log if log is not None else (getattr(client, "log", None) or NullLog())
     try:
         res = _check_last_install(client, gw, _commands(client))
     except AiguardError as exc:
@@ -1096,7 +1100,7 @@ def run_preflight(client: Any, gw: Any, *, probe_hosts: Sequence[str] = DEFAULT_
     Never raises for a failed check; only programming errors escape (the engine wraps
     them). Each check is logged; ``CheckResult.log_line`` points at its line.
     """
-    log = log if log is not None else (getattr(client, "log", None) or _NullLog())
+    log = log if log is not None else (getattr(client, "log", None) or NullLog())
     t0 = time.monotonic()
     hosts = [str(h).strip() for h in (probe_hosts or DEFAULT_PROBE_HOSTS) if str(h).strip()]
     log.info("preflight", "start", gateway=gw.name, probe_hosts=hosts, local_ip=local_ip,

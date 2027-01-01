@@ -31,7 +31,6 @@ changed or deleted here.
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import ssl
@@ -39,6 +38,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from . import tlsutil as _tlsutil
 from . import validate as _validate
 
 __all__ = [
@@ -211,14 +211,6 @@ _ca_lock = threading.Lock()
 _ca_cache: Dict[Tuple[str, int, int], Dict[str, Any]] = {}
 
 
-def _sha1(der: bytes) -> str:
-    try:
-        digest = hashlib.sha1(der, usedforsecurity=False).hexdigest()  # type: ignore[call-arg]
-    except TypeError:  # Python < 3.9
-        digest = hashlib.sha1(der).hexdigest()  # nosec - display only, compared by a person
-    return normalize_sha1(digest) or ""
-
-
 def _tlv(buf: bytes, pos: int) -> Tuple[int, int, int]:
     """(tag, start, end) of the DER element at ``pos`` (content is ``buf[start:end]``)."""
     tag = buf[pos]
@@ -340,7 +332,7 @@ def inspect_ca_file(path: Any) -> Dict[str, Any]:
         der = ssl.PEM_cert_to_DER_cert(blocks[0])
     except (ssl.SSLError, ValueError):
         raise CaFileError("The CA file %s is not a readable PEM certificate" % name) from None
-    info = {"path": str(p), "name": name, "sha1": _sha1(der), "subject_cn": subject_cn(der),
+    info = {"path": str(p), "name": name, "sha1": _tlsutil.fingerprint(der, "sha1"), "subject_cn": subject_cn(der),
             "count": len(blocks)}
     with _ca_lock:
         if len(_ca_cache) > 16:
