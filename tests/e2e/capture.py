@@ -124,7 +124,7 @@ def _inspect(page, app):
 
 def _sample(page, app):
     page.click("[data-sample=prompt-extraction]")
-    page.get_by_role("button", name="With AI Guardrails").click()
+    page.wait_for_selector("#result .verdict")
 
 
 def _open_run(page, app, before=_run):

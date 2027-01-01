@@ -129,7 +129,8 @@ def download(repo, **options):
 fake_sizes = {}
 
 
-def main():
+def stand_ins():
+    """Put the fakes in the place of Azure AI Content Safety and LLM Guard."""
     from guardrails.scanners import azure_content_safety
     from guardrails.scanners.llm_guard import service, store
 
@@ -147,6 +148,9 @@ def main():
 
     huggingface_hub.snapshot_download = download
 
+
+def main():
+    stand_ins()
     from app import app
 
     app.run(host=os.getenv("APP_HOST", "127.0.0.1"), port=int(os.environ["APP_PORT"]))

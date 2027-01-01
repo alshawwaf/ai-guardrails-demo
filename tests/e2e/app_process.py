@@ -90,10 +90,11 @@ def _delete(folder):
 
 
 @contextlib.contextmanager
-def running_app(port=None, environment=None):
+def running_app(port=None, environment=None, script="app.py"):
     """Yield a RunningApp, and stop the process and delete its data afterwards.
 
     ``environment`` adds settings, such as FakeServers().environment of tests/fakes.
+    ``script`` starts the app in place of app.py, such as still_app.py.
     """
     folder = Path(tempfile.mkdtemp(prefix="guardrails-e2e-"))
     app = RunningApp("http://127.0.0.1:%d" % (port or free_port()), "e2e@example.com", secrets.token_urlsafe(18),
@@ -102,7 +103,7 @@ def running_app(port=None, environment=None):
     env = app_environment(folder, app.url.rsplit(":", 1)[1], app.email, app.password)
     env.update(environment or {})
     with output.open("wb") as stream:
-        process = subprocess.Popen([sys.executable, "app.py"], cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)
+        process = subprocess.Popen([sys.executable, script], cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)
     try:
         _wait_until_ready(process, app.url, output)
         yield app
