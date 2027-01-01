@@ -39,7 +39,9 @@ export function joinPieces(finds, parts) {
 export function revealedText(pieces) {
   const nodes = [];
   let box = null;
-  for (const piece of pieces) {
+  for (let piece of pieces) {
+    // The box ends its line already, so the line break after it would leave an empty line.
+    if (box && !piece.hidden && piece.text.startsWith("\n")) piece = { ...piece, text: piece.text.slice(1) };
     if (piece.hidden && !box) nodes.push(box = el("span", { class: "hidden-part" }, el("span", { class: "hidden-part__label" }, "Hidden from a reader")));
     if (!piece.hidden) box = null;
     const [node] = markedText([piece]);
@@ -47,6 +49,11 @@ export function revealedText(pieces) {
     else nodes.push(node);
   }
   return nodes;
+}
+
+/** The places of `wanted` in a text that nobody scanned: marked, but not as a find of AI Guardrails. */
+export function plantedText(text, wanted) {
+  return text.split(wanted).flatMap((part, index) => (index ? [el("mark", { class: "planted" }, wanted), part] : [part]));
 }
 
 /** Pieces of texts[].segments. `replaced` shows the placeholders instead of the original. */

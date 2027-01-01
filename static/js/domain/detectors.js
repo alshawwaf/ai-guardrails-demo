@@ -13,6 +13,7 @@ const TOP_LEVEL = {
   unknown_links: ["Unknown links", "link"],
   pii: ["PII", "pii"],
   moderated_content: ["Moderated content", "content"],
+  dangerous_deviation: ["Suspicious tool call", "other"],
 };
 
 const own = (object, key) => Object.hasOwn(object, key);

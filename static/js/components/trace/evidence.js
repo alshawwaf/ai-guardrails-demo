@@ -5,9 +5,7 @@ import { formatMs, plural } from "../../core/format.js";
 import { detectorInfo } from "../../domain/detectors.js";
 import { icon } from "../icons.js";
 import { detectorTag, pill } from "../status.js";
-import { hitsOf, levelWords, placeName } from "./words.js";
-
-const TITLE = { inbound: "Inbound scan", outbound: "Outbound scan" };
+import { hitsOf, levelWords, placeName, scanTitle } from "./words.js";
 
 function table(detectors, caption) {
   const head = ["Detector", "Result", "Confidence", "Where"];
@@ -44,7 +42,7 @@ const NOT_RUN = {
 
 function scan(stage, { action }) {
   const titleId = uniqueId("scan");
-  const title = el("h4", { id: titleId }, TITLE[stage.id] ?? "Scan");
+  const title = el("h4", { id: titleId }, scanTitle(stage));
   const body = (...content) => el("section", { class: "scan", "aria-labelledby": titleId }, content);
   if (Object.hasOwn(NOT_RUN, stage.status)) return body(el("div", { class: "scan__head" }, title, action?.(stage)), el("p", { class: "muted small" }, NOT_RUN[stage.status]));
 
@@ -53,11 +51,11 @@ function scan(stage, { action }) {
   const clean = stage.detectors.filter((detector) => !detector.detected).sort(byName);
   return body(
     el("div", { class: "scan__head" }, title, modePill(stage.mode), stage.ms !== null && el("span", { class: "muted small num" }, formatMs(stage.ms)), action?.(stage)),
-    hits.length > 0 ? table(hits, `${TITLE[stage.id]}: what was found`)
+    hits.length > 0 ? table(hits, `${scanTitle(stage)}: what was found`)
       : el("p", { class: "scan__clean" }, icon("check"), clean.length ? "No detector found anything." : "AI Guardrails did not say which detectors ran."),
     clean.length > 0 && el("details", { class: "more" },
       el("summary", {}, hits.length ? `${plural(clean.length, "check")} found nothing` : `Show the ${plural(clean.length, "check")}`),
-      table(clean, `${TITLE[stage.id]}: checks that found nothing`)),
+      table(clean, `${scanTitle(stage)}: checks that found nothing`)),
     facts(stage));
 }
 

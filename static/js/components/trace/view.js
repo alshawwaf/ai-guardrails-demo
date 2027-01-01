@@ -34,12 +34,14 @@ export function sampleNote(trace) {
   return trace.sample ? callout("info", trace.sample.label, el("p", {}, trace.sample.note)) : null;
 }
 
-function outcomeLine(trace) {
+/** How the run compares with what its scenario expects. */
+export function outcomeLine(trace) {
   const info = outcomeInfo(trace.scenario);
   return info && el("p", { class: "outcome" }, pill(info.label, info), el("span", {}, info.text));
 }
 
-function failure(trace) {
+/** For a run that failed: the reason and the next step. */
+export function failureView(trace) {
   const help = failureHelp(trace);
   return help && callout("warn", "What to do next",
     el("p", {}, help.text),
@@ -71,7 +73,7 @@ export function createTraceView(trace, { animate = false, onShown } = {}) {
   const evidenceId = uniqueId("evidence");
   const rest = el("div", { class: "trace__rest", hidden: animate },
     el("div", { class: "trace__verdict" }, verdict, outcomeLine(trace)),
-    failure(trace),
+    failureView(trace),
     flow,
     el("section", { class: "stack", "aria-labelledby": evidenceId },
       el("div", { class: "cluster cluster--between" },

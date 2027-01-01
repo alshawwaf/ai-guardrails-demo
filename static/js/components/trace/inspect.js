@@ -9,11 +9,10 @@ import { callout } from "../status.js";
 import { initTabs } from "../tabs.js";
 import { copyButton } from "./copy.js";
 import { markedText, textBox } from "./texts.js";
-import { stageOf } from "./words.js";
+import { scanTitle, stageOf } from "./words.js";
 
 const json = (value) => (typeof value === "string" ? value : JSON.stringify(value, null, 2));
-const NAME = { inbound: "Inbound scan", outbound: "Outbound scan" };
-const stageName = (stage) => NAME[stage.id] ?? stage.provider_name ?? "Model";
+const stageName = (stage) => (stage.kind === "llm" ? stage.provider_name || "Model" : scanTitle(stage));
 
 /** Tab list and panels from [{id, title, content}]. Call the returned start() when it is in the page. */
 function tabSet(label, tabs, { vertical = false, selected = null } = {}) {

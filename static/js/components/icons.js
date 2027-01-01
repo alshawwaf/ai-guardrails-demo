@@ -30,6 +30,12 @@ const PATHS = Object.freeze({
   gateway: "M3 5h18v14H3zM3 9.7h18M3 14.3h18M9 5v4.7M15 5v4.7M6 9.7v4.6M12 9.7v4.6M18 9.7v4.6M9 14.3V19M15 14.3V19",
   tool: "M14.5 6.5a4 4 0 0 0-5.3 5L3.5 17.2l3.3 3.3 5.7-5.7a4 4 0 0 0 5-5.3L15 12l-3-3z",
   document: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
+  mail: "M3 6h18v12H3zM3.5 6.5L12 13l8.5-6.5",
+  globe: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18",
+  eye: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12M9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0",
+  pause: "M8 5v14M16 5v14",
+  compare: "M3 5h7v14H3zM14 5h7v14h-7z",
+  list: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
 });
 
 export const ICON_NAMES = Object.freeze(Object.keys(PATHS));

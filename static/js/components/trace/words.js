@@ -61,6 +61,13 @@ export function listWords(words) {
 }
 
 export const stageOf = (trace, id) => trace.stages.find((stage) => stage.id === id) ?? null;
+/** What a scan is called in a heading. The scans of an agent are named after its steps. */
+export function scanTitle(stage) {
+  if (stage.id === "inbound") return "Inbound scan";
+  if (stage.id === "outbound") return "Outbound scan";
+  const [, step] = /^step_(\d+)$/.exec(stage.id) ?? [];
+  return step ? `Scan of step ${step}` : "Scan";
+}
 export const hitsOf = (stage) => (stage?.detectors ?? []).filter((detector) => detector.detected);
 
 /** "an email address and a phone number in the prompt" */
@@ -149,10 +156,36 @@ const SENTENCES = {
   model_error: modelErrorSentence,
 };
 
+// ---- an agent: a list of steps, each with its own scan
+
+const inState = (trace, state) => trace.steps.filter((step) => step.state === state);
+const numbers = (steps) => `${steps.length === 1 ? "step" : "steps"} ${listWords(steps.map((step) => String(step.number)))}`;
+const foundAt = (trace, step) => listWords(hitsOf(stageOf(trace, step.stage_id)).map((hit) => findWords(hit.type))) || "something the policy does not allow";
+
+const AGENT_SENTENCES = {
+  blocked(trace) {
+    const [first, ...others] = inState(trace, "stopped");
+    if (!first) return null;
+    return [`AI Guardrails found ${foundAt(trace, first)} at step ${first.number}.`, first.effect,
+      others.length > 0 && `The script went on to show more, and ${numbers(others)} ${others.length === 1 ? "was" : "were"} stopped as well.`];
+  },
+  detected_only(trace) {
+    const steps = inState(trace, "detected");
+    return steps.length ? [`AI Guardrails found something at ${numbers(steps)} and only reported it.`, "The agent went on to the end.", trace.steps.at(-1).effect] : null;
+  },
+  passed: (trace) => ["Every step was scanned and nothing was found.", trace.steps.at(-1).effect],
+  not_scanned: (trace) => ["Nobody checked what the agent read or did.", trace.steps.at(-1).effect],
+  scan_error(trace) {
+    const [failed] = inState(trace, "failed");
+    return failed ? [`The scan of step ${failed.number} did not finish.`, "A step that could not be checked is not taken, so the agent stopped there."] : null;
+  },
+};
+
 /** What happened in this run, a sentence or two per line. Null when only the general text of the verdict is true. */
 export function verdictLines(trace) {
-  if (trace.mode === "agent" || !Object.hasOwn(SENTENCES, String(trace.verdict))) return null;
-  const lines = SENTENCES[trace.verdict](trace)?.filter(Boolean) ?? [];
+  const sentences = trace.mode === "agent" ? AGENT_SENTENCES : SENTENCES;
+  if (!Object.hasOwn(sentences, String(trace.verdict))) return null;
+  const lines = sentences[trace.verdict](trace)?.filter(Boolean) ?? [];
   return lines.length ? lines : null;
 }
 
