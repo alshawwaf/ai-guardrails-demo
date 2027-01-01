@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import runpy
 import shutil
@@ -152,6 +153,16 @@ def test_the_lab_container_finds_ollama(shell, kit, network, line, expected):
     assert shell.run("bash", "scripts/lab_run_web.sh", cwd=kit, AIGUARD_DOCKER_NET=network).returncode == 0
     command = started_with(shell)
     assert (expected in command) if expected else ("OLLAMA_API_URL" not in command)
+
+
+@pytest.mark.skipif(hasattr(os, "getuid") and os.getuid() == 0, reason="root may use every port")
+def test_a_port_for_root_only_is_refused_before_anything_stops(shell, kit):
+    with open(kit / ".env", "a", newline="\n") as env:
+        env.write("APP_PORT=0\n")  # below the limit of every host
+    result = shell.run("bash", "scripts/lab_run_web.sh", cwd=kit, RUNNING="1")
+    assert result.returncode == 1
+    assert "Only root can use port 0" in result.stderr
+    assert not [line for line in shell.recorded() if line.startswith(("docker stop", "docker rm", "docker run"))]
 
 
 def test_the_lab_container_is_stopped_before_it_is_removed(shell, kit):

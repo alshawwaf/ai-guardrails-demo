@@ -44,6 +44,15 @@ if ! grep -qE '^DEFAULT_ADMIN_(PASSWORD|PASSWORD_HASH)=.+' .env; then
   exit 1
 fi
 
+PORT="$( (grep -E '^APP_PORT=' .env || true) | tail -n 1 | cut -d= -f2 | tr -d "\r\"' ")"
+case "$PORT" in ''|*[!0-9]*) PORT=9000 ;; esac
+# With host networking Linux gives low ports to root only, and the container runs as this user.
+LOWEST="$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null || echo 1024)"
+if [ "${AIGUARD_DOCKER_NET:-host}" = "host" ] && [ "$(id -u)" -ne 0 ] && [ "$PORT" -lt "$LOWEST" ]; then
+  echo "Only root can use port $PORT on this host. Set APP_PORT in .env to $LOWEST or higher (installer: --port N)." >&2
+  exit 1
+fi
+
 if [ "${1:-}" = "--rebuild" ] || ! $SUDO docker image inspect "$IMAGE" >/dev/null 2>&1; then
   if ! ls certs/*.crt >/dev/null 2>&1; then
     echo "Note: certs/ has no .crt file. Behind HTTPS Inspection the build's pip downloads fail;"
@@ -53,8 +62,6 @@ if [ "${1:-}" = "--rebuild" ] || ! $SUDO docker image inspect "$IMAGE" >/dev/nul
   $SUDO docker build -t "$IMAGE" .
 fi
 
-PORT="$( (grep -E '^APP_PORT=' .env || true) | tail -n 1 | cut -d= -f2 | tr -d "\r\"' ")"
-case "$PORT" in ''|*[!0-9]*) PORT=9000 ;; esac
 # AIGUARD_DOCKER_NET=bridge publishes the port instead (then set AIGUARD_LOCAL_IP
 # in .env to this host's IP, because the gateway sees the host, not the container).
 if [ "${AIGUARD_DOCKER_NET:-host}" = "host" ]; then
