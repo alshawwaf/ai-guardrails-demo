@@ -30,7 +30,8 @@ Source = "https://github.com/alshawwaf/ai-guardrails-demo"
 aiguard = "aiguard.cli:main"
 
 [tool.setuptools]
-packages = ["aiguard", "aiguard.planning", "aiguard.templates"]
+packages = ["aiguard", "aiguard.cli", "aiguard.cli.commands", "aiguard.planning",
+            "aiguard.templates"]
 include-package-data = false
 
 [tool.setuptools.package-data]

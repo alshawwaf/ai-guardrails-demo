@@ -23,8 +23,8 @@ if _HERE not in sys.path:
 from fakes import (LAB_DATA_TYPES_ERROR, FakeMgmtServer, make_cluster,  # noqa: E402
                    make_gateway, make_test_pki)
 
-from aiguard import cli  # noqa: E402
 from aiguard import redact  # noqa: E402
+from aiguard.cli import helpers  # noqa: E402
 from aiguard.errors import ApprovalError, PlanError  # noqa: E402
 from aiguard.mgmt import MgmtClient  # noqa: E402
 from aiguard.plan import (Plan, PlanOptions, apply_plan, build_plan,  # noqa: E402
@@ -1415,7 +1415,7 @@ def test_another_sessions_short_password_does_not_block_an_apply(connect, runlog
     assert state.get_rollback(result.rollback_id)["package"] == "Standard"
 
 
-@pytest.mark.parametrize("shorten", [common._short, cli._preview])
+@pytest.mark.parametrize("shorten", [common._short, helpers._preview])
 def test_text_is_redacted_before_it_is_shortened(shorten):
     secret = "fakeword" + secrets.token_hex(20)
     redact.register_secret(secret, keep_tail=False)

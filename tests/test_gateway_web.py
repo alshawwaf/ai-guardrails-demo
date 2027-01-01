@@ -2106,7 +2106,7 @@ def _engine_texts():
     console does not show the texts of the CLI and of the report."""
     root = REPO / "aiguard"
     for path in sorted(root.rglob("*.py")):
-        if path.relative_to(root).parts[0] in ("cli.py", "__main__.py", "report.py"):
+        if path.relative_to(root).parts[0] in ("cli", "__main__.py", "report.py"):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         skip, steps = set(), set()
