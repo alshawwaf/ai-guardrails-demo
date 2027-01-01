@@ -34,6 +34,7 @@ NOT_SETTINGS = {
     "OLLAMA_HOST": "a setting of Ollama itself",
     "REQUESTS_CA_BUNDLE": "read by the Python package requests",
     "SSL_CERT_FILE": "read by OpenSSL",
+    "DOCKER_DEFAULT_PLATFORM": "read by Docker",
     "NO_COLOR": "a convention of command lines",
     "NODE_EXTRA_CA_CERTS": "read by Node.js",
     "YOUR_PASSWORD": "the reader puts a value here",
