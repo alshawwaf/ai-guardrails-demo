@@ -51,6 +51,8 @@ def test_the_readiness_button_works_again_after_a_failure(playground):  # noqa: 
     test.click()
     page.wait_for_selector(".ready__old")
     assert test.get_attribute("aria-busy") is None
+    # The line stands below the three checks and takes no room from them.
+    assert page.evaluate("document.querySelector('.ready__list').offsetWidth === document.querySelector('.ready').clientWidth")
     page.unroute("**/api/readiness")
     page.locator(".ready__old button").click()
     page.wait_for_selector(".ready__old", state="detached")

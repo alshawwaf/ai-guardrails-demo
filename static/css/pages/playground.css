@@ -29,7 +29,7 @@
   .ready__failed { color: var(--text); }
   .ready__old { display: flex; flex: 1 0 100%; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--border); font-size: var(--fs-xs); }
   .ready__old .icon { width: 1rem; height: 1rem; color: var(--warn); }
-  .ready__list { display: grid; flex: 1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ready__list { display: grid; flex: 1 0 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ready__item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; align-items: center; gap: var(--sp-1) var(--sp-3); padding: var(--sp-3) var(--sp-4); }
   .ready__item + .ready__item { border-left: 1px solid var(--border); }
   .ready__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
@@ -42,6 +42,11 @@
   /* A failure has a long reason and two buttons: the buttons go below the text. */
   .ready__item[data-state="failed"] { grid-template-columns: minmax(0, 1fr); }
   .ready__item[data-state="failed"] .ready__actions { grid-area: auto; }
+
+  /* Large type leaves little room: the two buttons stay side by side, and the strip low. */
+  :root[data-present] .ready__item { padding-inline: var(--sp-3); }
+  :root[data-present] .ready__actions { gap: var(--sp-1); }
+  :root[data-present] .ready__item[data-state="failed"] .btn { padding-inline: var(--sp-2); font-size: var(--fs-xs); }
 
   /* ------------------------------------------------------------- library */
   .library { display: flex; flex-direction: column; }
@@ -182,7 +187,7 @@
   .batch__progress { display: flex; flex-direction: column; gap: var(--sp-2); }
   .batch__now { display: flex; flex-wrap: wrap; gap: 0 var(--sp-3); font-size: var(--fs-sm); }
   .batch__now span { color: var(--text-muted); }
-  .batch__result { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; }
+  .batch__result { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; container: batch / inline-size; }
   .batch__headline { font-size: var(--fs-xl); font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; text-wrap: pretty; }
   .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--sp-4); }
   .figure { padding: 0 var(--sp-4); border-left: 3px solid var(--border-control); }
@@ -201,6 +206,29 @@
   .batch__running { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text-muted); }
   .batch__found { gap: var(--sp-1); }
   .batch__error { display: block; }
+  /* No column may be out of sight: nothing shows that a table scrolls sideways. What was expected
+     is part of the outcome, so it goes first. Then the finds get a line of their own. */
+  @container batch (max-width: 62rem) {
+    .table .is-wide { min-width: 12rem; }
+  }
+  @container batch (max-width: 58rem) {
+    .table :is(th, td):nth-child(2) { display: none; }
+  }
+  @container batch (min-width: 30rem) and (max-width: 52rem) {
+    .table, .table thead, .table tbody { display: block; }
+    .table tr { display: grid; grid-template-columns: minmax(0, 1fr) 12.5rem 11.25rem 4.75rem; align-items: center; border-bottom: 1px solid var(--border); }
+    .table thead tr { background: var(--surface-2); }
+    .table tr.is-open-able:hover { background: var(--surface-2); }
+    .table tr:last-child { border-bottom: 0; }
+    .batch__result .table tr > * { height: auto; min-width: 0; border: 0; background: none; }
+    .table th:nth-child(5),
+    .table td:has(> .batch__found:empty) { display: none; }
+    .batch__result .table td:nth-child(5) { order: 1; grid-column: 1 / -1; padding-top: 0; }
+  }
+  @container batch (min-width: 30rem) and (max-width: 38rem) {
+    .table tr { grid-template-columns: minmax(0, 1fr) 12.25rem 11.25rem; }
+    .table :is(th, td):nth-child(6) { display: none; } /* the time: the typical one is above the table */
+  }
 
   .chip { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 2rem; padding: 0 var(--sp-3); border: 1px solid var(--border-control); border-radius: var(--radius-pill); background: var(--surface-1); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 500; }
   .chip:hover { background: var(--surface-2); }

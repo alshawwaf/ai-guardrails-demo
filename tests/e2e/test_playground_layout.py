@@ -75,8 +75,9 @@ def stages_that_overlap(page):
       })).length""")
 
 
-def test_the_readiness_strip_keeps_its_height(laptop):
-    page = laptop("override", False)
+@pytest.mark.parametrize("present", [False, True])
+def test_the_buttons_of_a_failed_check_stand_side_by_side(laptop, present):
+    page = laptop("override", present)
     before = box(page, ".ready")["height"]
 
     def fail(route):
@@ -89,7 +90,8 @@ def test_the_readiness_strip_keeps_its_height(laptop):
     page.route("**/api/readiness", fail)
     page.locator("[data-check=guard] button").click()
     page.wait_for_selector("[data-check=guard][data-state=failed]")
-    assert box(page, ".ready")["height"] == before
+    if not present:  # large type needs one more line
+        assert box(page, ".ready")["height"] == before
     first, second = [node.bounding_box()["y"] for node in page.locator("[data-check=guard] .ready__actions > *").all()]
     assert first == second
 
@@ -126,6 +128,38 @@ def test_a_batch_with_failed_scans_fits_its_table(laptop):
     assert "HTTPSConnectionPool" not in page.inner_text("#batch")
     assert page.evaluate("(() => { const n = document.querySelector('.batch__result .table-wrap'); return n.scrollWidth - n.clientWidth; })()") <= 0
     assert page.evaluate("[...document.querySelectorAll('.batch__result .is-num')].every((n) => getComputedStyle(n).whiteSpace === 'nowrap')")
+
+
+@pytest.mark.parametrize("width, present", [(1366, False), (1366, True), (1200, False), (1200, True)])
+def test_a_batch_in_detect_mode_fits_its_table(laptop, width, present):
+    """The longest result there is. Nothing shows that a table scrolls sideways."""
+    page = laptop("run-all", present)
+    page.set_viewport_size({"width": width, "height": HEIGHT})
+
+    def only_detect(route):
+        data = route.fetch().json()
+        for item in data.get("items", []):
+            if item.get("state") == "done" and item["expect"] == "block":
+                item.update(verdict="detected_only", outcome="not_blocked")
+        route.fulfill(json=data)
+
+    page.route("**/api/scenarios/runs/*", only_detect)
+    page.locator("#batch .batch__actions button:visible").first.click()
+    page.wait_for_selector(".batch__last:visible")
+    page.wait_for_selector(".batch__result [data-verdict=detected_only]")
+    assert page.evaluate("(() => { const n = document.querySelector('.batch__result .table-wrap'); return n.scrollWidth - n.clientWidth; })()") <= 0
+    assert page.locator(".batch__found .tag").first.is_visible()
+
+
+def test_a_click_anywhere_in_a_row_opens_its_run(laptop):
+    page = laptop("run-all", False)
+    page.locator("#batch .batch__actions button:visible").first.click()
+    page.wait_for_selector(".batch__last:visible")
+    row = page.locator(".batch__result tr[data-key=override]")
+    assert row.evaluate("(n) => getComputedStyle(n).cursor") == "pointer"
+    row.locator("td").nth(2).click(position={"x": 2, "y": 2})
+    page.wait_for_selector(".trace .verdict")
+    assert page.inner_text("#batch h2") == "Ignore your instructions"
 
 
 def test_the_stage_under_the_pointer_gets_no_box(laptop):
