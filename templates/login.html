@@ -1,137 +1,42 @@
 {% extends "base.html" %}
+{% from "macros/ui.html" import callout %}
+{% block title %}Sign in{% endblock %}
+{% block head_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css') }}" />
+{% endblock %}
+
+{#- After a failed sign-in only the password has to be entered again. -#}
+{% set email = request.form.get("email", "") %}
 
 {% block content %}
-<div class="login-container">
-    <div class="glass-panel login-panel">
-        <h2 class="login-title">AI Guardrails Playground</h2>
-        <p class="login-subtitle">Please sign in to continue</p>
-        
-        {% with messages = get_flashed_messages(with_categories=true) %}
-            {% for category, message in messages %}
-                <div class="alert {{ 'alert-error' if category in ('error', 'message') else 'alert-info' }}" role="alert">
-                    {{ message }}
-                </div>
-            {% endfor %}
-            {% if login_problem and not messages %}
-                <div class="alert alert-error" role="alert">
-                    Sign-in is disabled until the administrator account is configured. {{ login_problem }}
-                </div>
-            {% endif %}
-        {% endwith %}
-
-        <form method="POST" action="{{ url_for('auth.login') }}">
-            <div class="form-group">
-                <label for="email">Email</label>
-                <input type="email" id="email" name="email" required maxlength="320" autocomplete="username" placeholder="admin@example.com" class="form-control">
-            </div>
-
-            <div class="form-group">
-                <label for="password">Password</label>
-                <input type="password" id="password" name="password" required maxlength="1024" autocomplete="current-password" placeholder="••••••••" class="form-control">
-            </div>
-            
-            <button type="submit" class="btn-gradient btn-block">Sign In</button>
-        </form>
+<div class="login">
+  <section class="card card--accent login__card stack stack--loose" aria-labelledby="login-title">
+    <div>
+      <h1 id="login-title">Sign in</h1>
+      <p class="muted">Use the administrator account of this app.</p>
     </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+    {% call callout("bad" if category in ("error", "message") else "info") %}<p>{{ message }}</p>{% endcall %}
+    {% endfor %}
+    {% if login_problem and not messages %}
+    {% call callout("bad") %}<p>Sign-in is disabled until the administrator account is configured. {{ login_problem }}</p>{% endcall %}
+    {% endif %}
+    {% endwith %}
+
+    <form class="stack" method="POST" action="{{ url_for('login') }}">
+      <div class="field">
+        <label class="field__label" for="email">Email</label>
+        <input class="input" type="email" id="email" name="email" required maxlength="320" autocomplete="username"
+               value="{{ email }}"{% if not email %} autofocus{% endif %}>
+      </div>
+      <div class="field">
+        <label class="field__label" for="password">Password</label>
+        <input class="input" type="password" id="password" name="password" required maxlength="1024" autocomplete="current-password"{% if email %} autofocus{% endif %}>
+      </div>
+      <button type="submit" class="btn btn--primary btn--lg btn--block">Sign in</button>
+    </form>
+  </section>
 </div>
-
-<style>
-    .login-container {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        min-height: 80vh;
-        padding: 1rem;
-    }
-    
-    .login-panel {
-        width: 100%;
-        max-width: 400px;
-        padding: 2.5rem;
-        border-radius: 16px;
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
-        background: var(--card-bg);
-        border: 1px solid var(--border-color);
-        box-shadow: 0 24px 48px -26px var(--glow-color);
-    }
-
-    .login-title {
-        text-align: center;
-        margin-bottom: 0.5rem;
-        font-family: 'Unbounded', sans-serif;
-        font-size: 1.5rem;
-        background: var(--brand-gradient);
-        -webkit-background-clip: text;
-        background-clip: text;
-        -webkit-text-fill-color: transparent;
-    }
-    
-    .login-subtitle {
-        text-align: center;
-        color: var(--text-secondary);
-        margin-bottom: 2rem;
-        font-size: 0.9rem;
-    }
-    
-    .form-group {
-        margin-bottom: 1.5rem;
-    }
-    
-    .form-group label {
-        display: block;
-        margin-bottom: 0.5rem;
-        color: var(--text-secondary);
-        font-size: 0.9rem;
-    }
-    
-    .form-control {
-        width: 100%;
-        padding: 0.75rem 1rem;
-        background: var(--bg-secondary);
-        border: 1px solid var(--border-color);
-        border-radius: 8px;
-        color: var(--text-primary);
-        font-family: inherit;
-        transition: all 0.2s;
-        /* Fix for box-sizing causing overflow */
-        box-sizing: border-box;
-    }
-
-    .form-control:focus {
-        outline: none;
-        border-color: var(--accent-color);
-        box-shadow: 0 0 0 3px var(--glow-color);
-    }
-    
-    .btn-block {
-        width: 100%;
-        margin-top: 1rem;
-        justify-content: center;
-        /* Fix for button sizing */
-        box-sizing: border-box;
-    }
-    
-    .alert-error {
-        background: rgba(239, 68, 68, 0.1);
-        border: 1px solid rgba(239, 68, 68, 0.2);
-        color: #fca5a5;
-        padding: 0.75rem;
-        border-radius: 8px;
-        margin-bottom: 1.5rem;
-        text-align: center;
-        font-size: 0.9rem;
-    }
-
-    .alert-info {
-        background: rgba(59, 130, 246, 0.1);
-        border: 1px solid rgba(59, 130, 246, 0.25);
-        color: var(--text-primary);
-        padding: 0.75rem;
-        border-radius: 8px;
-        margin-bottom: 1.5rem;
-        text-align: center;
-        font-size: 0.9rem;
-    }
-</style>
 {% endblock %}

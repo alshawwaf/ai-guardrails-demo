@@ -1,0 +1,236 @@
+/* The frame around every page: header, navigation, page width, and a few layout helpers. */
+@layer components {
+  .skip-link {
+    position: absolute;
+    top: var(--sp-2);
+    left: var(--sp-2);
+    z-index: var(--z-toast);
+    padding: var(--sp-2) var(--sp-4);
+    border-radius: var(--radius-1);
+    background: var(--accent-fill);
+    color: var(--on-fill);
+  }
+  .skip-link:not(:focus) { clip-path: inset(50%); }
+
+  /* ------------------------------------------------------------- header */
+  /* A container, not a media query: in presentation mode the text grows while the window does not. */
+  .site-header {
+    container: site-header / inline-size;
+    position: sticky;
+    top: 0;
+    z-index: var(--z-header);
+    background: var(--surface-1);
+    border-bottom: 1px solid var(--border);
+  }
+  .site-header__bar {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-5);
+    height: var(--header-h);
+    max-width: var(--page-max);
+    margin: 0 auto;
+    padding: 0 var(--sp-5);
+  }
+
+  .brand {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--sp-2);
+    color: var(--text);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .brand .brand__mark {
+    width: 1.625rem;
+    height: 1.625rem;
+    color: var(--brand);
+  }
+
+  .site-nav {
+    display: flex;
+    flex: 1;
+    align-self: stretch;
+    align-items: stretch;
+    gap: var(--sp-1);
+  }
+  .nav-link {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: 0 var(--sp-3);
+    border: 0;
+    border-block: 2px solid transparent;
+    background: none;
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: color var(--fast);
+  }
+  .nav-link:hover { color: var(--text); }
+  .nav-link.active {
+    border-bottom-color: var(--accent-text);
+    color: var(--text);
+  }
+  .nav-link:focus-visible { outline-offset: -4px; border-radius: var(--radius-2); }
+
+  .site-tools {
+    display: flex;
+    margin-left: auto;
+    flex: none;
+    align-items: center;
+    gap: var(--sp-1);
+  }
+  /* Two classes: button.css comes later and sets display on .btn */
+  .btn.site-nav-toggle { display: none; }
+  .theme-icon--dark,
+  :root[data-theme="light"] .theme-icon--light { display: none; }
+  :root[data-theme="light"] .theme-icon--dark { display: block; }
+
+  @container site-header (max-width: 64rem) {
+    .site-header__bar { gap: var(--sp-2); padding: 0 var(--sp-4); }
+    .brand { flex: 1; min-width: 0; }
+    .site-tools { order: 2; }
+    .btn.site-nav-toggle { display: inline-flex; order: 3; }
+
+    .site-nav {
+      position: absolute;
+      inset: 100% 0 auto;
+      flex-direction: column;
+      gap: 0;
+      max-height: calc(100dvh - var(--header-h));
+      padding: var(--sp-2) var(--sp-4) var(--sp-4);
+      overflow-y: auto;
+      background: var(--surface-1);
+      border-bottom: 1px solid var(--border);
+      box-shadow: var(--shadow-2);
+    }
+    .site-nav:not(.is-open) { display: none; }
+    .nav-link {
+      min-height: 3rem;
+      border: 0;
+      border-left: 3px solid transparent;
+      font-size: var(--fs-md);
+    }
+    .nav-link.active { border-left-color: var(--accent-text); }
+
+    /* The submenu is part of the list here, so its button is not needed */
+    .site-nav .menu { display: contents; }
+    .site-nav .menu__button { display: none; }
+    .site-nav .menu__panel {
+      display: flex;
+      position: static;
+      min-width: 0;
+      margin-top: var(--sp-2);
+      padding: var(--sp-2) 0 0;
+      border: 0;
+      border-top: 1px solid var(--border);
+      border-radius: 0;
+      box-shadow: none;
+    }
+    .site-nav .menu__item {
+      min-height: 3rem;
+      padding-inline: calc(var(--sp-3) + 3px);
+      font-size: var(--fs-md);
+    }
+  }
+  .brand__name { overflow: hidden; text-overflow: ellipsis; }
+  @container site-header (max-width: 30rem) {
+    .brand:has(~ .site-nav) .brand__more { display: none; }
+    #present-toggle { display: none; } /* larger type for a projector: no use on a phone */
+  }
+
+  /* ------------------------------------------------------------- menu */
+  .menu { position: relative; display: flex; }
+  .menu__chevron { width: 1rem; height: 1rem; transition: transform var(--fast); }
+  [aria-expanded="true"] > .menu__chevron { transform: rotate(180deg); }
+  .menu__panel {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    z-index: var(--z-menu);
+    flex-direction: column;
+    min-width: 12rem;
+    padding: var(--sp-2);
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-2);
+    box-shadow: var(--shadow-2);
+  }
+  .menu__panel--end { right: 0; left: auto; }
+  [aria-expanded="true"] + .menu__panel { display: flex; }
+  .menu__item {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-height: 2.5rem;
+    padding: var(--sp-2) var(--sp-3);
+    border: 0;
+    border-radius: var(--radius-1);
+    background: none;
+    color: var(--text);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    text-align: left;
+    text-decoration: none;
+  }
+  .menu__item:hover { background: var(--surface-2); }
+  .menu__item[aria-current="page"] { color: var(--accent-text); font-weight: 600; }
+
+  /* ------------------------------------------------------------- page */
+  .page {
+    max-width: var(--page-max);
+    margin: 0 auto;
+    padding: var(--sp-5);
+  }
+  :root[data-present] { --page-max: 100rem; }
+
+  .page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: var(--sp-3) var(--sp-5);
+    margin-bottom: var(--sp-5);
+  }
+  .page-head__lead {
+    max-width: 65ch;
+    margin-top: var(--sp-1);
+    color: var(--text-muted);
+  }
+
+  /* An HTTP error instead of a page */
+  .error-page { min-height: 60vh; justify-content: center; }
+  .error-page h1 { color: var(--text); }
+
+  /* Children under each other, next to each other, and in columns */
+  .stack { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
+  .stack--tight { gap: var(--sp-2); }
+  .stack--loose { gap: var(--sp-5); }
+  .cluster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+  .cluster--between { justify-content: space-between; }
+  .grid { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-5);
+    align-items: start;
+  }
+  @media (min-width: 900px) {
+    .split { grid-template-columns: 17rem minmax(0, 1fr); }
+  }
+  @media (max-width: 640px) {
+    .page { padding: var(--sp-4); }
+  }
+
+  @media print {
+    .site-header,
+    .skip-link { display: none; }
+    .page { max-width: none; padding: 0; }
+  }
+}

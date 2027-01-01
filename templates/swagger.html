@@ -1,9 +1,19 @@
 {% extends "base.html" %}
+{% block title %}API docs{% endblock %}
+{% block page %}apidocs{% endblock %}
+{% block head_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/apidocs.css') }}" />
+{% endblock %}
 {% block head_scripts %}
-<link rel="stylesheet" href="{{ url_for('static', filename='vendor/swagger-ui/swagger-ui.css') }}" />
 <script defer src="{{ url_for('static', filename='vendor/swagger-ui/swagger-ui-bundle.js') }}"></script>
 {% endblock %}
 
 {% block content %}
-<div id="swagger-ui" data-spec-url="{{ url_for('flasgger.apispec_1') }}"></div>
+<div class="page-head">
+  <div>
+    <h1>API docs</h1>
+    <p class="page-head__lead">Calls for your own scripts. A call you try here runs for real. Delete calls delete data.</p>
+  </div>
+</div>
+<div class="card" id="swagger-ui" data-spec-url="{{ url_for('flasgger.apispec_1') }}"></div>
 {% endblock %}

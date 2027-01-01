@@ -1,0 +1,31 @@
+/* The old token names, pointing at the new tokens, so the old pages follow both themes. */
+:root {
+  --bg-color: var(--bg);
+  --bg-primary: var(--surface-1);
+  --bg-secondary: var(--surface-2);
+  --card-bg: var(--surface-1);
+  --text-primary: var(--text);
+  --text-secondary: var(--text-muted);
+  --accent-color: var(--accent-text);
+  --accent-hover: var(--accent-fill-hover);
+  --danger-color: var(--bad);
+  --success-color: var(--ok);
+  --border-color: var(--border);
+  --glow-color: transparent;
+  --nav-link-bg: var(--surface-1);
+  --nav-link-hover: var(--surface-2);
+  --dropdown-bg: var(--surface-1);
+  --font-family-heading: var(--font-sans);
+  --font-family-body: var(--font-sans);
+  --font-family: var(--font-sans);
+  --purple-color: var(--accent-text);
+  --purple-light: var(--accent-text);
+  --teal-color: var(--ok);
+  --teal-light: var(--ok);
+  --orange-color: var(--bad);
+  --orange-light: var(--bad);
+  --amber-color: var(--warn);
+  --amber-light: var(--warn);
+  --brand-gradient: linear-gradient(var(--accent-fill), var(--accent-fill));
+  --brand-gradient-hover: linear-gradient(var(--accent-fill-hover), var(--accent-fill-hover));
+}

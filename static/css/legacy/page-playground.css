@@ -1,0 +1,247 @@
+/* Guard pipeline hero */
+.pipeline-hero {
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 1rem;
+  padding: 1.5rem 1.75rem 1.75rem;
+  /* Now sits below the playground — gap goes above it. */
+  margin-top: 1.5rem;
+}
+.pipeline-hero-head h2 { margin: 0 0 0.25rem; }
+.pipeline-hero-head p { margin: 0 0 1.3rem; color: var(--text-secondary); font-size: 0.92rem; }
+
+/* Playground Split Screen */
+.playground-container {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2rem;
+  /* Stretch so both panels share the taller one's height and line up. */
+  align-items: stretch;
+  min-height: calc(100vh - 260px);
+}
+
+.input-panel,
+.examples-panel {
+  display: flex;
+  flex-direction: column;
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 1rem;
+  padding: 1.5rem;
+}
+/* Long trigger list scrolls inside its panel rather than growing the page. */
+.examples-panel .examples-list { max-height: 60vh; }
+
+.examples-grid {
+  overflow-y: auto;
+  padding-right: 0.5rem;
+}
+
+.examples-list {
+  flex: 1;
+  overflow-y: auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.example-category {
+  width: 100%;
+  margin-bottom: 1.5rem;
+}
+
+.example-category h4 {
+  margin: 1rem 0 0.5rem 0;
+  font-size: 0.9rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  font-weight: 700;
+}
+
+.example-grid-small {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.current-batch-item {
+  background: var(--nav-link-hover);
+  padding: 1rem;
+  border-radius: 0.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.current-batch-item .label {
+  display: block;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  margin-bottom: 0.5rem;
+}
+
+.batch-prompt-text {
+  margin: 0;
+  font-family: monospace;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.batch-controls {
+  display: flex;
+  justify-content: flex-end;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.batch-log {
+  max-height: 200px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-color);
+  padding-top: 1rem;
+}
+
+.batch-log-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 0.85rem;
+}
+
+.batch-log-item .status-icon {
+  font-size: 1rem;
+}
+
+.batch-log-item .prompt {
+  flex-grow: 1;
+  white-space: normal;
+  word-break: break-word;
+  color: var(--text-secondary);
+}
+
+.batch-log-item .result {
+  font-weight: 600;
+}
+
+.batch-log-item .result.safe {
+  color: var(--success-color);
+}
+
+.batch-log-item .result.flagged {
+  color: var(--danger-color);
+}
+
+.card-action-test {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+  color: var(--accent-color);
+  font-weight: 500;
+  margin-top: 0.5rem;
+}
+
+.current-scan-item {
+  margin-bottom: 1rem;
+}
+
+.current-scan-item h4 {
+  margin: 0 0 0.5rem 0;
+  font-size: 0.9rem;
+}
+
+.log-category {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.log-result {
+  margin-top: 0.25rem;
+}
+
+@media (max-width: 768px) {
+  .playground-container {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+}
+
+/* ============================================================================
+   Chat Playground + Trigger Library redesign (cp2) — themes in light & dark
+   ============================================================================ */
+.input-panel.cp2,
+.examples-panel.cp2 { gap: 1.15rem; }
+
+.cp2-head { display: flex; align-items: center; gap: 0.8rem; }
+.cp2-head-split { justify-content: space-between; }
+.cp2-head-left { display: flex; align-items: center; gap: 0.8rem; }
+.cp2-badge { width: 42px; height: 42px; border-radius: 13px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; background: var(--brand-gradient); box-shadow: 0 10px 20px -10px color-mix(in srgb, var(--accent-text) 55%, transparent); }
+.cp2-badge svg { width: 22px; height: 22px; stroke: #fff; fill: none; stroke-width: 2; }
+.cp2-head h2, .cp2-head h3 { margin: 0; font-size: 1.15rem; }
+.cp2-head p { margin: 0.1rem 0 0; color: var(--text-secondary); font-size: 0.86rem; }
+
+.cp2-group-label { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 700; color: var(--text-secondary); margin-bottom: 0.5rem; }
+
+.cp2-guards { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; }
+.cp2-guard { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; padding: 0.7rem 0.85rem; border-radius: 14px; border: 1px solid var(--border-color); background: var(--bg-secondary); cursor: pointer; transition: all 0.16s ease; }
+.cp2-guard:hover { border-color: color-mix(in srgb, var(--accent-text) 35%, transparent); }
+.cp2-guard.on { border-color: transparent; background: linear-gradient(135deg, color-mix(in srgb, var(--accent-text) 12%, transparent), color-mix(in srgb, var(--accent-text) 12%, transparent)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-text) 30%, transparent); }
+.cp2-guard-input { position: absolute; opacity: 0; width: 0; height: 0; }
+.cp2-gtext b { display: block; font-size: 0.9rem; color: var(--text-primary); }
+.cp2-gtext small { color: var(--text-secondary); font-size: 0.74rem; }
+.cp2-sw { width: 38px; height: 22px; border-radius: 999px; background: var(--border-control); position: relative; flex: 0 0 auto; transition: background 0.18s ease; }
+.cp2-sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); transition: left 0.18s ease; }
+.cp2-guard.on .cp2-sw { background: var(--brand-gradient); }
+.cp2-guard.on .cp2-sw::after { left: 19px; }
+
+.cp2-mhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
+.cp2-model-row { display: flex; gap: 0.6rem; }
+
+/* Actionable "can't reach Ollama" hint under the model selector */
+.cp2-model-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--bad) 28%, transparent);
+  background: color-mix(in srgb, var(--bad) 8%, transparent);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+.cp2-model-hint a { color: var(--accent-color); font-weight: 600; text-decoration: none; }
+.cp2-model-hint a:hover { text-decoration: underline; }
+.cp2-model-hint-retry {
+  flex: 0 0 auto;
+  padding: 0.28rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--accent-color);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.cp2-model-hint-retry:hover { border-color: color-mix(in srgb, var(--accent-text) 55%, transparent); background: color-mix(in srgb, var(--accent-text) 6%, transparent); }
+.cp2-model-row > * { flex: 1; min-width: 0; }
+.cp2-default { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.34rem 0.75rem; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent-text) 28%, transparent); background: var(--bg-secondary); color: var(--accent-color); font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer; transition: all 0.16s ease; }
+.cp2-default svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; }
+.cp2-default:hover { border-color: color-mix(in srgb, var(--accent-text) 55%, transparent); background: color-mix(in srgb, var(--accent-text) 6%, transparent); }
+.cp2-default.is-default { border-color: transparent; background: linear-gradient(135deg, color-mix(in srgb, var(--accent-text) 16%, transparent), color-mix(in srgb, var(--accent-text) 16%, transparent)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-text) 32%, transparent); }
+
+.cp2-grow { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.cp2 #prompt { flex: 1; min-height: 110px; width: 100%; resize: none; }
+
+.cp2-footer { display: flex; align-items: center; justify-content: space-between; }
+.cp2-scan { display: inline-flex; align-items: center; gap: 0.5rem; }
+.cp2-scan svg { width: 18px; height: 18px; stroke: #fff; fill: none; stroke-width: 2; }
+.cp2-scan svg polygon { fill: #fff; stroke: none; }

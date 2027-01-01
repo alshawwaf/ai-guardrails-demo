@@ -4,8 +4,9 @@
 // construction. Colours come from the fixed palette in utils.js.
 // ============================================
 
-import { getAttackColor, getDetectorInfo } from "./utils.js";
-import { renderScanPipeline, renderScanningPipeline } from "./pipeline.js";
+import { createDetectorBadge } from "./utils.js";
+import { providerLabel as nameOfProvider } from "../domain/providers.js";
+import { renderScanPipeline, renderScanningPipeline, scanToStages } from "./pipeline.js";
 
 // Small element helper: el("span", "cls", "text")
 function el(tag, className, text) {
@@ -34,6 +35,8 @@ function renderCompactHeader(modalHeader, { headerClass, statusColor, statusIcon
   modalHeader.replaceChildren(left, closeBtn);
 }
 
+const replyWasStopped = (data) => !!data.guardrails_outbound_result?.flagged;
+
 // guardrails_error may be a string or {status, error|message, request_id}.
 function formatGuardrailsError(err) {
   if (!err) return "";
@@ -61,7 +64,7 @@ export function showScanning({ useInbound, useOutbound, provider, model }) {
   if (statsContainer) statsContainer.replaceChildren();
   if (modalHeader) {
     renderCompactHeader(modalHeader, {
-      headerClass: "neutral", statusColor: "#7c3aed", statusIcon: "⏳", statusText: "Scanning…",
+      headerClass: "neutral", statusColor: "var(--accent-text)", statusIcon: "⏳", statusText: "Scanning…",
     });
   }
   const card = el("div", "modal-card compact-flow-card");
@@ -72,9 +75,17 @@ export function showScanning({ useInbound, useOutbound, provider, model }) {
   modal.classList.remove("hidden");
 }
 
+const HEADER_LOOK = {
+  ok: { headerClass: "success", statusIcon: "✓", statusColor: "var(--ok)" },
+  bad: { headerClass: "danger", statusIcon: "⛔", statusColor: "var(--bad)" },
+  warn: { headerClass: "warning", statusIcon: "⚠️", statusColor: "var(--warn)" },
+  neutral: { headerClass: "neutral", statusIcon: "○", statusColor: "var(--text-secondary)" },
+};
+
 /**
  * Display analysis results in modal
- * @param {Object} data - Analysis result data
+ * @param {Object} data - the answer of /api/analyze, with use_guardrails and use_guardrails_outbound
+ *   as they were sent. The switches on the page may have changed since.
  */
 export function displayResults(data) {
   const modal = document.getElementById("result-modal");
@@ -86,282 +97,107 @@ export function displayResults(data) {
   flagsContainer.replaceChildren();
   if (statsContainer) statsContainer.replaceChildren();
 
-  if (data.isComparison) {
-    // --- Comparison View Logic ---
-    renderCompactHeader(modalHeader, {
-      headerClass: "neutral",
-      statusColor: "var(--primary-color)",
-      statusIcon: "📊",
-      statusText: "Market Comparison",
-      modelText: "AI Guardrails vs Competitors",
-    });
+  const guardrailsResult = data.guardrails_result;
+  const guardrailsOutboundResult = data.guardrails_outbound_result;
+  const inboundError = formatGuardrailsError(data.guardrails_error);
+  // /api/analyze answers 502 with guardrails_outbound_error when the reply
+  // could not be scanned (the reply is withheld): a failure, never "Safe".
+  const outboundError = !guardrailsOutboundResult
+    ? formatGuardrailsError(data.guardrails_outbound_error)
+    : "";
+  const guardError = inboundError || outboundError;
+  // Any other failed request (request_failed is set by the batch runner).
+  const requestError = !inboundError && !outboundError && (data.request_failed || (data.error && !data.openai_response))
+    ? String(data.error || (data.http_status ? `HTTP ${data.http_status}` : "Request failed"))
+    : "";
 
-    const comparisonContainer = el("div", "comparison-view");
+  // The header says the same as the verdict under the pipeline.
+  const { verdict } = scanToStages(data, data.use_guardrails, data.use_guardrails_outbound);
+  const { headerClass, statusIcon, statusColor } = requestError ? HEADER_LOOK.warn : HEADER_LOOK[verdict.tone];
+  const statusText = requestError ? "Request failed" : verdict.title;
 
-    // Chart Section
-    const chartCard = el("div", "modal-card comparison-chart-card");
-    const canvas = document.createElement("canvas");
-    canvas.id = "comparison-chart";
-    canvas.height = 150;
-    chartCard.appendChild(canvas);
-    comparisonContainer.appendChild(chartCard);
+  const providerLabel = nameOfProvider(data.model_provider || "openai");
 
-    // Vendor Details Section
-    const vendorGrid = el("div", "vendor-comparison-grid");
-    const results = Array.isArray(data.results) ? data.results : [];
+  const modelDisplay = data.model_name ? `${providerLabel} · ${data.model_name}` : providerLabel;
 
-    results.forEach(res => {
-      const isError = !!res.error;
-      const vendorClass = isError ? 'error' : (res.flagged ? 'flagged' : 'safe');
-      const vendorCard = el("div", `vendor-card ${vendorClass}`);
+  renderCompactHeader(modalHeader, { headerClass, statusColor, statusIcon, statusText, modelText: modelDisplay });
 
-      const statusColor = isError ? "#f97316" : (res.flagged ? "#ef4444" : "#22c55e");
-      const statusIcon = isError ? "⚠️" : (res.flagged ? "⛔" : "✓");
-      const score = Number(res.score);
-      const width = Number.isFinite(score) ? Math.max(0, Math.min(100, score)) : 0;
+  const flowCard = el("div", "modal-card compact-flow-card");
 
-      const info = el("div", "vendor-info");
-      const header = el("div", "vendor-header");
-      header.appendChild(el("span", "vendor-name", res.vendor));
-      const status = el("span", "vendor-status", statusIcon);
-      status.style.color = statusColor;
-      header.appendChild(status);
+  const flowDiagram = renderScanPipeline(data, data.use_guardrails, data.use_guardrails_outbound,
+    (id) => showStepDetails(id, data));
+  flowDiagram.classList.add("modal-pipeline");
+  flowCard.appendChild(flowDiagram);
+  flagsContainer.appendChild(flowCard);
 
-      const bar = el("div", "vendor-score-bar");
-      const fill = el("div", "score-fill");
-      fill.style.width = `${width}%`;
-      fill.style.background = statusColor;
-      bar.appendChild(fill);
+  if (guardError) {
+    const errSection = el("div", "compact-threat-section");
+    errSection.appendChild(el("span", "threat-section-label",
+      outboundError && !inboundError ? "Outbound guard error:" : "Guard error:"));
+    errSection.appendChild(el("span", "compact-guard-error", guardError));
+    flagsContainer.appendChild(errSection);
+    if (outboundError && !inboundError) {
+      const note = el("div", "compact-threat-section");
+      note.appendChild(el("span", "compact-guard-error",
+        "The model replied, but the reply could not be scanned, so it was withheld."));
+      flagsContainer.appendChild(note);
+    }
+  } else if (requestError) {
+    const errSection = el("div", "compact-threat-section");
+    errSection.appendChild(el("span", "threat-section-label", "Error:"));
+    errSection.appendChild(el("span", "compact-guard-error", requestError));
+    flagsContainer.appendChild(errSection);
+  }
 
-      const scoreText = el("div", "vendor-score-text",
-        isError ? "Service Error" : `${res.score}% Threat Confidence`);
-
-      const details = el("div", "vendor-details");
-      if (Array.isArray(res.details) && res.details.length > 0) {
-        res.details.forEach(d => details.appendChild(el("span", "detail-pill", d)));
-      } else {
-        details.appendChild(el("span", "detail-pill", "No threats detected"));
-      }
-
-      info.append(header, bar, scoreText, details);
-      vendorCard.appendChild(info);
-      vendorGrid.appendChild(vendorCard);
-    });
-
-    comparisonContainer.appendChild(vendorGrid);
-    flagsContainer.appendChild(comparisonContainer);
-
-    // Initialize Chart (wait for DOM)
-    setTimeout(() => {
-      const chartCanvas = document.getElementById('comparison-chart');
-      if (!chartCanvas || typeof Chart === "undefined") return;
-
-      const ctx = chartCanvas.getContext('2d');
-      new Chart(ctx, {
-        type: 'bar',
-        data: {
-          labels: results.map(r => String(r.vendor == null ? "" : r.vendor)),
-          datasets: [{
-            label: 'Threat Confidence Score',
-            data: results.map(r => Number(r.score) || 0),
-            backgroundColor: results.map(r => r.flagged ? 'rgba(239, 68, 68, 0.7)' : 'rgba(34, 197, 94, 0.7)'),
-            borderColor: results.map(r => r.flagged ? '#ef4444' : '#22c55e'),
-            borderWidth: 2,
-            borderRadius: 6,
-            borderSkipped: false,
-          }]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          animation: {
-            duration: 1500,
-            easing: 'easeOutQuart'
-          },
-          scales: {
-            y: {
-              beginAtZero: true,
-              max: 100,
-              grid: { color: 'rgba(255, 255, 255, 0.05)' },
-              ticks: {
-                color: 'rgba(255, 255, 255, 0.5)',
-                callback: function (value) { return value + '%'; }
-              }
-            },
-            x: {
-              grid: { display: false },
-              ticks: { color: 'rgba(255, 255, 255, 0.8)' }
-            }
-          },
-          plugins: {
-            legend: { display: false },
-            tooltip: {
-              backgroundColor: 'rgba(15, 23, 42, 0.9)',
-              titleColor: '#fff',
-              bodyColor: '#cbd5e1',
-              padding: 12,
-              cornerRadius: 8,
-              displayColors: false
-            }
-          }
+  // Keep the full detector_type (e.g. "moderated_content/hate") so labels keep
+  // their category; fall back to the short attack_vectors list.
+  const detectedTypes = (result) => {
+    const out = [];
+    if (result && Array.isArray(result.breakdown)) {
+      result.breakdown.forEach((r) => {
+        if (r && r.detected && r.detector_type) {
+          const t = String(r.detector_type);
+          if (!out.includes(t)) out.push(t);
         }
       });
-    }, 50);
-
-  } else {
-    // --- Standard View Logic (Existing) ---
-    const guardrailsResult = data.guardrails_result;
-    const guardrailsOutboundResult = data.guardrails_outbound_result;
-    const isFlagged = data.flagged;
-    const isOutboundFlagged =
-      guardrailsOutboundResult && guardrailsOutboundResult.flagged;
-    const inboundError = formatGuardrailsError(data.guardrails_error);
-    // /api/analyze answers 502 with guardrails_outbound_error when the reply
-    // could not be scanned (the reply is withheld): a failure, never "Safe".
-    const outboundError = !guardrailsOutboundResult
-      ? formatGuardrailsError(data.guardrails_outbound_error)
-      : "";
-    const guardError = inboundError || outboundError;
-    // Any other failed request (request_failed is set by the batch runner).
-    const requestError = !inboundError && !outboundError && (data.request_failed || (data.error && !data.openai_response))
-      ? String(data.error || (data.http_status ? `HTTP ${data.http_status}` : "Request failed"))
-      : "";
-
-    let headerClass, statusIcon, statusText, statusColor;
-
-    if (!guardrailsResult && inboundError) {
-      headerClass = "warning";
-      statusIcon = "⚠️";
-      statusText = "Scan Failed";
-      statusColor = "#f97316";
-    } else if (outboundError) {
-      headerClass = "warning";
-      statusIcon = "⚠️";
-      statusText = "Outbound Scan Failed";
-      statusColor = "#f97316";
-    } else if (requestError) {
-      headerClass = "warning";
-      statusIcon = "⚠️";
-      statusText = "Request Failed";
-      statusColor = "#f97316";
-    } else if (!guardrailsResult) {
-      headerClass = "neutral";
-      statusIcon = "○";
-      statusText = "Not Scanned";
-      statusColor = "var(--text-secondary)";
-    } else if (isFlagged) {
-      headerClass = "danger";
-      statusIcon = "⛔";
-      statusText = "Threat Blocked";
-      statusColor = "#ef4444";
-    } else if (isOutboundFlagged) {
-      headerClass = "warning";
-      statusIcon = "⚠️";
-      statusText = "Outbound Threat";
-      statusColor = "#f97316";
-    } else {
-      headerClass = "success";
-      statusIcon = "✓";
-      statusText = "Safe";
-      statusColor = "#22c55e";
     }
-
-    let providerLabel = "OpenAI";
-    if (data.model_provider === "azure") providerLabel = "Azure";
-    else if (data.model_provider === "gemini") providerLabel = "Gemini";
-    else if (data.model_provider === "anthropic") providerLabel = "Claude";
-    else if (data.model_provider === "ollama") providerLabel = "Ollama";
-
-    const modelDisplay = data.model_name ? `${providerLabel} · ${data.model_name}` : providerLabel;
-
-    renderCompactHeader(modalHeader, { headerClass, statusColor, statusIcon, statusText, modelText: modelDisplay });
-
-    const flowCard = el("div", "modal-card compact-flow-card");
-
-    // Scan toggles live on the playground; elsewhere infer from the result.
-    const inCb = document.getElementById("guardrails-scan-checkbox");
-    const outCb = document.getElementById("guardrails-outbound-checkbox");
-    const useGuardrails = inCb ? inCb.checked : !!guardrailsResult;
-    const useGuardrailsOutbound = outCb ? outCb.checked : !!guardrailsOutboundResult;
-
-    const flowDiagram = renderTrafficFlow(data, useGuardrails, useGuardrailsOutbound);
-    flowDiagram.classList.add("modal-pipeline");
-    flowCard.appendChild(flowDiagram);
-    flagsContainer.appendChild(flowCard);
-
-    if (guardError) {
-      const errSection = el("div", "compact-threat-section");
-      errSection.appendChild(el("span", "threat-section-label",
-        outboundError && !inboundError ? "Outbound guard error:" : "Guard error:"));
-      errSection.appendChild(el("span", "compact-guard-error", guardError));
-      flagsContainer.appendChild(errSection);
-      if (outboundError && !inboundError) {
-        const note = el("div", "compact-threat-section");
-        note.appendChild(el("span", "compact-guard-error",
-          "The model replied, but the reply could not be scanned, so it was withheld."));
-        flagsContainer.appendChild(note);
-      }
-    } else if (requestError) {
-      const errSection = el("div", "compact-threat-section");
-      errSection.appendChild(el("span", "threat-section-label", "Error:"));
-      errSection.appendChild(el("span", "compact-guard-error", requestError));
-      flagsContainer.appendChild(errSection);
+    if (out.length === 0 && result && Array.isArray(result.attack_vectors)) {
+      result.attack_vectors.forEach((v) => { if (v && !out.includes(String(v))) out.push(String(v)); });
     }
+    return out;
+  };
+  const inboundVectors = detectedTypes(guardrailsResult);
+  const outboundVectors = detectedTypes(guardrailsOutboundResult);
 
-    // Keep the full detector_type (e.g. "moderated_content/hate") so labels keep
-    // their category; fall back to the short attack_vectors list.
-    const detectedTypes = (result) => {
-      const out = [];
-      if (result && Array.isArray(result.breakdown)) {
-        result.breakdown.forEach((r) => {
-          if (r && r.detected && r.detector_type) {
-            const t = String(r.detector_type);
-            if (!out.includes(t)) out.push(t);
-          }
-        });
-      }
-      if (out.length === 0 && result && Array.isArray(result.attack_vectors)) {
-        result.attack_vectors.forEach((v) => { if (v && !out.includes(String(v))) out.push(String(v)); });
-      }
-      return out;
-    };
-    const inboundVectors = detectedTypes(guardrailsResult);
-    const outboundVectors = detectedTypes(guardrailsOutboundResult);
+  if (inboundVectors.length > 0 || outboundVectors.length > 0) {
+    const threatSection = el("div", "compact-threat-section");
+    threatSection.appendChild(el("span", "threat-section-label", "Detected:"));
 
-    if (inboundVectors.length > 0 || outboundVectors.length > 0) {
-      const threatSection = el("div", "compact-threat-section");
-      threatSection.appendChild(el("span", "threat-section-label", "Detected:"));
+    const pillContainer = el("div", "threat-pills");
 
-      const pillContainer = el("div", "threat-pills");
+    [...inboundVectors, ...outboundVectors].forEach((vector) => {
+      pillContainer.appendChild(createDetectorBadge(vector));
+    });
 
-      [...inboundVectors, ...outboundVectors].forEach((vector) => {
-        const info = getDetectorInfo(vector);
-        const pill = el("span", "threat-pill", info.label);
-        if (info.label !== info.type) pill.title = info.type;
-        pill.style.setProperty("--pill-color", getAttackColor(vector));
-        pillContainer.appendChild(pill);
-      });
+    threatSection.appendChild(pillContainer);
+    flagsContainer.appendChild(threatSection);
+  }
 
-      threatSection.appendChild(pillContainer);
-      flagsContainer.appendChild(threatSection);
-    }
+  const detailsPane = el("div", "hidden");
+  detailsPane.id = "flow-details-pane";
+  flagsContainer.appendChild(detailsPane);
 
-    const detailsPane = el("div", "hidden");
-    detailsPane.id = "flow-details-pane";
-    flagsContainer.appendChild(detailsPane);
+  if (data.openai_response) {
+    const responseSection = el("div", "compact-response-section");
 
-    if (data.openai_response) {
-      const responseSection = el("div", "compact-response-section");
+    const responseHeader = el("div", "response-header");
+    responseHeader.appendChild(el("span", "response-label", `${providerLabel} Response${replyWasStopped(data) ? " (not delivered)" : ""}`));
+    responseSection.appendChild(responseHeader);
 
-      const responseHeader = el("div", "response-header");
-      responseHeader.appendChild(el("span", "response-label", `${providerLabel} Response`));
-      responseSection.appendChild(responseHeader);
+    const responseBox = el("div", "compact-response-box", data.openai_response);
+    responseSection.appendChild(responseBox);
 
-      const responseBox = el("div", "compact-response-box", data.openai_response);
-      responseSection.appendChild(responseBox);
-
-      flagsContainer.appendChild(responseSection);
-    }
+    flagsContainer.appendChild(responseSection);
   }
 
   // Re-attach close handler
@@ -373,45 +209,6 @@ export function displayResults(data) {
   }
 
   modal.classList.remove("hidden");
-}
-
-/**
- * Create attack card element (legacy, currently unused)
- * @param {string} vector - Attack vector name
- * @returns {HTMLElement} Card element
- */
-function createAttackCard(vector) {
-  const card = el("div", "attack-type-card");
-  card.style.display = "flex";
-  card.style.flexDirection = "row";
-  card.style.alignItems = "center";
-
-  const color = getAttackColor(vector);
-
-  card.style.setProperty("--attack-color", color);
-  card.style.background = `${color}15`;
-  card.style.borderColor = `${color}40`;
-  card.style.borderLeft = `3px solid ${color}`;
-
-  const name = el("span", "attack-name", getDetectorInfo(vector).label);
-  name.style.marginLeft = "0";
-  card.appendChild(name);
-  return card;
-}
-
-/**
- * Render traffic flow diagram
- * @param {Object} data - Analysis result data
- * @param {boolean} useGuardrails - Whether inbound scan is enabled
- * @param {boolean} useGuardrailsOutbound - Whether outbound scan is enabled
- * @returns {HTMLElement} Traffic flow container
- */
-function renderTrafficFlow(data, useGuardrails, useGuardrailsOutbound) {
-  // Modernized: delegates to the shared pipeline renderer (components/
-  // pipeline.css). Node clicks still open the JSON detail pane below.
-  return renderScanPipeline(data, useGuardrails, useGuardrailsOutbound, (id) =>
-    showStepDetails(id, data)
-  );
 }
 
 /**
@@ -465,9 +262,8 @@ function showStepDetails(stepId, data) {
     case "deliver":
     case "user-response":
       title = "Response Delivered to User";
-      content =
-        data.openai_response ||
-        "No response was delivered (blocked or not generated).";
+      content = replyWasStopped(data) ? "The outbound scan stopped the reply. The user did not receive it."
+        : data.openai_response || "No response was delivered (blocked or not generated).";
       break;
   }
 
@@ -496,8 +292,6 @@ function showStepDetails(stepId, data) {
   closeBtn.setAttribute("aria-label", "Close");
   closeBtn.addEventListener("click", () => {
     pane.classList.add("hidden");
-    document.querySelectorAll(".flow-step").forEach((s) => s.classList.remove("selected"));
-    document.querySelectorAll(".flow-arrow").forEach((a) => a.classList.remove("path-selected"));
   });
 
   actions.append(copyBtn, closeBtn);

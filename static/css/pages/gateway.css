@@ -1,6 +1,8 @@
+/* Loaded in the legacy layer until the Gateway Mode pages are rebuilt on the shared components. */
+@layer legacy {
 /* ============================================================================
    Gateway Mode (AI Guard Demo Kit web console)
-   Built on the app tokens in base/variables.css so it themes in dark (default)
+   Built on the old token names in legacy/variables.css so it themes in dark (default)
    and light. Loaded only by templates/gateway/_layout.html.
    ============================================================================ */
 
@@ -9,10 +11,10 @@
   --gw-bad: var(--danger-color);
   --gw-warn: var(--amber-light);
   --gw-info: var(--accent-color);
-  --gw-ok-bg: rgba(34, 197, 94, 0.14);
-  --gw-bad-bg: rgba(239, 68, 68, 0.14);
-  --gw-warn-bg: rgba(245, 158, 11, 0.16);
-  --gw-info-bg: rgba(59, 130, 246, 0.14);
+  --gw-ok-bg: color-mix(in srgb, var(--ok) 14%, transparent);
+  --gw-bad-bg: color-mix(in srgb, var(--bad) 14%, transparent);
+  --gw-warn-bg: color-mix(in srgb, var(--warn) 16%, transparent);
+  --gw-info-bg: color-mix(in srgb, var(--accent-text) 14%, transparent);
   --gw-neutral-bg: var(--nav-link-hover);
   --gw-surface: var(--bg-secondary);
   --gw-radius: 18px;
@@ -27,11 +29,11 @@
 }
 
 [data-theme="light"] .gateway-page {
-  --gw-warn: #b45309;
-  --gw-ok-bg: rgba(22, 163, 74, 0.1);
-  --gw-bad-bg: rgba(225, 29, 72, 0.08);
-  --gw-warn-bg: rgba(245, 158, 11, 0.14);
-  --gw-info-bg: rgba(124, 58, 237, 0.08);
+  --gw-warn: var(--warn);
+  --gw-ok-bg: color-mix(in srgb, var(--ok) 10%, transparent);
+  --gw-bad-bg: color-mix(in srgb, var(--bad) 8%, transparent);
+  --gw-warn-bg: color-mix(in srgb, var(--warn) 14%, transparent);
+  --gw-info-bg: color-mix(in srgb, var(--accent-text) 8%, transparent);
 }
 
 .gateway-page [hidden] { display: none !important; }
@@ -92,7 +94,7 @@
 .gw-step-state { font-size: 0.8rem; }
 .gw-step.done .gw-step-no { background: var(--gw-ok-bg); color: var(--gw-ok); border-color: transparent; }
 .gw-step.current { background: var(--nav-link-hover); color: var(--text-primary); }
-.gw-step.current .gw-step-no { background: var(--brand-gradient); color: #fff; border-color: transparent; box-shadow: 0 8px 18px -10px rgba(168, 85, 247, 0.7); }
+.gw-step.current .gw-step-no { background: var(--brand-gradient); color: #fff; border-color: transparent; box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--accent-text) 70%, transparent); }
 .gw-step.attention .gw-step-state { color: var(--gw-warn); }
 
 .gw-side-box {
@@ -121,7 +123,7 @@
   background: var(--card-bg);
   border: 1px solid var(--border-color);
   border-radius: 20px;
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 24px 48px -26px rgba(120, 70, 200, 0.3);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 24px 48px -26px transparent;
 }
 .gw-hero::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--brand-gradient); }
 .gw-hero-text { flex: 1 1 420px; min-width: 0; }
@@ -129,12 +131,12 @@
   display: inline-flex; align-items: center;
   padding: 0.3rem 0.75rem;
   border-radius: 999px;
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.14), rgba(236, 72, 153, 0.14));
-  border: 1px solid rgba(124, 58, 237, 0.25);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent-text) 14%, transparent), color-mix(in srgb, var(--accent-text) 14%, transparent));
+  border: 1px solid color-mix(in srgb, var(--accent-text) 25%, transparent);
   color: var(--purple-light);
   font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
 }
-[data-theme="light"] .gw-hero .hero-badge { color: #6d28d9; }
+[data-theme="light"] .gw-hero .hero-badge { color: var(--accent-text); }
 .gw-hero h1 { font-size: 1.65rem; margin: 0.55rem 0 0.35rem; letter-spacing: -0.04em; }
 .gw-hero p { margin: 0; color: var(--text-secondary); max-width: 68ch; font-size: 0.95rem; }
 
@@ -181,11 +183,11 @@
   border: 1px solid var(--border-color);
   border-radius: var(--gw-radius);
   backdrop-filter: blur(10px);
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 20px 44px -30px rgba(120, 70, 200, 0.28);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 20px 44px -30px transparent;
 }
-.gw-card.bad { border-color: rgba(239, 68, 68, 0.45); }
-.gw-card.warn { border-color: rgba(245, 158, 11, 0.45); }
-.gw-card.ok { border-color: rgba(34, 197, 94, 0.4); }
+.gw-card.bad { border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.gw-card.warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.gw-card.ok { border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
 .gw-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .gw-card-head.gw-wrap { row-gap: 0.6rem; }
 
@@ -346,7 +348,7 @@
 .gw-path-node { flex: 1 1 110px; display: flex; flex-direction: column; gap: 0.1rem; padding: 0.6rem 0.75rem; border-radius: 10px; border: 1px solid var(--border-color); background: var(--card-bg); min-width: 0; }
 .gw-path-node strong { font-size: 0.88rem; }
 .gw-path-node span { font-size: 0.78rem; color: var(--text-secondary); overflow-wrap: anywhere; }
-.gw-path-node.bad { border-color: rgba(239, 68, 68, 0.5); }
+.gw-path-node.bad { border-color: color-mix(in srgb, var(--bad) 50%, transparent); }
 .gw-path-node.bad span { color: var(--gw-bad); }
 .gw-path-arrow { color: var(--text-secondary); font-weight: 700; }
 
@@ -358,7 +360,7 @@
   padding: 1.1rem 1.2rem;
   border-radius: 14px;
   background: var(--gw-bad-bg);
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  border: 1px solid color-mix(in srgb, var(--bad) 35%, transparent);
 }
 .gw-error-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
 .gw-error-head strong { font-size: 1rem; color: var(--text-primary); }
@@ -368,7 +370,7 @@
 .gw-error-grid dd.gw-said { font-family: var(--gw-mono); font-size: 0.83rem; white-space: pre-wrap; }
 .gw-error-grid ol { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: 0.3rem; }
 .gw-error-details { font-family: var(--gw-mono); font-size: 0.78rem; color: var(--text-secondary); overflow-wrap: anywhere; }
-.gw-error.warn { background: var(--gw-warn-bg); border-color: rgba(245, 158, 11, 0.35); }
+.gw-error.warn { background: var(--gw-warn-bg); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
 
 /* ---------------------------------------------------------------- plan */
 .gw-plan-list { display: flex; flex-direction: column; gap: 0.75rem; }
@@ -404,7 +406,7 @@
 .gw-apicalls[open] > summary { margin-bottom: 0.6rem; }
 .gw-apicall + .gw-apicall { margin-top: 0.75rem; }
 .gw-apicall-title { font-family: var(--gw-mono); font-size: 0.8rem; color: var(--purple-light); font-weight: 600; }
-[data-theme="light"] .gw-apicall-title { color: #6d28d9; }
+[data-theme="light"] .gw-apicall-title { color: var(--accent-text); }
 .gw-pre {
   margin: 0.3rem 0 0;
   padding: 0.75rem 0.9rem;
@@ -615,3 +617,4 @@
 .gw-action-out { display: flex; flex-direction: column; gap: 0.6rem; }
 .gw-tls-row { gap: 0.5rem 0.75rem; }
 .gw-tls-row .gw-result-line { font-size: 0.85rem; overflow-wrap: anywhere; }
+}

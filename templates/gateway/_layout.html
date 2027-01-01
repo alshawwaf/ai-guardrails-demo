@@ -1,8 +1,13 @@
 {% extends "base.html" %}
+{% block title %}Gateway Mode{% endblock %}
+{% block page %}gateway{% endblock %}
+{% block head_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/legacy/legacy.css') }}" />
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/gateway.css') }}" />
+{% endblock %}
 {% block content %}
 {#- Gateway Mode shell: step sidebar + page body. No secret is ever rendered here;
     dynamic values are filled by static/js/pages/gateway.js with textContent. -#}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/gateway.css') }}?v=2" />
 <div class="gateway-page" data-step="{{ gw_step }}"
      data-api="{{ url_for('gateway.index') }}api/"
      data-login="{{ url_for('auth.login') }}"

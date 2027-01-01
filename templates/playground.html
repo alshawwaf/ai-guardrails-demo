@@ -1,5 +1,10 @@
 {% extends "base.html" %}
-{% block head_scripts %}{% include "_chartjs.html" %}{% endblock %} {% block content %}
+{% block title %}Playground{% endblock %}
+{% block page %}playground{% endblock %}
+{% block head_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/legacy/legacy.css') }}" />
+{% endblock %}
+{% block content %}
 
 <div class="playground-container">
     <!-- Left Panel: Free-form Input -->

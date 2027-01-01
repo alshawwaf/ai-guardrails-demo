@@ -1,6 +1,10 @@
 {% extends "base.html" %}
-{% block head_scripts %}{% include "_chartjs.html" %}{% endblock %}
-
+{% block title %}Benchmark{% endblock %}
+{% block page %}benchmarking{% endblock %}
+{% block head_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/legacy/legacy.css') }}" />
+<link rel="stylesheet" href="{{ url_for('static', filename='css/legacy/page-benchmarking.css') }}" />
+{% endblock %}
 {% block content %}
 <div class="benchmark-page">
     <div class="benchmark-hero">
@@ -97,9 +101,6 @@
                 </div>
             </div>
 
-
-
-            <!-- History card removed -->
         </aside>
 
         <main class="benchmark-main">
@@ -137,8 +138,6 @@
                     </a>
                 </div>
             </div>
-
-            <!-- Benchmark History table removed — runs are viewable on the Logs page. -->
 
             <!-- Detail Modal -->
             <div id="result-detail-modal" class="progress-modal hidden">
@@ -221,28 +220,6 @@
     </div>
 </div>
 
-<!-- Error Modal -->
-<div id="error-modal" class="error-modal hidden">
-    <div class="error-modal-content">
-        <div class="error-header">
-            <div class="error-icon">⚠️</div>
-            <h3>Benchmark Failed</h3>
-        </div>
-        <div class="error-body">
-            <p class="error-message" id="error-message">An unknown error occurred.</p>
-            <div class="error-details-container">
-                <button type="button" class="toggle-error-details" id="toggle-error-details" aria-controls="error-details" aria-expanded="false">
-                    Show Technical Details
-                </button>
-                <pre id="error-details" class="error-details hidden"></pre>
-            </div>
-        </div>
-        <div class="error-footer">
-            <button class="error-close-btn" id="close-error-modal">Close</button>
-        </div>
-    </div>
-</div>
-
 <!-- Model Manager Modal -->
 <div id="model-manager-modal" class="progress-modal hidden">
     <div class="model-manager-modal-content">
@@ -291,5 +268,4 @@
     </div>
 </div>
 
-<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/benchmarking.css') }}?v=11">
 {% endblock %}

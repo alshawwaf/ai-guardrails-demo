@@ -1,278 +1,40 @@
-/* Settings Page Container */
-.settings-page {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 1rem;
-}
+@layer pages {
+  /* What a demo needs: two facts side by side */
+  .needs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: var(--sp-4) var(--sp-5); }
+  .needs__title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); font-weight: 600; }
+  .needs__text { margin-top: var(--sp-1); color: var(--text-muted); font-size: var(--fs-sm); }
 
-.settings-container {
-  display: flex;
-  flex-direction: column;
-  gap: 3rem;
-}
+  /* The list of services */
+  .settings-tabs__group { padding: var(--sp-3) calc(var(--sp-3) + 3px) 0; color: var(--text-muted); font-size: var(--fs-xs); font-weight: 600; }
+  .settings-tabs__group:first-child { padding-top: 0; }
+  .settings-tabs .tab { min-height: var(--control-h); }
+  .settings-tabs__name { flex: 1; }
+  .settings-tabs__state:empty { display: none; }
+  .settings-tabs__state[data-state="set"] { color: var(--ok); }
+  .settings-tabs__state[data-state="partial"] { color: var(--warn); }
+  .tab.is-edited .settings-tabs__name::after { content: " (edited)"; color: var(--text-muted); font-weight: 400; }
 
-/* Section Styling */
-.settings-section {
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-}
-
-.section-header {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  border-bottom: 1px solid var(--border-color);
-  padding-bottom: 1rem;
-}
-
-.section-header h2 {
-  font-size: 1.5rem;
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.section-header p {
-  color: var(--text-secondary);
-  font-size: 0.95rem;
-}
-
-/* Settings Grid - Uniform size */
-.settings-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
-  gap: 2rem;
-  align-items: stretch;
-  /* Make them same height in a row */
-}
-
-/* Widget Card Refinement */
-.widget-card {
-  height: 100%;
-  /* Uniform height */
-  background: var(--card-bg);
-  backdrop-filter: blur(15px);
-  border: 1px solid var(--border-color);
-  border-radius: 1.25rem;
-  transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  position: relative;
-}
-
-.widget-card:hover {
-  transform: translateY(-5px);
-  border-color: rgba(96, 165, 250, 0.4);
-  box-shadow: 0 15px 30px rgba(0, 0, 0, 0.4);
-}
-
-.widget-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 1.5rem 1.75rem;
-  cursor: pointer;
-  background: rgba(255, 255, 255, 0.02);
-  transition: background 0.2s ease;
-  user-select: none;
-}
-
-.widget-header:hover {
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.header-main {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-}
-
-.widget-header h3 {
-  margin: 0;
-  font-size: 1.15rem;
-  font-weight: 600;
-  color: var(--text-primary);
-  font-family: var(--font-heading);
-}
-
-.widget-header img {
-  width: 24px;
-  height: 24px;
-  object-fit: contain;
-}
-
-/* Toggle Icon Animation */
-.toggle-icon {
-  color: var(--text-secondary);
-  transition: transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-}
-
-.widget-card.expanded .toggle-icon {
-  transform: rotate(180deg);
-  color: var(--accent-color);
-}
-
-/* Collapsible Content */
-.widget-content {
-  padding: 0 1.75rem 1.75rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-  max-height: 1000px;
-  opacity: 1;
-  transition: all 0.4s ease-in-out;
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
-  margin-top: 0;
-  padding-top: 1.5rem;
-}
-
-.widget-card.collapsed .widget-content {
-  max-height: 0;
-  opacity: 0;
-  padding-top: 0;
-  padding-bottom: 0;
-  margin-top: 0;
-  pointer-events: none;
-  border-top-color: transparent;
-}
-
-/* Input Styling */
-.input-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
-.input-label {
-  display: block;
-  color: var(--text-secondary);
-  font-size: 0.8rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  opacity: 0.8;
-}
-
-.input-field {
-  width: 100%;
-  padding: 0.875rem 1.1rem;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 0.85rem;
-  color: var(--text-primary);
-  font-family: var(--font-body);
-  font-size: 0.95rem;
-  transition: all 0.2s ease;
-}
-
-.input-field::placeholder {
-  color: var(--text-secondary);
-  opacity: 0.6;
-}
-
-.input-field:focus {
-  outline: none;
-  border-color: var(--accent-color);
-  background: var(--bg-secondary);
-  box-shadow: 0 0 0 4px var(--glow-color);
-}
-
-.input-help {
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-  opacity: 0.6;
-  line-height: 1.5;
-  font-family: var(--font-body);
-}
-
-/* Actions */
-.settings-actions {
-  margin-top: 3rem;
-  padding-top: 2rem;
-  display: flex;
-  justify-content: center;
-  /* Center save button */
-}
-
-@media (max-width: 768px) {
-  .settings-grid {
-    grid-template-columns: 1fr;
+  /* One service */
+  .sp-pane .card__head { align-items: start; margin: 0; }
+  .sp-pane .field { max-width: 40rem; }
+  .settings-number { max-width: 10rem; }
+  .settings-check { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+  .settings-check:empty { display: none; }
+  .settings-save {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-3) var(--sp-4);
+    margin-top: var(--sp-5);
+    padding-top: var(--sp-5);
+    border-top: 1px solid var(--border);
   }
 
-  .settings-page {
-    padding: 1rem;
+  /* The list becomes a scrolling row above the form */
+  @media (max-width: 899px) {
+    .settings-tabs { flex-direction: row; border-bottom: 1px solid var(--border); overflow-x: auto; }
+    .settings-tabs .tab { border-left: 0; border-bottom: 2px solid transparent; border-radius: 0; }
+    .settings-tabs .tab[aria-selected="true"] { border-bottom-color: var(--accent-text); background: none; }
+    .settings-tabs__group { display: none; }
   }
 }
-/* ============================================================================
-   Settings overhaul — modern brand design (glass cards, gradient hero/hairline,
-   icon chips, status pills). Theme-aware; appended last so it refines the base.
-   ============================================================================ */
-.settings-page { max-width: 1120px; margin: 0 auto; }
-.settings-hero { position: relative; overflow: hidden; background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 20px; padding: 1.8rem 2.1rem; margin-bottom: 1.8rem; box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 24px 48px -26px rgba(120,70,200,.3); }
-.settings-hero::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--brand-gradient); }
-.settings-hero .hero-badge { display: inline-flex; align-items: center; padding: .35rem .8rem; border-radius: 999px; background: linear-gradient(135deg, rgba(99,102,241,.14), rgba(236,72,153,.14)); border: 1px solid rgba(124,58,237,.25); color: #6d28d9; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-.settings-hero h1 { font-family: var(--font-family-heading); font-size: 1.7rem; margin: .6rem 0 .35rem; background: var(--brand-gradient); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
-.settings-hero p { color: var(--text-secondary); margin: 0; font-size: .95rem; max-width: 62ch; }
-
-.settings-grid { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 1.5rem; }
-.widget-card { position: relative; overflow: hidden; border-radius: 18px; box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 20px 44px -30px rgba(120,70,200,.28); }
-.widget-card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--brand-gradient); opacity: 0; transition: opacity .2s ease; z-index: 1; }
-.widget-card:not(.collapsed)::before, .widget-card:hover::before { opacity: .9; }
-.widget-header { padding: 1.25rem 1.5rem; }
-.header-main { gap: .9rem; }
-.header-icon { width: 40px; height: 40px; border-radius: 12px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; background: var(--bg-secondary); border: 1px solid var(--border-color); }
-.header-icon img { width: 22px; height: 22px; object-fit: contain; }
-.header-icon svg { width: 20px; height: 20px; color: var(--text-primary); }
-.header-icon.brand { background: var(--brand-gradient); border-color: transparent; box-shadow: 0 8px 18px -10px rgba(168,85,247,.6); }
-.header-icon.brand img, .header-icon.brand svg { filter: brightness(0) invert(1); color: #fff; }
-.widget-header h3 { font-size: 1.05rem; font-weight: 700; }
-.header-right { display: flex; align-items: center; gap: .7rem; }
-.status-pill { font-size: .66rem; font-weight: 700; padding: .22rem .6rem; border-radius: 999px; text-transform: uppercase; letter-spacing: .04em; }
-.status-pill.set { color: var(--success-color); background: rgba(34,197,94,.14); }
-.status-pill.unset { color: var(--text-secondary); background: var(--nav-link-hover); }
-.toggle-icon { transition: transform .2s ease; }
-.widget-card:not(.collapsed) .toggle-icon { transform: rotate(180deg); }
-.input-field { border: 1px solid rgba(124,58,237,.16); border-radius: 12px; }
-.input-field:focus { border-color: rgba(124,58,237,.5); box-shadow: 0 0 0 4px rgba(124,58,237,.14); }
-.settings-actions .btn-gradient { border-radius: 14px; }
-
-/* ============================================================================
-   Settings — two-pane (macOS System-Settings style): a Providers sidebar swaps
-   the detail pane in place. Replaces the accordion cards above.
-   ============================================================================ */
-.sp-2pane { display: grid; grid-template-columns: 270px 1fr; gap: 1.25rem; align-items: start; margin-top: 0.25rem; }
-.sp-sidebar, .sp-detail { position: relative; overflow: hidden; background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 18px; box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 20px 44px -30px rgba(120,70,200,.28); }
-.sp-sidebar { padding: 0.7rem; }
-.sp-side-label { font-size: 0.66rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-secondary); padding: 0.6rem 0.7rem 0.4rem; }
-.sp-item { display: flex; align-items: center; gap: 0.7rem; width: 100%; text-align: left; padding: 0.6rem 0.7rem; border: none; background: none; border-radius: 12px; cursor: pointer; font: inherit; color: var(--text-primary); transition: background 0.15s ease; }
-.sp-item + .sp-item { margin-top: 0.25rem; }
-.sp-item:hover { background: var(--nav-link-hover); }
-.sp-item.active { background: var(--brand-gradient); color: #fff; box-shadow: 0 10px 20px -10px rgba(168,85,247,.55); }
-.sp-ic { width: 32px; height: 32px; border-radius: 9px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; background: var(--bg-secondary); border: 1px solid var(--border-color); }
-.sp-ic img { width: 18px; height: 18px; object-fit: contain; }
-.sp-ic svg { width: 17px; height: 17px; color: var(--text-primary); }
-.sp-ic.brand { background: var(--brand-gradient); border-color: transparent; box-shadow: 0 8px 18px -10px rgba(168,85,247,.6); }
-.sp-item.active .sp-ic { background: rgba(255,255,255,.22); border-color: transparent; }
-.sp-item.active .sp-ic svg { color: #fff; }
-.sp-name { flex: 1; font-size: 0.9rem; font-weight: 600; min-width: 0; }
-.sp-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
-.sp-dot.set { background: var(--success-color); }
-.sp-dot.unset { background: var(--border-color); }
-.sp-item.active .sp-dot.set { background: #fff; }
-.sp-item.active .sp-dot.unset { background: rgba(255,255,255,.5); }
-
-.sp-detail::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--brand-gradient); }
-.sp-detail { padding: 1.6rem 1.8rem; }
-.sp-pane { display: none; }
-.sp-pane.active { display: block; }
-.sp-pane-head { display: flex; align-items: center; gap: 0.9rem; margin-bottom: 1.5rem; }
-.sp-pane-head .sp-ic { width: 44px; height: 44px; border-radius: 13px; }
-.sp-pane-head .sp-ic svg { width: 22px; height: 22px; }
-.sp-pane-head .sp-ic img { width: 24px; height: 24px; }
-.sp-pane-head h3 { margin: 0; font-size: 1.2rem; }
-.sp-pane-head p { margin: 0.1rem 0 0; font-size: 0.8rem; color: var(--text-secondary); }
-.sp-pane-head .status-pill { margin-left: auto; }
-.sp-save { display: flex; justify-content: flex-end; margin-top: 1.4rem; padding-top: 1.2rem; border-top: 1px solid var(--border-color); }
-.sp-save .btn-gradient { padding: 0.8rem 1.8rem; border-radius: 12px; }
-@media (max-width: 760px) { .sp-2pane { grid-template-columns: 1fr; } }

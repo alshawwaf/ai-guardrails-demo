@@ -1,4 +1,9 @@
 {% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block page %}dashboard{% endblock %}
+{% block head_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/legacy/legacy.css') }}" />
+{% endblock %}
 {% block head_scripts %}{% include "_chartjs.html" %}{% endblock %}
 
 {% block content %}
@@ -86,6 +91,6 @@
                 <!-- Populated by JS -->
             </div>
         </div>
-
-
+    </div>
+</div>
 {% endblock %}

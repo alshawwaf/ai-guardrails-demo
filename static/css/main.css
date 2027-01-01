@@ -1,25 +1,7 @@
-/* Base */
-@import url('base/variables.css');
-@import url('base/reset.css');
-@import url('base/typography.css');
-@import url('base/layout.css');
+/* The order of the cascade layers, loaded before every other style sheet.
+   A later layer wins over an earlier one, whatever the selectors look like.
+   Each file puts its rules into one of these layers; templates/base.html links the files.
 
-/* Components */
-@import url('components/buttons.css');
-@import url('components/inputs.css');
-@import url('components/cards.css');
-@import url('components/modals.css');
-@import url('components/tables.css');
-@import url('components/loaders.css');
-@import url('components/traffic-flow.css');
-@import url('components/pipeline.css');
-@import url('components/notifications.css');
-
-/* Pages */
-@import url('pages/playground.css');
-@import url('pages/dashboard.css');
-@import url('pages/logs.css');
-@import url('pages/settings.css');
-
-/* Light-theme overhaul — loaded last so it overrides component styles */
-@import url('theme-light.css');
+   "legacy" holds the old styles of the pages that are not rebuilt yet (static/css/legacy/).
+   Delete the layer together with that folder. */
+@layer tokens, base, legacy, components, pages, utilities;

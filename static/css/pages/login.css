@@ -1,0 +1,5 @@
+@layer pages {
+  .login { display: grid; place-items: center; min-height: calc(100dvh - var(--header-h) - 2 * var(--sp-5)); }
+  .login__card h1 + p { margin-top: var(--sp-1); }
+  .login__card { width: min(26rem, 100%); padding: var(--sp-6); }
+}

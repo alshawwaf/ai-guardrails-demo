@@ -1,0 +1,191 @@
+"""Rules every stylesheet, script and template has to keep, checked on the source files."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+STATIC = ROOT / "static"
+VENDOR = STATIC / "vendor"
+JS = STATIC / "js"
+TEMPLATES = ROOT / "templates"
+
+# Not rebuilt yet. Remove a name here when its page moves to the components.
+LEGACY_TEMPLATES = {"playground.html", "dashboard.html", "logs.html", "benchmarking.html", "gateway"}
+LEGACY_CSS = {"legacy", "gateway.css"}
+
+NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(NODE is None, reason="node is not installed")
+
+
+def text(path):
+    return path.read_text(encoding="utf-8")
+
+
+def own_files(folder, pattern):
+    return sorted(p for p in folder.rglob(pattern) if VENDOR not in p.parents)
+
+
+def without_comments(css):
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+
+def new_css():
+    return [p for p in own_files(STATIC / "css", "*.css") if not LEGACY_CSS & {p.name, p.parent.name}]
+
+
+def new_templates():
+    return [p for p in sorted(TEMPLATES.rglob("*.html")) if not LEGACY_TEMPLATES & {p.name, p.parent.name}]
+
+
+def ids(path):
+    return path.relative_to(ROOT).as_posix()
+
+
+# ---- third-party files --------------------------------------------------------
+
+
+def test_vendor_files_are_the_pinned_ones():
+    listed = dict(reversed(line.split(maxsplit=1)) for line in re.findall(r"^[0-9a-f]{64}  \S+$", text(VENDOR / "README.md"), re.M))
+    present = {p.relative_to(VENDOR).as_posix() for p in VENDOR.rglob("*") if p.is_file()} - {"README.md", ".gitattributes"}
+    assert set(listed) == present
+    for name, digest in listed.items():
+        assert hashlib.sha256((VENDOR / name).read_bytes()).hexdigest() == digest, name
+
+
+def test_pages_load_nothing_from_another_host():
+    load = re.compile(
+        r"""(?:<(?:script|link|img|iframe|source)\b[^>]*?(?:src|href)=["']|url\(["']?|@import\s+(?:url\()?["']|"""
+        r"""\bfrom\s+["']|\bimport\(["']|\bfetch\(["'])\s*(?:https?:)?//""",
+        re.I,
+    )
+    files = own_files(TEMPLATES, "*.html") + own_files(STATIC, "*.css") + own_files(JS, "*.js")
+    assert [ids(p) for p in files if load.search(text(p))] == []
+
+
+# ---- CSS ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", new_css(), ids=ids)
+def test_colours_only_in_the_tokens(path):
+    if path.name == "tokens.css":
+        return
+    css = without_comments(text(path))
+    assert re.findall(r"#[0-9a-fA-F]{3,8}\b(?=[^{}]*[;}])|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\([^)]*\)", css) == []
+    assert re.findall(r":[^;{}]*\b(?:white|black|red|green|blue|gray|grey|orange|yellow|purple|pink)\b[^;{}]*;", css) == []
+
+
+@pytest.mark.parametrize("path", new_css(), ids=ids)
+def test_important_only_where_it_must_win(path):
+    css = without_comments(text(path))
+    css = re.sub(r"@media \(prefers-reduced-motion: reduce\)\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)
+    for selector, body in re.findall(r"([^{}]*)\{([^{}]*)\}", css):
+        if "!important" in body:
+            assert re.search(r"\.hidden|\[hidden\]|\.sr-only", selector), selector.strip()
+
+
+@pytest.mark.parametrize("path", own_files(STATIC / "css", "*.css"), ids=ids)
+def test_every_rule_is_in_a_cascade_layer(path):
+    """One file without a layer would beat every component."""
+    if path.parent.name == "legacy" and path.name not in ("legacy.css", "page-benchmarking.css"):
+        return  # legacy.css imports these into the legacy layer
+    assert outside_of_layers(without_comments(text(path))) == []
+
+
+def outside_of_layers(css):
+    """The top-level statements that are neither in a layer nor a font or a layer statement."""
+    found, start, depth = [], 0, 0
+    for end, char in enumerate(css):
+        depth += {"{": 1, "}": -1}.get(char, 0)
+        if depth == 0 and char in ";}":
+            found.append(css[start : end + 1].strip())
+            start = end + 1
+    found.append(css[start:].strip())
+    allowed = re.compile(r"@layer\b|@font-face\b|@import\b[^;]*\blayer\(")
+    return [statement for statement in found if statement and not allowed.match(statement)]
+
+
+def test_a_rule_after_a_layer_is_noticed():
+    assert outside_of_layers("@layer base; @layer base { a { top: 0 } } b { top: 0 }") == ["b { top: 0 }"]
+    assert outside_of_layers('@import url("x.css");') == ['@import url("x.css");']
+
+
+def test_tokens_that_are_used_exist():
+    defined = set()
+    for path in own_files(STATIC / "css", "*.css"):
+        defined |= set(re.findall(r"(--[\w-]+)\s*:", text(path)))
+    set_by_script = {"--attack-color", "--pill-color", "--status-color"}
+    for path in own_files(STATIC / "css", "*.css"):
+        used = set(re.findall(r"var\((--[\w-]+)\s*\)", without_comments(text(path))))
+        assert used - defined - set_by_script == set(), ids(path)
+
+
+def test_both_themes_define_the_same_colours():
+    css = without_comments(text(STATIC / "css/tokens.css"))
+    light = set(re.findall(r"(--[\w-]+)\s*:", css.split('[data-theme="light"]', 1)[1].split("}", 1)[0]))
+    dark = set(re.findall(r"(--[\w-]+)\s*:", css.split('[data-theme="light"]', 1)[0]))
+    assert light and light <= dark
+
+
+# ---- templates --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", new_templates(), ids=ids)
+def test_templates_have_no_inline_code(path):
+    html = text(path)
+    assert not re.search(r"\sstyle=", html)
+    assert not re.search(r"\son(?:click|change|submit|load|input)=", html)
+    assert "<style" not in html
+    assert not re.search(r"<script(?![^>]*\bsrc=)", html)
+
+
+def test_every_page_names_a_module_that_exists():
+    pages = set(re.findall(r"^  (\w+): \(\) => import\(\"\./pages/\1\.js\"\)", text(JS / "main.js"), re.M))
+    named = set()
+    for path in TEMPLATES.rglob("*.html"):
+        named |= set(re.findall(r"{% block page %}(\w+){% endblock %}", text(path)))
+    assert named == pages
+    for page in pages:
+        assert re.search(r"^export (?:async )?function init\(", text(JS / "pages" / (page + ".js")), re.M), page
+
+
+# ---- scripts ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", [p for d in ("core", "domain", "components") for p in own_files(JS / d, "*.js")], ids=ids)
+def test_components_never_build_html_from_strings(path):
+    assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function", text(path))
+
+
+def test_imports_point_to_files_and_names_that_exist():
+    """A wrong name in an import stops the whole page, and node --check does not see it."""
+    statement = re.compile(r"(?:import|export)\s*\{([^}]*)\}\s*from\s*[\"'](\.[^\"']+)[\"']")
+    for path in own_files(JS, "*.js"):
+        for names, target in statement.findall(text(path)):
+            module = (path.parent / target).resolve()
+            assert module.is_file(), "%s: %s" % (ids(path), target)
+            source = text(module)
+            for name in (part.split(" as ")[0].strip() for part in names.split(",") if part.strip()):
+                exported = re.search(r"export\s+(?:async\s+)?(?:const|let|function|class)\s+%s\b" % re.escape(name), source)
+                exported = exported or re.search(r"export\s*\{[^}]*\b%s\b[^}]*\}" % re.escape(name), source)
+                assert exported, "%s imports %s, which %s does not export" % (ids(path), name, target)
+
+
+@needs_node
+def test_scripts_parse():
+    for path in own_files(JS, "*.js"):
+        done = subprocess.run([NODE, "--check", str(path)], capture_output=True, text=True, encoding="utf-8")
+        assert done.returncode == 0, done.stderr
+
+
+@needs_node
+def test_node_unit_tests():
+    files = [str(p) for p in sorted(Path(__file__).parent.glob("*.test.mjs"))]
+    done = subprocess.run([NODE, "--test", *files], capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT))
+    assert done.returncode == 0, done.stdout + done.stderr

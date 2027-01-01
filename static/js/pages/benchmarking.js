@@ -1,6 +1,3 @@
-import {
-    createChart
-} from '../shared/charts.js';
 import { apiFetch, showNotification, escapeHtml } from '../shared/utils.js';
 
 // Escape, then shorten for table cells / tooltips (truncate before escaping so an
@@ -13,24 +10,18 @@ function escTrunc(text, max = 50) {
 // State-changing calls send a JSON body so they pass the server's same-origin/JSON checks.
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
-// Configuration
-const POLL_INTERVAL = 1000; // 1 second
-const MAX_RETRIES = 60; // 1 minute timeout
 let isScanning = false;
-let activeIntervals = [];
 
-// DOM Elements (declared at top level, initialized in initBenchmarking)
-let runBtn, promptInput, resultsSection, progressModal, errorModal;
+// DOM Elements (declared at top level, initialized in init)
+let runBtn, promptInput, progressModal;
 let steps = {};
 
 // Initialize
-export function initBenchmarking() {
+export function init() {
     // Initialize DOM Elements
     runBtn = document.getElementById('run-benchmark-btn');
     promptInput = document.getElementById('benchmark-prompt');
-    resultsSection = document.getElementById('results-section');
     progressModal = document.getElementById('progress-modal');
-    errorModal = document.getElementById('error-modal');
     steps = {
         guardrails: document.getElementById('progress-guardrails'),
         azure: document.getElementById('progress-azure'),
@@ -54,17 +45,6 @@ export function initBenchmarking() {
     runBtn.addEventListener('click', startBenchmark);
 
     // Close Modals
-    document.getElementById('toggle-error-details')?.addEventListener('click', (e) => {
-        const details = document.getElementById('error-details');
-        if (!details) return;
-        const hidden = details.classList.toggle('hidden');
-        e.currentTarget.setAttribute('aria-expanded', hidden ? 'false' : 'true');
-    });
-
-    document.getElementById('close-error-modal')?.addEventListener('click', () => {
-        errorModal.classList.add('hidden');
-    });
-
     document.getElementById('close-progress-modal')?.addEventListener('click', () => {
         progressModal.classList.add('hidden');
         resetProgressModal();
@@ -244,8 +224,6 @@ function updateProgress(percent) {
     }
 }
 
-// function animateProgress removed
-
 function markStepResult(vendorKey, result) {
     if (!result || result.error === "Missing API Key/Endpoint" || (typeof result.error === 'string' && result.error.includes("not configured"))) {
         markStepStatus(vendorKey, 'Skipped', 'disabled');
@@ -342,77 +320,6 @@ function resetProgressModal() {
         step.title = "";
     });
 }
-
-// --- RESULTS & HISTORY ---
-
-// displayResults function removed (latest result section is gone)
-function displayResults(data) {
-    // Legacy function placeholder
-}
-
-function addHistoryRow(item, prepend = false) {
-    const tableBody = document.getElementById('benchmark-table-body');
-    const row = document.createElement('tr');
-
-    const results = item.results || item.result?.results || [];
-
-    // Find vendor specific results
-    const vendorIs = (r, name) => r && typeof r.vendor === 'string' && r.vendor.includes(name);
-    const guardrails = results.find(r => vendorIs(r, 'AI Guardrails'));
-    const azure = results.find(r => vendorIs(r, 'Azure'));
-    const llmguard = results.find(r => vendorIs(r, 'LLM Guard'));
-
-    // Every interpolated value below is escaped; status cells are fixed markup.
-    row.innerHTML = `
-        <td class="time-cell">${escapeHtml(formatTimeAgo(item.timestamp))}</td>
-        <td class="prompt-cell" title="${escTrunc(item.prompt)}">${escTrunc(item.prompt)}</td>
-        <td>${getStatusCell(guardrails)}</td>
-        <td>${getStatusCell(azure)}</td>
-        <td>${getStatusCell(llmguard)}</td>
-        <td>
-            <button class="action-btn view-details-btn">View Details</button>
-        </td>
-    `;
-
-    // Attach click event for details
-    row.querySelector('.view-details-btn').addEventListener('click', (e) => {
-        e.stopPropagation();
-        openDetailModal(item);
-    });
-
-    // Allow clicking the row too
-    row.addEventListener('click', () => {
-        openDetailModal(item);
-    });
-    row.style.cursor = 'pointer';
-
-    if (prepend) {
-        // Remove empty state if present
-        if (tableBody.querySelector('.no-history-row')) {
-            tableBody.innerHTML = '';
-        }
-        tableBody.prepend(row);
-    } else {
-        tableBody.appendChild(row);
-    }
-}
-
-function getStatusCell(result) {
-    if (!result || result.error === "Missing API Key/Endpoint" || (typeof result.error === 'string' && result.error.includes("not configured"))) {
-        return `<span class="status-cell skipped">Skipped</span>`;
-    }
-
-    if (result.error) {
-        return `<span class="status-cell flagged" title="${escTrunc(result.error)}">Error</span>`;
-    }
-
-    if (result.flagged) {
-        return `<span class="status-cell flagged">Flagged</span>`;
-    }
-
-    return `<span class="status-cell safe">Safe</span>`;
-}
-
 
 // --- DETAIL MODAL ---
 
@@ -573,30 +480,11 @@ async function fetchHistory() {
         const response = await apiFetch('/api/benchmark/history');
         if (response.ok) {
             const history = await response.json();
-            renderHistoryTable(history);
+            updateHeroStats(history || []);
         }
     } catch (e) {
         console.error('Failed to fetch history:', e);
     }
-}
-
-function renderHistoryTable(history) {
-    // Hero stats update regardless of whether the (removed) table exists.
-    updateHeroStats(history || []);
-
-    const tableBody = document.getElementById('benchmark-table-body');
-    if (!tableBody) return;
-    tableBody.innerHTML = '';
-
-    if (!history || history.length === 0) {
-        tableBody.innerHTML = '<tr class="no-history-row"><td colspan="6">No benchmark runs recorded yet.</td></tr>';
-        return;
-    }
-
-    // Populate table
-    history.forEach(item => {
-        addHistoryRow(item);
-    });
 }
 
 function updateHeroStats(history) {
@@ -605,11 +493,9 @@ function updateHeroStats(history) {
     const statTime = document.getElementById('stat-avg-time');
 
     if (!statTotal || !statThreats || !statTime) {
-        console.warn('Hero stats elements not found');
         return;
     }
 
-    console.log('[DEBUG] Updating Hero Stats with history length:', history?.length || 0);
 
     const totalScans = history?.length || 0;
     let threatsFound = 0;
@@ -617,7 +503,7 @@ function updateHeroStats(history) {
     let timeCount = 0;
 
     if (Array.isArray(history)) {
-        history.forEach((item, idx) => {
+        history.forEach((item) => {
             const results = item.results || item.result?.results || [];
             if (!Array.isArray(results)) {
                 return;
@@ -640,49 +526,13 @@ function updateHeroStats(history) {
 
     const avgTime = timeCount > 0 ? (totalTime / timeCount).toFixed(2) + 's' : '--';
 
-    console.log(`[DEBUG] Calculated stats: scans=${totalScans}, threats=${threatsFound}, avgTime=${avgTime}`);
 
     statTotal.textContent = totalScans;
     statThreats.textContent = threatsFound;
     statTime.textContent = avgTime;
 }
 
-function formatTimeAgo(timestampStr) {
-    const date = new Date(timestampStr);
-    const now = new Date();
-    const diff = Math.floor((now - date) / 1000); // seconds
-
-    if (diff < 60) return 'Just now';
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-    return date.toLocaleDateString();
-}
-
-function getBadgesHtml(results) {
-    if (!results) return '';
-    // Count flagged vs total
-    const flagged = results.filter(r => r.flagged).length;
-    if (flagged > 0) {
-        return `<span class="h-badge danger">${flagged} Flagged</span>`;
-    }
-    return `<span class="h-badge success">All Safe</span>`;
-}
-
-function loadHistoryItem(item) {
-    // Populate input
-    promptInput.value = item.prompt;
-    updateCharCount();
-
-    const results = item.results || item.result?.results || [];
-
-    // Show results immediately
-    displayResults({
-        prompt: item.prompt,
-        results: results
-    });
-}
-
-// Model Manager (Simplified for restoration)
+// --- MODEL MANAGER ---
 function setupModelManager() {
     const modal = document.getElementById('model-manager-modal');
     const openBtn = document.getElementById('open-model-manager');
@@ -836,7 +686,6 @@ async function toggleModel(id, enabled) {
         if (!response.ok) throw new Error('Failed to toggle model');
 
         const result = await response.json();
-        console.log('Model toggled:', result);
 
         // Update model tag in sidebar if it's a main model
         if (id === 'PromptInjection' || id === 'deberta-v3-base') {
@@ -895,7 +744,6 @@ async function downloadModel(id, btn) {
 
 function setupClearStats() {
     const btn = document.getElementById('clear-all-btn');
-    const historyBtn = document.getElementById('clear-history-btn');
     const confirmModal = document.getElementById('confirm-clear-modal');
     const confirmYes = document.getElementById('confirm-clear-yes');
     const confirmNo = document.getElementById('confirm-clear-cancel');
@@ -938,7 +786,6 @@ function setupClearStats() {
     };
 
     if (btn) btn.addEventListener('click', showConfirm);
-    if (historyBtn) historyBtn.addEventListener('click', showConfirm);
     if (confirmNo) confirmNo.addEventListener('click', hideConfirm);
     if (confirmYes) confirmYes.addEventListener('click', handleClear);
 
