@@ -471,9 +471,6 @@ pre {
   margin-bottom: 0.5rem;
 }
 
-.stat-item.success .stat-value {
-}
-
 .stat-label {
   font-size: 0.85rem;
   color: var(--text-secondary);

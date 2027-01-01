@@ -446,7 +446,7 @@
     font-weight: 600;
     border: none;
     border-radius: 0.75rem;
-    background: linear-gradient(135deg, var(--accent-text) 0%, var(--accent-text) 100%);
+    background: var(--accent-fill);
     color: #fff;
     cursor: pointer;
     transition: all 0.3s ease;
@@ -1318,7 +1318,7 @@
 .modal-complete-btn {
     width: 100%;
     padding: 1rem;
-    background: linear-gradient(135deg, var(--accent-text) 0%, var(--accent-text) 100%);
+    background: var(--accent-fill);
     border: none;
     border-radius: 0.75rem;
     color: white;
@@ -1486,7 +1486,7 @@
 }
 
 .error-close-btn {
-    background: linear-gradient(135deg, var(--bad) 0%, var(--bad) 100%);
+    background: var(--bad-fill);
     border: none;
     color: #fff;
     font-size: 0.9rem;
@@ -1844,7 +1844,7 @@
 }
 
 .modal-complete-btn.danger {
-    background: linear-gradient(135deg, var(--bad) 0%, var(--bad) 100%);
+    background: var(--bad-fill);
 }
 
 .modal-complete-btn.danger:hover {

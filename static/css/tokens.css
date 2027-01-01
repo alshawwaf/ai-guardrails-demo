@@ -136,7 +136,7 @@
 
     --accent-text: #B70D4E;
 
-    --ok: #0A7038;
+    --ok: #0A7038; /* darker than --ok-fill: text on --ok-bg needs 4.5:1 */
     --bad: #B3261E;
     --warn: #8A4F00;
     --info: #0B5CAD;

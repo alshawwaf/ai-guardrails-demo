@@ -2,7 +2,7 @@
 @layer legacy {
 /* ============================================================================
    Gateway Mode (AI Guard Demo Kit web console)
-   Built on the app tokens in base/variables.css so it themes in dark (default)
+   Built on the old token names in legacy/variables.css so it themes in dark (default)
    and light. Loaded only by templates/gateway/_layout.html.
    ============================================================================ */
 

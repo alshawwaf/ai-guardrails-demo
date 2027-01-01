@@ -15,6 +15,9 @@
   .swagger-ui :is(code, pre, textarea),
   .swagger-ui :is(code, pre) * { font-family: var(--font-mono); }
   .swagger-ui :is(select, textarea, input) { border: 1px solid var(--border-control); background-color: var(--surface-2); color: var(--text); box-shadow: none; }
+  .swagger-ui :is(textarea, .microlight, table thead th) { font-size: var(--fs-xs); }
+  .swagger-ui .parameter__name.required span,
+  .swagger-ui .parameter__name.required::after { color: var(--bad); }
   .swagger-ui table thead tr :is(td, th) { border-color: var(--border); }
 
   /* Quiet rows in the colours of the app. The method is a word in its own tone. */
