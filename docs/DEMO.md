@@ -1,6 +1,6 @@
 # Give a demo
 
-For the person who presents. It takes about ten minutes, and no Check Point gateway. To install the app first, read the [README](../README.md#set-it-up).
+For the person who presents. It takes about ten minutes and needs no Check Point gateway. To install the app first, read the [README](../README.md#set-it-up).
 
 ## Before the meeting
 
@@ -49,7 +49,7 @@ the customer type a text of their own. The page explains this under "How this co
 
 ## After the meeting
 
-- **Open or print this run**, below a result, opens a report of that run. Save it as a PDF there.
+- **Open or print this run**, at the top right of a result, opens a report of that run. Save it as a PDF there.
 - **Export report** on the Dashboard does the same for the whole demo.
 - Delete the runs on the **Logs** page if somebody typed something private. Prompts and replies are saved in full.
 
