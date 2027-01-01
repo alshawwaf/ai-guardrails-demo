@@ -50,8 +50,8 @@ def plan_consent(plan: Dict[str, Any]) -> Dict[str, Any]:
     manual = [s for s in steps if s.get("action") == "manual"]
     types = (_policy_types(plan["install"]["access"], plan["install"]["threat_prevention"])
              if any(s.get("kind") == "install" for s in steps) else [])
-    text = ["%s in policy package %s on %s %s published."
-            % (_count(len(changes), "change"), package, plan.get("server"),
+    text = ["%s on the management server %s %s published."
+            % (_count(len(changes), "change"), plan.get("server"),
                "is" if len(changes) == 1 else "are")]
     if types:
         text.append("The %s policy of %s is installed on gateway %s."
