@@ -20,12 +20,13 @@ Verdicts (spec section 10):
 * ``BLOCKED`` -- a 3xx whose ``Location`` contains ``/UserCheck/``, a non-JSON
   block page (UserCheck / Check Point markers), or the connection was reset,
   aborted or closed after the prompt was sent ("connection terminated by the
-  network").
+  network"). When the certificate shows that the gateway did not decrypt the
+  connection, it cannot have read the prompt: only UserCheck markers still count.
 * ``ALLOWED`` -- a JSON reply from the provider, whatever the status: a 401
   with the provider's JSON error still means the prompt crossed the gateway.
 * ``UNKNOWN`` -- no reply before the timeout (a silent drop is possible;
-  ``correlate`` may upgrade it with a gateway log), or a reply that is neither
-  JSON nor a block page.
+  ``correlate`` may upgrade it with a gateway log), a reply that is neither
+  JSON nor a block page, or a closed connection that was not inspected.
 * ``ERROR`` -- the prompt was never sent: cannot connect, TLS handshake or
   certificate verification failed (the result carries the five-field error).
 
@@ -670,17 +671,15 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
                                  "is possible" % (result.http_status, timeout))
             return result
         except _TERMINATED as exc:
-            result.verdict = "BLOCKED"
-            result.evidence = "connection terminated by the network (%s)" % type(exc).__name__
-            result.reason = ("The connection was closed after the prompt was sent (%s). The "
-                             "gateway ends blocked requests this way." % type(exc).__name__)
+            _set_terminated(result, type(exc).__name__,
+                            "The connection was closed after the prompt was sent (%s)."
+                            % type(exc).__name__)
             return result
         except ssl.SSLError as exc:
-            result.verdict = "BLOCKED"
-            result.evidence = "connection terminated by the network (TLS alert: %s)" % (
-                getattr(exc, "reason", None) or type(exc).__name__)
-            result.reason = ("The TLS session was aborted after the prompt was sent (%s)."
-                             % _redact.redact(str(exc))[:160])
+            _set_terminated(result, "TLS alert: %s" % (getattr(exc, "reason", None)
+                                                       or type(exc).__name__),
+                            "The TLS session was aborted after the prompt was sent (%s)."
+                            % _redact.redact(str(exc))[:160])
             return result
         except http.client.HTTPException as exc:
             result.verdict = "UNKNOWN"
@@ -710,6 +709,9 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
         result.snippet = _snippet(raw)
         verdict, evidence = classify_http(resp.status, result.content_type, raw,
                                           location=location)
+        if verdict == "BLOCKED" and result.inspected is False and "usercheck" not in evidence.lower():
+            # It came from the provider's side of an unbroken TLS connection.
+            verdict, evidence = "UNKNOWN", "%s, but %s" % (evidence, _not_inspected(result))
         result.verdict, result.evidence = verdict, evidence
         result.reason = _reason(verdict, evidence, result)
         return result
@@ -726,6 +728,27 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
              inspected=result.inspected, issuer=result.issuer, local_ip=result.local_ip,
              remote_ip=result.remote_ip, location=result.location,
              snippet=result.snippet or None, dummy_key=result.dummy_key)
+
+
+def is_bare_termination(result: ProbeResult) -> bool:
+    """The only evidence is a connection that ended (no block page, no redirect)."""
+    return str(result.evidence or "").startswith("connection terminated")
+
+
+def _not_inspected(result: ProbeResult) -> str:
+    return ("HTTPS Inspection did not decrypt this connection (issuer %s), so the gateway could "
+            "not read the prompt" % (result.issuer or "a public CA"))
+
+
+def _set_terminated(result: ProbeResult, how: str, what: str) -> None:
+    """Judge a connection that ended after the prompt was sent."""
+    result.evidence = "connection terminated by the network (%s)" % how
+    if result.inspected is False:
+        result.verdict = "UNKNOWN"
+        result.reason = "%s This is not proof of a block: %s." % (what, _not_inspected(result))
+    else:
+        result.verdict = "BLOCKED"
+        result.reason = "%s The gateway ends blocked requests this way." % what
 
 
 def _reason(verdict: str, evidence: str, r: ProbeResult) -> str:

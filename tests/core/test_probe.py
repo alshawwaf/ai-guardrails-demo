@@ -25,6 +25,7 @@ from fakes import (  # noqa: E402
     DEFAULT_CA_ORG,
     FakeProviderServer,
     USERCHECK_REDIRECT,
+    _html_reply,
     make_server_cert,
     make_test_pki,
 )
@@ -199,6 +200,20 @@ def test_public_issuer_means_not_inspected(tmp_path):
     assert r.verdict == "ALLOWED" and r.inspected is False
     assert "DigiCert" in r.issuer
     assert t["ok"] is True and t["inspected"] is False and t["status"] == "not_inspected"
+
+
+@pytest.mark.parametrize("behavior", ["reset", "blocked_page"])
+def test_not_inspected_is_never_a_block(tmp_path, monkeypatch, behavior):
+    """A public certificate means the gateway could not read the prompt: whatever ended the
+    connection or wrote "blocked" on a page, it was not AI Agent Security."""
+    public = make_test_pki(tmp_path, ca_cn="DigiCert Global G2", ca_org="DigiCert Inc")
+    with FakeProviderServer(public, default_behavior=behavior) as srv:
+        if behavior == "blocked_page":
+            page = _html_reply(403, "<html>Your request has been blocked</html>")
+            monkeypatch.setattr(srv, "_dispatch", lambda req: page)
+        r = _send(srv, public, prompt=ATTACK)
+    assert r.verdict == "UNKNOWN" and r.inspected is False and not r.matched
+    assert "could not read the prompt" in r.reason and "DigiCert" in r.reason
 
 
 def test_bad_ca_file_raises_before_sending(pki, tmp_path):

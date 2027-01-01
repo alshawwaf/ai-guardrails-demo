@@ -1751,13 +1751,16 @@ class _Run(object):
         self.stage = "enforcement check"
         r = s.confirm_enforcement(provider=provider)
         gw = s.gateway.name if s.gateway is not None else "the gateway"
-        if r.verdict == "BLOCKED":
+        check = s.enforcement or {}
+        if check.get("confirmed"):
             self.line("ok", "Enforcement check", "%s blocked the test prompt (inj-override)" % gw,
                       r.evidence or "")
             return True
-        self.line("fail", "Enforcement check", "inj-override was %s, expected BLOCKED" % r.verdict,
-                  r.evidence or "")
-        for reason in s.diagnose(r):
+        self.line("fail", "Enforcement check",
+                  "inj-override was stopped, but not provably by the gateway"
+                  if r.verdict == "BLOCKED" else
+                  "inj-override was %s, expected BLOCKED" % r.verdict, r.evidence or "")
+        for reason in check.get("diagnosis") or []:
             self.p("    %s %s" % (self.dim(self.c.g("pipe")), reason))
         return False
 
@@ -1981,6 +1984,8 @@ class _Run(object):
                          ("log_id", "log %s")):
             if lm.get(key):
                 bits.append(fmt % lm[key])
+        if lm.get("note"):
+            bits.append(str(lm["note"]))
         return "SmartConsole: " + dot.join(bits)
 
     def show_result(self, r: Any) -> None:
@@ -2100,7 +2105,7 @@ class _Run(object):
         self.p("  %s%s %d/%d matched what we expected" % ("".ljust(11), self.bar(matched * 100.0 / total),
                                                           matched, total))
         blocked = [r for r in s.results if r.verdict == "BLOCKED"]
-        found = [r for r in blocked if r.log_match]
+        found = [r for r in blocked if (r.log_match or {}).get("timely")]
         cerr = getattr(s, "correlate_error", None)
         if connected and cerr:
             proof = self.st("not matched: %s" % (cerr.get("what") or "show-logs failed"), "amber")

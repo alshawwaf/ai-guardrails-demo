@@ -1476,13 +1476,16 @@ def api_apply():
                 ctx.refresh_provider_keys(sess)
                 r = sess.confirm_enforcement(provider)
                 rd = r.to_dict()
-                diag = sess.diagnose(r)
+                check = sess.enforcement or {}
+                ok = bool(check.get("confirmed"))
+                diag = list(check.get("diagnosis") or [])
                 ctx.record(rd, gateway=gw_name, kind="enforcement", user=user,
                            diagnosis=diag, log=sess.log)
-                ok = r.verdict == "BLOCKED"
                 out["enforcement"] = {"confirmed": ok, "result": rd, "diagnosis": diag}
                 job.update("confirm", "done" if ok else "warning", 100,
                            "Blocked as expected" if ok else
+                           "Stopped, but not provably by the gateway: see the reasons below"
+                           if r.verdict == "BLOCKED" else
                            "Not blocked (%s): see the reasons below" % r.verdict)
             except AiguardError as exc:
                 out["enforcement"] = {"confirmed": False,

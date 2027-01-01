@@ -213,6 +213,7 @@ class Session(object):
         self._applying = False
         self._stop_apply = threading.Event()
         self._correlated: set = set()
+        self._log_notes: Dict[str, str] = {}    # result id -> why a log was not used for it
         self._diag_logged: Dict[str, Tuple[str, ...]] = {}
         self.log.info("engine", "session ready", home=str(self.home), state=str(self.state.path))
 
@@ -1063,17 +1064,26 @@ class Session(object):
         return False
 
     def confirm_enforcement(self, provider: str = "openai") -> ProbeResult:
-        """Send ``inj-override`` once and expect BLOCKED; otherwise diagnose why."""
+        """Send ``inj-override`` once and expect BLOCKED; otherwise diagnose why.
+
+        :attr:`enforcement` ``["confirmed"]`` is the answer, not the verdict alone: a
+        connection that just ended confirms enforcement only when the gateway decrypted it
+        or a gateway log for this very prompt exists."""
         with self._operation("confirm enforcement"):
             p = _scenes.get_prompt("inj-override")
             r = self.run_prompt(p.text, provider=provider, expect="block", prompt_id=p.id,
                                 annotate=False)
             reasons: List[str] = []
-            if r.verdict != "BLOCKED" and self.client is not None and self.client.logged_in:
-                self._correlate_results([r])
-            if r.verdict != "BLOCKED":
-                reasons = self.diagnose(r)
-            confirmed = r.verdict == "BLOCKED"
+            if not self._proves_enforcement(r) and self.client is not None \
+                    and self.client.logged_in:
+                # With the earlier results, so that each log goes to the prompt it fits best.
+                self._correlate_results(list(self.results))
+            confirmed = self._proves_enforcement(r)
+            if not confirmed:
+                reasons = self.diagnose(r) or [
+                    "the connection ended after the prompt was sent, but nothing shows that the "
+                    "gateway did it: the certificate could not be read and no gateway log "
+                    "matches. Send the prompt again, and check SmartConsole Logs"]
             self.enforcement = _redact.redact_obj({
                 "confirmed": confirmed, "result_id": r.id, "provider": r.provider,
                 "verdict": r.verdict, "evidence": r.evidence, "diagnosis": reasons, "at": _now()})
@@ -1083,11 +1093,20 @@ class Session(object):
                            diagnosis=reasons or None)
             return r
 
+    @staticmethod
+    def _proves_enforcement(r: ProbeResult) -> bool:
+        if r.verdict != "BLOCKED":
+            return False
+        log = r.log_match or {}
+        return (not _probe.is_bare_termination(r) or r.inspected is True
+                or bool(log.get("blocking") and log.get("timely")))
+
     def clear_results(self) -> None:
         """Forget the prompts sent so far (start a fresh demo with the same setup)."""
         with self._operation("clear results"):
             self.results = []
             self._correlated = set()
+            self._log_notes = {}
             self._diag_logged = {}
             self.enforcement = None
             self.log.info("engine", "results cleared")
@@ -1252,9 +1271,14 @@ class Session(object):
         if client is None:
             return False
         ip = self.local_ip or next((r.local_ip for r in results if r.local_ip), None)
+        # A log that turned a timeout into a block stays with that prompt.
+        reserved = {str(r.log_match["log_id"]): r.id for r in self.results
+                    if r.evidence == "gateway log" and r.log_match and r.log_match.get("log_id")}
+        notes: Dict[str, str] = {}
         try:
             matches = _correlate.correlate(client, results, client_ip=ip,
-                                           window_s=self.correlate_window_s, log=self.log)
+                                           window_s=self.correlate_window_s, log=self.log,
+                                           reserved=reserved, notes=notes)
         except AiguardError as exc:
             self.correlate_error = self._correlate_failure(exc)
             self.log.warn("engine", "could not read the gateway logs; results are not matched",
@@ -1275,15 +1299,20 @@ class Session(object):
                     r.category_source = None
         for r in results:
             self._correlated.add(r.id)
+            self._log_notes.pop(r.id, None)
+            if r.id in notes:
+                self._log_notes[r.id] = notes[r.id]
             m = matches.get(r.id)
             if not m:
                 continue   # keep an earlier match (it may have left the time frame)
             r.log_match = m
-            if m.get("category"):
+            if m.get("category") and (m.get("timely") or not r.category):
                 r.category = str(m["category"])
                 r.category_source = "gateway log"
             action = str(m.get("action") or "").strip().lower()
-            if r.verdict == "UNKNOWN" and m.get("blocking") and action in UPGRADE_ACTIONS:
+            # Without decryption the gateway cannot have blocked the prompt for its content.
+            if (r.verdict == "UNKNOWN" and r.inspected is not False and m.get("blocking")
+                    and m.get("timely") and action in UPGRADE_ACTIONS):
                 old = r.evidence
                 r.verdict = "BLOCKED"
                 r.evidence = "gateway log"
@@ -1369,7 +1398,9 @@ class Session(object):
         correlated = result.id in self._correlated
         connected = self.client is not None and self.client.logged_in
         if result.expect == "allow" and verdict == "BLOCKED":
-            terminated = str(result.evidence or "").startswith("connection terminated")
+            terminated = _probe.is_bare_termination(result)
+            if terminated and lm is not None and not lm.get("timely", True):
+                lm = None       # a label at most, not evidence
             if result.inspected is False:
                 out.append("the connection was ended after the prompt was sent, but HTTPS "
                            "Inspection did not decrypt it (issuer %s), so the gateway could not "
@@ -1410,6 +1441,9 @@ class Session(object):
             out.extend(self._policy_reasons())
         if lm and (lm.get("detect") or _correlate.action_class(lm.get("action")) == "detect"):
             out.append("the gateway detected it but the profile action is Detect")
+        elif lm is None and result.id in self._log_notes:
+            out.append("a gateway log names %s, but it is not evidence for this prompt (%s)"
+                       % (result.host, self._log_notes[result.id]))
         elif (lm is None and correlated and verdict != "ERROR"
               and result.inspected is not False):
             ip = self._scope_ip(result)
@@ -1462,7 +1496,7 @@ class Session(object):
                 "matched": sum(1 for r in results if r.matched),
                 "unexpected": unexpected,
                 "blocked_by": blocked_by,
-                "with_log": sum(1 for r in results if r.log_match),
+                "with_log": sum(1 for r in results if (r.log_match or {}).get("timely")),
                 "gateway": self.gateway.name if self.gateway is not None else None,
                 "server": self.client.server if self.client is not None else None,
                 "moderation_enabled": self.moderation_enabled,

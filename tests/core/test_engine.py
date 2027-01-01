@@ -494,6 +494,87 @@ def test_confirm_enforcement_not_blocked_is_diagnosed(make_session, mgmt, pki, p
     assert any("no gateway log" in x for x in session.enforcement["diagnosis"])
 
 
+def test_confirm_enforcement_ignores_an_old_log(make_session, mgmt, pki, provider):
+    """A timeout plus a Prevent log of an earlier run is not "enforcement confirmed"."""
+    srv = mgmt()
+    session = make_session()
+    ready(session, srv, pki)
+    now = dt.datetime.now(dt.timezone.utc)
+    srv.add_log(make_log(src="127.0.0.1", host="127.0.0.1",
+                         time_=now - dt.timedelta(seconds=148)))
+    provider.default_behavior = "timeout"
+    try:
+        r = session.confirm_enforcement()
+        assert r.verdict == "UNKNOWN" and r.evidence == "timeout" and r.log_match is None
+        assert session.enforcement["confirmed"] is False
+        assert any("not evidence for this prompt" in x for x in session.enforcement["diagnosis"])
+        assert session.summary()["with_log"] == 0
+        # the log of an earlier timeout is not used twice
+        srv.add_log(make_log(src="127.0.0.1", host="127.0.0.1", time_=at(r, 0.1)))
+        session.correlate()
+        assert r.verdict == "BLOCKED" and r.evidence == "gateway log"
+        r2 = session.confirm_enforcement()
+        assert r2.verdict == "UNKNOWN" and session.enforcement["confirmed"] is False
+    finally:
+        provider.default_behavior = None
+
+
+def test_dropped_connection_confirms_only_with_inspection_or_a_log(make_session, mgmt, pki,
+                                                                  provider, monkeypatch):
+    srv = mgmt()
+    session = make_session()
+    ready(session, srv, pki)
+    provider.default_behavior = "reset"
+    try:
+        r = session.confirm_enforcement()
+        assert r.inspected is True and session.enforcement["confirmed"] is True
+
+        def unreadable(sock):
+            raise ValueError("no certificate facts")
+
+        monkeypatch.setattr("aiguard.tlsutil.peer_summary", unreadable)
+        r = session.confirm_enforcement()
+        assert r.verdict == "BLOCKED" and r.inspected is None
+        assert session.enforcement["confirmed"] is False
+        assert "nothing shows that the gateway did it" in session.enforcement["diagnosis"][0]
+
+        real = session._correlate_results
+
+        def log_then_correlate(results):
+            srv.add_log(make_log(src="127.0.0.1", host="127.0.0.1", time_=at(results[-1])))
+            return real(results)
+
+        monkeypatch.setattr(session, "_correlate_results", log_then_correlate)
+        session.clear_results()     # one log cannot be told apart between same-second prompts
+        r = session.confirm_enforcement()
+        assert r.log_match["timely"] is True and session.enforcement["confirmed"] is True
+    finally:
+        provider.default_behavior = None
+
+
+def test_dropped_connection_with_a_public_certificate_is_not_enforcement(make_session, tmp_path):
+    public = make_test_pki(tmp_path, ca_cn="DigiCert Global G2", ca_org="DigiCert Inc")
+    with FakeProviderServer(public, default_behavior="reset") as srv:
+        session = make_session(provider_ca_file=public.ca_pem_path,
+                               provider_base_urls={"openai": srv.base_url})
+        r = session.confirm_enforcement()
+    assert r.verdict == "UNKNOWN" and session.enforcement["confirmed"] is False
+    assert session.enforcement["diagnosis"][0].startswith("HTTPS Inspection did not decrypt")
+
+
+def test_no_upgrade_when_the_connection_was_not_inspected(make_session, mgmt, pki):
+    srv = mgmt()
+    session = make_session()
+    connect(session, srv, pki)
+    now = dt.datetime.now(dt.timezone.utc)
+    r = fake_result(verdict="UNKNOWN", evidence="timeout", http_status=None, ms=1500,
+                    inspected=False, issuer="DigiCert", sent_epoch=now.timestamp())
+    session.results.append(r)
+    srv.add_log(make_log(src="127.0.0.1", host="api.openai.com", action="Prevent", time_=now))
+    session.correlate()
+    assert r.log_match and r.verdict == "UNKNOWN"
+
+
 def test_moderation_scene_warns_when_not_enabled(make_session, mgmt, pki):
     srv = mgmt()
     session = make_session()

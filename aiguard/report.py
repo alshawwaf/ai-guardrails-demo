@@ -209,7 +209,7 @@ def _log_match_html(m: Optional[dict]) -> str:
         return '<span class="muted">none</span>'
     parts = [("time", m.get("time")), ("action", m.get("action")), ("blade", m.get("blade")),
              ("rule", m.get("rule")), ("protection", m.get("protection")),
-             ("log id", m.get("log_id"))]
+             ("log id", m.get("log_id")), ("note", m.get("note"))]
     return "<br>".join("%s: %s" % (_t(k), _t(v)) for k, v in parts if v)
 
 
