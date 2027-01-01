@@ -6,11 +6,35 @@ import os
 import requests
 
 from guardrails.config import GUARD_TIMEOUT
+from guardrails.settings.store import get_setting
 from guardrails.textsafe import clean_log_text
 
 DEFAULT_GUARD_URL = "https://api.lakera.ai/v2/guard"
 # The name stored with benchmark runs; the Benchmarking page looks for "AI Guardrails" in it.
 GUARD_VENDOR_NAME = "AI Guardrails Demo (Security Partner)"
+
+
+def guard_credentials():
+    """AI Guardrails (Lakera) key + project, resilient to redeploys.
+
+    Precedence: settings DB (DEMO_*) > env DEMO_* > env LAKERA_* (the kept
+    technical env names). Reading BOTH env names means a deploy that sets
+    LAKERA_API_KEY configures the guard consistently everywhere — the Settings
+    page, the /api/settings status, AND the scan — not just the Settings page.
+    """
+    key = (
+        get_setting("DEMO_API_KEY")
+        or os.getenv("DEMO_API_KEY")
+        or os.getenv("LAKERA_API_KEY")
+        or ""
+    )
+    project = (
+        get_setting("DEMO_PROJECT_ID")
+        or os.getenv("DEMO_PROJECT_ID")
+        or os.getenv("LAKERA_PROJECT_ID")
+        or ""
+    )
+    return key, project
 
 
 def guard_api_url():

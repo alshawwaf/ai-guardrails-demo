@@ -80,10 +80,10 @@ class RecordingPost:
 
 
 @pytest.fixture
-def pre_upgrade_install(app_module, monkeypatch, tmp_path):
+def pre_upgrade_install(monkeypatch, tmp_path):
     """An install whose saved settings were never upgraded (no instance/.settings_format)."""
     marker = tmp_path / ".settings_format"
-    monkeypatch.setattr(app_module, "SETTINGS_FORMAT_PATH", str(marker))
+    monkeypatch.setattr("guardrails.settings.upgrade.SETTINGS_FORMAT_PATH", str(marker))
     return marker
 
 
@@ -1412,7 +1412,7 @@ def test_upgrade_never_launders_rows_written_later(app_module, clean_settings, c
     # database write that copies an old enc:v1 Guard key into another key's row
     # and adds an untagged endpoint must stay ignored after a restart.
     ss = app_module.secure_settings
-    assert os.path.isfile(app_module.SETTINGS_FORMAT_PATH)
+    assert os.path.isfile(os.path.join(app_module.instance_dir, ".settings_format"))
     guard_key = fake_key("lk")
     with app_module.app.app_context():
         app_module.db.session.add(app_module.Settings(key="AZURE_OPENAI_API_KEY", value=ss.encrypt(guard_key)))

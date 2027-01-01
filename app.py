@@ -75,7 +75,6 @@ from guardrails.database import (
     enable_sqlite_secure_delete,
     ensure_sqlite_parent_dir,
     restrict_sqlite_file_mode,
-    scrub_sqlite_free_space,
 )
 from guardrails.extensions import bind_app, db, limiter, login_manager, swagger
 from guardrails.guard_client import (
@@ -84,13 +83,28 @@ from guardrails.guard_client import (
     call_guard,
     detected_types,
     guard_api_url,
+    guard_credentials,
 )
 from guardrails.logging_setup import configure_logging, startup_warning
-from guardrails.models import Log, Settings
-from guardrails.providers.base import https_endpoint
+from guardrails.models import Log, Settings  # noqa: F401 - Settings is for the tests
+from guardrails.providers.base import keyed_endpoint
 from guardrails.scanners.azure_content_safety import scan_with_azure
 from guardrails.scanners.lakera import scan_guardrails_wrapper
 from guardrails.security.proxy import apply_proxy_fix
+from guardrails.settings.form import (
+    plain_setting_values,
+    raw_plain_setting_values,
+    secret_setting_status,
+    settings_warnings,
+    validate_plain_setting,
+)
+from guardrails.settings.registry import (
+    PLAIN_SETTING_FIELDS,
+    SECRET_SETTING_FIELDS,
+    SETTING_LABELS,
+)
+from guardrails.settings.store import delete_setting, get_setting, set_setting
+from guardrails.settings.upgrade import migrate_plaintext_secrets
 from guardrails.textsafe import CONTROL_CHARS, clean_log_text, prompt_fingerprint
 
 # Owner-only when created here: it holds the session key, the settings key and
@@ -528,207 +542,6 @@ app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 ensure_sqlite_parent_dir(app.config["SQLALCHEMY_DATABASE_URI"])
 db.init_app(app)
 
-_DECRYPT_WARNED = set()
-
-# Endpoint URLs that receive a saved API key. They stay readable in the
-# database but carry an HMAC bound to the key name (secure_settings.sign), so a
-# database write cannot point a saved key at another host.
-INTEGRITY_SETTING_KEYS = frozenset({"AZURE_OPENAI_ENDPOINT", "AZURE_CONTENT_SAFETY_ENDPOINT"})
-
-# False until migrate_plaintext_secrets() has upgraded every row. From then on,
-# secret rows must be enc:v2 (bound to their name) and endpoint rows mac:v1:
-# plaintext, enc:v1 or untagged values are ignored (treated as not set), so a
-# value copied into the database from another row or an old backup is not used.
-_SETTINGS_STRICT = False
-
-
-def _protected_setting(key):
-    return secure_settings.is_secret_key(key) or key in INTEGRITY_SETTING_KEYS
-
-
-def _decode_setting(key, value):
-    """Stored value -> usable value. Raises SettingsCryptoError when it must not be used."""
-    if not value:
-        return value
-    if secure_settings.is_bound(value):
-        return secure_settings.decrypt(value, key, allow_v1=False)
-    if key in INTEGRITY_SETTING_KEYS and secure_settings.is_signed(value):
-        return secure_settings.verify(key, value)
-    if secure_settings.is_encrypted(value) or _protected_setting(key):
-        if _SETTINGS_STRICT:
-            raise secure_settings.SettingsIntegrityError(
-                "stored in an old or unauthenticated format"
-            )
-        return secure_settings.decrypt(value)  # enc:v1, or plaintext before migration
-    return value
-
-
-def get_setting(key, default=None):
-    """Read a Settings value; secret values are decrypted transparently.
-
-    Works outside a request (background threads) by pushing an app context.
-    A value that cannot be decrypted or authenticated (key changed, value
-    copied from another row, written outside the app) is treated as unset.
-    """
-    if not has_app_context():
-        with app.app_context():
-            return get_setting(key, default)
-    setting = db.session.get(Settings, key)
-    if not setting:
-        return default
-    try:
-        return _decode_setting(key, setting.value)
-    except secure_settings.SettingsCryptoError:
-        if key not in _DECRYPT_WARNED:
-            _DECRYPT_WARNED.add(key)
-            logging.warning(
-                "Saved setting %s could not be decrypted or authenticated with the "
-                "current settings key; treating it as not set. Re-enter it in Settings.",
-                key,
-            )
-        return default
-
-
-def _encode_setting(key, value):
-    if value and secure_settings.is_secret_key(key):
-        return secure_settings.encrypt(value, key)
-    if value and key in INTEGRITY_SETTING_KEYS:
-        return secure_settings.sign(key, value)
-    return value
-
-
-def set_setting(key, value):
-    """Write a Settings value. Secret keys are stored AES-256-GCM encrypted (enc:v2)."""
-    if value is None:
-        return
-    if not has_app_context():
-        with app.app_context():
-            return set_setting(key, value)
-    value = _encode_setting(key, str(value))
-    setting = db.session.get(Settings, key)
-    if setting:
-        setting.value = value
-    else:
-        setting = Settings(key=key, value=value)
-        db.session.add(setting)
-    db.session.commit()
-    _DECRYPT_WARNED.discard(key)
-
-
-def delete_setting(key):
-    """Remove a saved value so the environment default (if any) applies again."""
-    if not has_app_context():
-        with app.app_context():
-            return delete_setting(key)
-    setting = db.session.get(Settings, key)
-    if setting is not None:
-        db.session.delete(setting)
-        db.session.commit()
-    _DECRYPT_WARNED.discard(key)
-
-
-# Written once the saved settings have been upgraded (instance dir, next to
-# .settings_key). From then on the upgrade never runs again: it cannot tell a
-# legacy row from one written into the database later (a plaintext endpoint, an
-# enc:v1 value copied out of an old backup), and re-encrypting or re-tagging
-# such a row would make it look genuine.
-SETTINGS_FORMAT_PATH = os.path.join(instance_dir, ".settings_format")
-SETTINGS_FORMAT = "enc:v2 mac:v1"
-
-
-def _legacy_setting(row):
-    """True for a protected row in a format get_setting() no longer accepts."""
-    value = row.value
-    if not value:
-        return False
-    if secure_settings.is_secret_key(row.key):
-        return not secure_settings.is_bound(value)
-    if row.key in INTEGRITY_SETTING_KEYS:
-        return not secure_settings.is_signed(value)
-    return False
-
-
-def migrate_plaintext_secrets():
-    """Upgrade Settings rows to the current at-rest formats once. Returns how many changed.
-
-    * secret keys: plaintext or enc:v1 -> enc:v2 (AES-256-GCM, the key name as
-      associated data);
-    * endpoint keys (INTEGRITY_SETTING_KEYS): plaintext -> mac:v1.
-
-    When rows changed, the database file is VACUUMed so the old plaintext does
-    not stay in its free pages. Afterwards get_setting() accepts only the
-    current formats, and SETTINGS_FORMAT_PATH records that the upgrade ran: on
-    later starts rows in an older format are reported and stay ignored. Keys
-    that were stored in plaintext should be rotated, and backups taken before
-    this start still contain them.
-    """
-    global _SETTINGS_STRICT
-    changed = 0
-    plaintext = 0
-    if os.path.isfile(SETTINGS_FORMAT_PATH):
-        try:
-            legacy = [row.key for row in Settings.query.all() if _legacy_setting(row)]
-        except Exception as e:
-            logging.error("Could not read saved settings: %s", clean_log_text(e, 200))
-            legacy = []
-        _SETTINGS_STRICT = True
-        if legacy:
-            startup_warning(
-                "%d saved setting(s) are in an older or unauthenticated format and are "
-                "ignored (treated as not set): %s. This install already upgraded its "
-                "saved settings (instance/.settings_format), so such values are not "
-                "trusted. Re-enter them in Settings. To upgrade a restored pre-upgrade "
-                "database instead, delete instance/.settings_format and restart."
-                % (len(legacy), ", ".join(sorted(legacy)))
-            )
-        return 0
-    try:
-        for row in Settings.query.all():
-            value = row.value
-            if not value:
-                continue
-            if secure_settings.is_secret_key(row.key):
-                if secure_settings.is_bound(value):
-                    continue
-                try:
-                    clear = secure_settings.decrypt(value)  # enc:v1 or plaintext
-                except secure_settings.SettingsCryptoError:
-                    continue  # wrong key: left as is, get_setting treats it as unset
-                if not secure_settings.is_encrypted(value):
-                    plaintext += 1
-                row.value = secure_settings.encrypt(clear, row.key)
-                changed += 1
-            elif row.key in INTEGRITY_SETTING_KEYS and not secure_settings.is_signed(value):
-                row.value = secure_settings.sign(row.key, value)
-                changed += 1
-        if changed:
-            db.session.commit()
-            logging.info("Upgraded %d saved setting(s) to the current at-rest format", changed)
-        _SETTINGS_STRICT = True
-    except Exception as e:
-        db.session.rollback()
-        logging.error(
-            "Could not upgrade saved settings to the current format: %s",
-            clean_log_text(e, 200),
-        )
-        return changed
-    try:
-        secure_settings.read_or_create_secret_file(SETTINGS_FORMAT_PATH, lambda: SETTINGS_FORMAT)
-    except (OSError, secure_settings.SettingsCryptoError) as e:
-        startup_warning(
-            "Could not write instance/.settings_format (%s): the saved-settings upgrade "
-            "will run again at the next start." % clean_log_text(e, 120)
-        )
-    if changed:
-        scrub_sqlite_free_space()
-    if plaintext:
-        startup_warning(
-            "%d API key(s) saved by an older version were stored in plaintext and are "
-            "encrypted now. Rotate those keys, and delete database backups made before "
-            "this start: they still contain the plaintext values." % plaintext
-        )
-    return changed
-
 
 def save_log_to_db(entry):
     log = Log(
@@ -980,53 +793,6 @@ def get_anthropic_models(api_key):
     except Exception as e:
         logging.warning("Anthropic model list fetch failed, using static list: %s", clean_log_text(e))
     return ANTHROPIC_MODELS
-
-
-def guard_credentials():
-    """AI Guardrails (Lakera) key + project, resilient to redeploys.
-
-    Precedence: settings DB (DEMO_*) > env DEMO_* > env LAKERA_* (the kept
-    technical env names). Reading BOTH env names means a deploy that sets
-    LAKERA_API_KEY configures the guard consistently everywhere — the Settings
-    page, the /api/settings status, AND the scan — not just the Settings page.
-    """
-    key = (
-        get_setting("DEMO_API_KEY")
-        or os.getenv("DEMO_API_KEY")
-        or os.getenv("LAKERA_API_KEY")
-        or ""
-    )
-    project = (
-        get_setting("DEMO_PROJECT_ID")
-        or os.getenv("DEMO_PROJECT_ID")
-        or os.getenv("LAKERA_PROJECT_ID")
-        or ""
-    )
-    return key, project
-
-
-# Endpoints that receive an API key in a header (Azure OpenAI "api-key",
-# Content Safety "Ocp-Apim-Subscription-Key"): https only, so the key never
-# crosses the network in cleartext. Ollama (no key) may use http.
-_INSECURE_ENDPOINT_WARNED = set()
-
-
-def keyed_endpoint(setting_key):
-    """Saved (or env) endpoint for a keyed Azure service; '' unless it is https://.
-
-    Enforced where the key is used, so values saved by older versions or set in
-    the environment are refused too (the Settings form refuses http:// as well).
-    """
-    raw = get_setting(setting_key) or os.getenv(setting_key, "") or ""
-    url = https_endpoint(raw)
-    if raw.strip() and not url and setting_key not in _INSECURE_ENDPOINT_WARNED:
-        _INSECURE_ENDPOINT_WARNED.add(setting_key)
-        logging.warning(
-            "%s is not an https:// URL and is not used: its API key is only sent over TLS. "
-            "Change it on the Settings page.",
-            setting_key,
-        )
-    return url
 
 
 def get_available_models(api_key):
@@ -1439,160 +1205,6 @@ def benchmarking():
     )
 
 
-# Settings form fields -> Settings keys.
-SECRET_SETTING_FIELDS = [
-    ("api_key", "DEMO_API_KEY"),
-    ("openai_api_key", "OPENAI_API_KEY"),
-    ("azure_openai_api_key", "AZURE_OPENAI_API_KEY"),
-    ("gemini_api_key", "GEMINI_API_KEY"),
-    ("anthropic_api_key", "ANTHROPIC_API_KEY"),
-    ("azure_cs_key", "AZURE_CONTENT_SAFETY_KEY"),
-]
-PLAIN_SETTING_FIELDS = [
-    ("project_id", "DEMO_PROJECT_ID"),
-    ("azure_openai_endpoint", "AZURE_OPENAI_ENDPOINT"),
-    ("azure_openai_deployment", "AZURE_OPENAI_DEPLOYMENT"),
-    ("ollama_api_url", "OLLAMA_API_URL"),
-    ("ollama_timeout", "OLLAMA_TIMEOUT"),
-    ("azure_cs_endpoint", "AZURE_CONTENT_SAFETY_ENDPOINT"),
-]
-URL_SETTING_FIELDS = {"azure_openai_endpoint", "ollama_api_url", "azure_cs_endpoint"}
-# These URLs receive an API key in a header: https only (Ollama has no key).
-HTTPS_ONLY_FIELDS = {"azure_openai_endpoint", "azure_cs_endpoint"}
-OLLAMA_TIMEOUT_RANGE = (1, 3600)
-SETTING_LABELS = {
-    "api_key": "AI Guardrails API key",
-    "openai_api_key": "OpenAI API key",
-    "azure_openai_api_key": "Azure OpenAI API key",
-    "gemini_api_key": "Gemini API key",
-    "anthropic_api_key": "Anthropic API key",
-    "azure_cs_key": "Azure Content Safety key",
-    "project_id": "Project ID",
-    "azure_openai_endpoint": "Azure OpenAI endpoint",
-    "azure_openai_deployment": "Azure OpenAI deployment",
-    "ollama_api_url": "Ollama API URL",
-    "ollama_timeout": "Ollama timeout",
-    "azure_cs_endpoint": "Azure Content Safety endpoint",
-}
-
-
-def _secret_env_value(setting_key):
-    if setting_key == "DEMO_API_KEY":
-        return os.getenv("DEMO_API_KEY") or os.getenv("LAKERA_API_KEY") or ""
-    return os.getenv(setting_key) or ""
-
-
-def secret_setting_status(setting_key):
-    """{'configured', 'masked', 'source'} for a secret; never the value itself."""
-    saved = get_setting(setting_key)
-    if saved:
-        return {"configured": True, "masked": secure_settings.mask(saved), "source": "saved"}
-    env_value = _secret_env_value(setting_key)
-    if env_value:
-        return {"configured": True, "masked": secure_settings.mask(env_value), "source": "env"}
-    return {"configured": False, "masked": "", "source": ""}
-
-
-def _clamped_timeout_text(raw):
-    """Ollama timeout for the form, clamped to OLLAMA_TIMEOUT_RANGE like at run time."""
-    text = (raw or "").strip()
-    try:
-        seconds = int(text)
-    except ValueError:
-        return text
-    low, high = OLLAMA_TIMEOUT_RANGE
-    return str(max(low, min(high, seconds)))
-
-
-def plain_setting_values():
-    """Current non-secret values for the form. The Ollama timeout is clamped to
-    the range the form accepts (the value used at run time), so a value saved by
-    an older version can never make the hidden field block "Save changes"."""
-    values = _raw_plain_setting_values()
-    values["ollama_timeout"] = _clamped_timeout_text(values["ollama_timeout"])
-    return values
-
-
-def _raw_plain_setting_values():
-    _, project_id = guard_credentials()
-    return {
-        "project_id": project_id,
-        "azure_openai_endpoint": get_setting("AZURE_OPENAI_ENDPOINT")
-        or os.getenv("AZURE_OPENAI_ENDPOINT", ""),
-        "azure_openai_deployment": get_setting("AZURE_OPENAI_DEPLOYMENT")
-        or os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4o-mini-2024-07-18"),
-        # Same display default as before (resolve_ollama_url maps localhost to
-        # the ollama-cpu container when that name resolves).
-        "ollama_api_url": get_setting("OLLAMA_API_URL")
-        or os.getenv("OLLAMA_API_URL", "http://localhost:11434"),
-        "ollama_timeout": get_setting("OLLAMA_TIMEOUT") or os.getenv("OLLAMA_TIMEOUT", "120"),
-        "azure_cs_endpoint": get_setting("AZURE_CONTENT_SAFETY_ENDPOINT")
-        or os.getenv("AZURE_CONTENT_SAFETY_ENDPOINT", ""),
-    }
-
-
-def _validate_plain_setting(field, value):
-    """Return (clean_value, error). Empty values are allowed (fall back to env)."""
-    value = (value or "").strip()
-    label = SETTING_LABELS.get(field, field)
-    if not value:
-        return "", None
-    if len(value) > 2048 or CONTROL_CHARS.search(value):
-        return None, "%s is too long or contains control characters." % label
-    if field in URL_SETTING_FIELDS:
-        try:
-            parts = urlsplit(value)
-            _ = parts.port
-        except ValueError:
-            return None, "%s is not a valid URL." % label
-        if field in HTTPS_ONLY_FIELDS:
-            if parts.scheme.lower() != "https" or not parts.hostname:
-                return None, (
-                    "%s must be an https:// URL (the API key is sent to it)." % label
-                )
-        elif parts.scheme.lower() not in ("http", "https") or not parts.hostname:
-            return None, "%s must be an http:// or https:// URL." % label
-    if field == "ollama_timeout":
-        try:
-            seconds = int(value)
-        except ValueError:
-            return None, "Ollama timeout must be a whole number of seconds."
-        low, high = OLLAMA_TIMEOUT_RANGE
-        if not low <= seconds <= high:
-            return None, "Ollama timeout must be between %d and %d seconds." % (low, high)
-        value = str(seconds)
-    if field in ("project_id", "azure_openai_deployment") and len(value) > 200:
-        return None, "%s is too long." % label
-    return value, None
-
-
-def settings_warnings():
-    """Notes about current values that are not used (never contains a secret)."""
-    warnings = []
-    current = _raw_plain_setting_values()
-    for field, _key in PLAIN_SETTING_FIELDS:
-        value = (current.get(field) or "").strip()
-        if not value:
-            continue
-        _clean, error = _validate_plain_setting(field, value)
-        if error is None:
-            continue
-        if field == "ollama_timeout" and _clamped_timeout_text(value) != value:
-            warnings.append(
-                "The Ollama timeout (%s s) is outside %d-%d s; %s s is used."
-                % (value, OLLAMA_TIMEOUT_RANGE[0], OLLAMA_TIMEOUT_RANGE[1],
-                   _clamped_timeout_text(value))
-            )
-        elif field in HTTPS_ONLY_FIELDS:
-            warnings.append(
-                "%s is not an https:// URL, so it is not used. Change it to https://."
-                % SETTING_LABELS.get(field, field)
-            )
-        else:
-            warnings.append("%s %s" % (error, "It is kept as is until you change it."))
-    return warnings
-
-
 def _render_settings(success=False, errors=None, values=None, status=200):
     secrets_status = {
         field: secret_setting_status(key) for field, key in SECRET_SETTING_FIELDS
@@ -1645,14 +1257,14 @@ def settings():
         plain_updates = {}
         submitted_values = plain_setting_values()
         form_values = dict(submitted_values)  # what the form showed (timeout clamped)
-        raw_values = _raw_plain_setting_values()
+        raw_values = raw_plain_setting_values()
         for field, key in PLAIN_SETTING_FIELDS:
             if field not in request.form:
                 continue
             raw = request.form.get(field)
             submitted = (raw or "").strip()
             submitted_values[field] = submitted
-            clean, error = _validate_plain_setting(field, raw)
+            clean, error = validate_plain_setting(field, raw)
             if error:
                 unchanged = submitted in (
                     (form_values.get(field) or "").strip(),
