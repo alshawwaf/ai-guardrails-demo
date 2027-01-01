@@ -1,14 +1,20 @@
-"""Starting the app: what it must not need, and what it must not do."""
+"""Starting the app: what it needs, what it does, and what an import must not do."""
 
 import json
 import os
 import subprocess
 import sys
 
+from guardrails.factory import create_app
+from guardrails.models import Log
+from guardrails.runs.store import save_log_to_db
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 START_WITHOUT_ML = """
 import json, os, sys
 
-sys.path.insert(0, os.path.join(os.environ["CHECK_REPO"], "tests"))
+sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
 import conftest
 
 ML = ("transformers", "torch", "llm_guard")
@@ -28,14 +34,65 @@ print("RESULT " + json.dumps({
 }))
 """
 
+IMPORT_EVERYTHING = """
+import importlib, json, os, pkgutil, signal, sys, threading
 
-def test_the_app_starts_and_answers_without_the_ml_stack():
-    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    done = subprocess.run(
-        [sys.executable, "-c", START_WITHOUT_ML], cwd=repo, capture_output=True, text=True,
-        timeout=120, env={**os.environ, "CHECK_REPO": repo})
+sys.path.insert(0, os.getcwd())
+import guardrails
+
+names = [m.name for m in pkgutil.walk_packages(guardrails.__path__, "guardrails.")]
+for name in names:
+    importlib.import_module(name)
+print("RESULT " + json.dumps({
+    "modules": len(names) > 30,
+    "ml_loaded": [n for n in ("transformers", "torch", "llm_guard") if n in sys.modules],
+    "files": [p for p in (os.environ["INSTANCE_DIR"], os.environ["LOGS_DIR"]) if os.path.exists(p)],
+    "threads": threading.active_count(),
+    "sigterm_handled": signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL,
+}))
+"""
+
+
+def run_python(code, **env):
+    done = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True,
+                          timeout=120, env={**os.environ, **env})
     lines = [line for line in done.stdout.splitlines() if line.startswith("RESULT ")]
     assert lines, done.stderr
-    assert json.loads(lines[0][len("RESULT "):]) == {
+    return json.loads(lines[0][len("RESULT "):])
+
+
+def test_the_app_starts_and_answers_without_the_ml_stack():
+    assert run_python(START_WITHOUT_ML) == {
         "health": 200, "benchmarking": 200, "models": 200,
         "scan": "LLM Guard is not installed on this server"}
+
+
+def test_importing_the_package_starts_nothing(tmp_path):
+    result = run_python(IMPORT_EVERYTHING, INSTANCE_DIR=str(tmp_path / "instance"),
+                        LOGS_DIR=str(tmp_path / "logs"))
+    assert result == {"modules": True, "ml_loaded": [], "files": [], "threads": 1,
+                      "sigterm_handled": False}
+
+
+def test_the_gate_runs_before_the_rate_limiter(app):
+    # Otherwise requests without a sign-in could use up somebody's limit.
+    hooks = [getattr(hook, "__name__", "") for hook in app.before_request_funcs[None]]
+    assert hooks[0] == "enforce_same_origin_and_login" and len(hooks) > 1
+
+
+def test_files_stay_at_the_repository_root(app):
+    assert app.root_path == REPO
+    assert app.static_folder == os.path.join(REPO, "static")
+
+
+def test_every_app_has_its_own_database_and_settings(app, tmp_path):
+    other = create_app({
+        "GATEWAY_MODE_ENABLED": False, "APP_ORIGINS": ["https://demo.example.com"],
+        "SQLALCHEMY_DATABASE_URI": "sqlite:///" + (tmp_path / "other.db").as_posix()})
+    with app.app_context():
+        save_log_to_db({"id": "one", "timestamp": "2026-01-31 12:00:00", "prompt": "hello"})
+        assert Log.query.count() == 1
+    with other.app_context():
+        assert Log.query.count() == 0
+    assert app.config["APP_ORIGINS"] == []
+    assert "gateway" not in app.blueprints

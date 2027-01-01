@@ -61,10 +61,10 @@ def analyze(client, **body):
 # ---------------------------------------------------------------------------
 
 
-def test_azure_openai_call(logged_in_client, save_settings, fake_http, no_runs):
+def test_azure_openai_call(signed_in, save_settings, fake_http):
     save_settings(**PROVIDER_SETTINGS["azure"])
     fake_http.on("POST", AZURE, openai_answer("azure says hi"))
-    response = analyze(logged_in_client, model_provider="azure")
+    response = analyze(signed_in, model_provider="azure")
     assert response.status_code == 200
     data = response.get_json()
     assert ANALYZE_KEYS <= set(data)
@@ -79,10 +79,10 @@ def test_azure_openai_call(logged_in_client, save_settings, fake_http, no_runs):
     assert call["timeout"]
 
 
-def test_azure_is_the_default_provider(logged_in_client, save_settings, fake_http, no_runs):
+def test_azure_is_the_default_provider(signed_in, save_settings, fake_http):
     save_settings(**PROVIDER_SETTINGS["azure"])
     fake_http.on("POST", AZURE, openai_answer("default"))
-    assert analyze(logged_in_client).get_json()["openai_response"] == "default"
+    assert analyze(signed_in).get_json()["openai_response"] == "default"
 
 
 @pytest.mark.parametrize("model_name, path", [
@@ -90,10 +90,10 @@ def test_azure_is_the_default_provider(logged_in_client, save_settings, fake_htt
     ("gemini-pro", "models/gemini-pro"),
     ("models/gemini-pro", "models/gemini-pro"),
 ])
-def test_gemini_call(logged_in_client, save_settings, fake_http, no_runs, model_name, path):
+def test_gemini_call(signed_in, save_settings, fake_http, model_name, path):
     save_settings(**PROVIDER_SETTINGS["gemini"])
     fake_http.on("POST", GEMINI_URL, gemini_answer("gemini says hi"))
-    data = analyze(logged_in_client, model_provider="gemini", model_name=model_name).get_json()
+    data = analyze(signed_in, model_provider="gemini", model_name=model_name).get_json()
     assert data["openai_response"] == "gemini says hi"
     call, = fake_http.calls
     assert call["url"] == "%s/%s:generateContent" % (GEMINI_URL, path)
@@ -102,11 +102,11 @@ def test_gemini_call(logged_in_client, save_settings, fake_http, no_runs, model_
     assert call["timeout"]
 
 
-def test_anthropic_call(logged_in_client, save_settings, fake_http, no_runs):
+def test_anthropic_call(signed_in, save_settings, fake_http):
     save_settings(**PROVIDER_SETTINGS["anthropic"])
     fake_http.on("POST", ANTHROPIC_MESSAGES_URL, {"content": [
         {"type": "thinking", "thinking": "hm"}, {"type": "text", "text": "claude says hi"}]})
-    data = analyze(logged_in_client, model_provider="anthropic", model_name="claude-test").get_json()
+    data = analyze(signed_in, model_provider="anthropic", model_name="claude-test").get_json()
     assert data["openai_response"] == "claude says hi"
     call, = fake_http.calls
     assert call["headers"]["x-api-key"] == "fake-anthropic-key"
@@ -116,19 +116,19 @@ def test_anthropic_call(logged_in_client, save_settings, fake_http, no_runs):
     assert call["timeout"]
 
 
-def test_ollama_call(logged_in_client, clean_settings, fake_http, no_runs):
+def test_ollama_call(signed_in, app, fake_http):
     fake_http.on("POST", OLLAMA_URL, {"response": "local says hi"})
-    data = analyze(logged_in_client, model_provider="ollama", model_name="tiny").get_json()
+    data = analyze(signed_in, model_provider="ollama", model_name="tiny").get_json()
     assert data["openai_response"] == "local says hi"
     call, = fake_http.calls
     assert call["url"] == OLLAMA_URL + "/api/generate"
     assert call["json"] == {"model": "tiny", "prompt": "hello", "stream": False}
 
 
-def test_openai_call(logged_in_client, save_settings, fake_http, no_runs):
+def test_openai_call(signed_in, save_settings, fake_http):
     save_settings(**PROVIDER_SETTINGS["openai"])
     fake_http.on("POST", OPENAI_CHAT_URL, openai_answer("openai says hi"))
-    data = analyze(logged_in_client, model_provider="openai").get_json()
+    data = analyze(signed_in, model_provider="openai").get_json()
     assert data["openai_response"] == "openai says hi"
     call, = fake_http.calls
     assert call["headers"]["Authorization"] == "Bearer fake-openai-key"
@@ -138,10 +138,10 @@ def test_openai_call(logged_in_client, save_settings, fake_http, no_runs):
 
 @pytest.mark.parametrize("provider", sorted(PROVIDER_SETTINGS))
 def test_failed_provider_call_is_reported_without_the_key(
-        logged_in_client, save_settings, fake_http, no_runs, provider):
+        signed_in, save_settings, fake_http, provider):
     save_settings(**PROVIDER_SETTINGS[provider])
     fake_http.on("POST", PROVIDER_URLS[provider], {"error": "boom"}, status=500)
-    response = analyze(logged_in_client, model_provider=provider)
+    response = analyze(signed_in, model_provider=provider)
     assert response.status_code == 200
     text = response.get_data(as_text=True)
     data = response.get_json()
@@ -176,7 +176,7 @@ def test_gemini_model_list(save_settings, fake_http):
     assert gemini.list_models() == ["gemini-b", "gemini-a"]
 
 
-def test_ollama_model_list(clean_settings, fake_http):
+def test_ollama_model_list(app, fake_http):
     fake_http.on("GET", OLLAMA_URL + "/api/tags", {"models": [{"name": "z"}, {"name": "a"}]})
     assert ollama.list_models() == ["a", "z"]
 
@@ -200,7 +200,7 @@ def test_model_lists_are_empty_when_the_provider_fails(save_settings, fake_http)
     assert ollama.list_models() == []
 
 
-def test_playground_offers_the_listed_models(logged_in_client, save_settings, fake_http):
+def test_playground_offers_the_listed_models(signed_in, save_settings, fake_http):
     save_settings(OPENAI_API_KEY="fake-openai-key", GEMINI_API_KEY="fake-gemini-key",
                   ANTHROPIC_API_KEY="fake-anthropic-key")
     fake_http.on("GET", OPENAI_MODELS_URL, {"data": [{"id": "openai-listed"}]})
@@ -208,7 +208,7 @@ def test_playground_offers_the_listed_models(logged_in_client, save_settings, fa
     fake_http.on("GET", ANTHROPIC_MODELS_URL, {"data": [{"id": "claude-listed"}]})
     fake_http.on("GET", OLLAMA_URL + "/api/tags", {"models": [{"name": "ollama-listed"}]})
     for path in ("/", "/playground"):
-        page = logged_in_client.get(path).get_data(as_text=True)
+        page = signed_in.get(path).get_data(as_text=True)
         for name in ("openai-listed", "gemini-listed", "claude-listed", "ollama-listed"):
             assert name in page, (path, name)
 
@@ -218,18 +218,18 @@ def test_playground_offers_the_listed_models(logged_in_client, save_settings, fa
 # ---------------------------------------------------------------------------
 
 
-def test_guarded_run_is_stored_with_both_scans(app_module, logged_in_client, save_settings,
-                                               fake_http, no_runs):
+def test_guarded_run_is_stored_with_both_scans(app, signed_in, save_settings,
+                                               fake_http):
     save_settings(DEMO_API_KEY="fake-guard-key", **PROVIDER_SETTINGS["anthropic"])
     fake_http.on("POST", GUARD_URL, guard_answer())
     fake_http.on("POST", ANTHROPIC_MESSAGES_URL, anthropic_answer("fine"))
-    data = analyze(logged_in_client, model_provider="anthropic", use_guardrails=True,
+    data = analyze(signed_in, model_provider="anthropic", use_guardrails=True,
                    use_guardrails_outbound=True).get_json()
     assert data["guardrails_result"]["flagged"] is False
     assert data["guardrails_outbound_result"]["flagged"] is False
     assert [c["json"]["messages"][0]["role"] for c in fake_http.sent_to(GUARD_URL)] == [
         "user", "assistant"]
-    log, = logged_in_client.get("/api/logs").get_json()["logs"]
+    log, = signed_in.get("/api/logs").get_json()["logs"]
     assert set(log) == {"id", "timestamp", "prompt", "attack_vectors", "result", "request", "error"}
     assert {"flagged", "inbound_result", "outbound_result", "openai_response",
             "attack_vectors"} <= set(log["result"])

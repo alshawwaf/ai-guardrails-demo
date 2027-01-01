@@ -5,12 +5,15 @@
    fails. Other packages (azure, google.genai, flasgger, flask_cors) are stubbed
    only when they are not installed.
 2. Points the app at throw-away locations and random credentials BEFORE any
-   test module imports ``app`` (tests/test_migration.py imports it at
-   collection time): DATABASE_URL, LOGS_DIR, INSTANCE_DIR, AIGUARD_HOME,
+   test module imports the app's code (guardrails.config reads them once):
+   DATABASE_URL, LOGS_DIR, INSTANCE_DIR, AIGUARD_HOME,
    FLASK_SECRET_KEY, SETTINGS_ENCRYPTION_KEY, DEFAULT_ADMIN_EMAIL/PASSWORD.
    All values are generated at runtime; nothing here is a real secret.
-3. Fixtures: ``app_module``, ``client``, ``logged_in_client``,
-   ``admin_credentials``, ``clean_settings``, ``no_runs``, ``fake_http``.
+3. Fixtures. New tests use ``app`` (a fresh app with its own empty database, without
+   Gateway Mode) and ``signed_in`` (a client of it), with ``save_settings`` and
+   ``fake_http``. ``app_module``, ``client``, ``logged_in_client`` and
+   ``clean_settings`` share the one app of app.py, with Gateway Mode, for the
+   whole run.
 """
 
 from __future__ import annotations
@@ -253,6 +256,36 @@ os.environ.update(
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    """A fresh app with its own empty database, without Gateway Mode."""
+    from guardrails import extensions
+    from guardrails.factory import create_app
+    from guardrails.providers.base import MODEL_CACHE
+
+    # Afterwards, background threads find the app of app.py again.
+    monkeypatch.setattr(extensions, "_bound_app", None)
+    MODEL_CACHE.clear()
+    fresh = create_app({
+        "TESTING": True,
+        "GATEWAY_MODE_ENABLED": False,
+        "SQLALCHEMY_DATABASE_URI": "sqlite:///" + (tmp_path / "fresh.db").as_posix(),
+    })
+    yield fresh
+    MODEL_CACHE.clear()
+    with fresh.app_context():
+        extensions.db.session.remove()
+        extensions.db.engine.dispose()  # Windows cannot delete an open file
+
+
+@pytest.fixture
+def signed_in(app, admin_credentials):
+    """A test client of ``app``, signed in through the real /login form."""
+    client = app.test_client()
+    assert client.post("/login", data=admin_credentials).status_code == 302
+    return client
+
+
 @pytest.fixture(scope="session")
 def app_module():
     """The imported app.py module (imported lazily, after the env above)."""
@@ -305,36 +338,20 @@ def clean_settings(app_module):
 
 
 @pytest.fixture
-def no_runs(app_module):
-    """No stored runs before and after a test."""
-
-    def _wipe():
-        with app_module.app.app_context():
-            app_module.db.create_all()
-            app_module.Log.query.delete()
-            app_module.db.session.commit()
-        with app_module._ANALYSIS_LOGS_LOCK:
-            del app_module.analysis_logs[:]
-
-    _wipe()
-    yield
-    _wipe()
-
-
-@pytest.fixture
-def save_settings(app_module, clean_settings):
-    """save_settings(NAME="value"): store Settings values for one test."""
+def save_settings(app):
+    """save_settings(NAME="value"): store Settings values in ``app``."""
+    from guardrails.settings.store import set_setting
 
     def _save(**values):
-        with app_module.app.app_context():
+        with app.app_context():
             for key, value in values.items():
-                app_module.set_setting(key, value)
+                set_setting(key, value)
 
     return _save
 
 
 @pytest.fixture
-def fake_http(app_module, monkeypatch):
+def fake_http(monkeypatch):
     """Replace every outgoing call with a FakeHTTP (see fake_http.py)."""
     from fake_http import FakeHTTP
 

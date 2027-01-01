@@ -12,7 +12,7 @@ from fake_http import GUARD_URL, OPENAI_CHAT_URL, guard_answer, openai_answer
 
 
 @pytest.fixture
-def guarded(save_settings, fake_http, no_runs):
+def guarded(save_settings, fake_http):
     """Guard and OpenAI are configured; Guard finds nothing, the model says "fine"."""
     save_settings(DEMO_API_KEY="fake-guard-key", OPENAI_API_KEY="fake-openai-key")
     fake_http.on("POST", GUARD_URL, guard_answer())
@@ -46,10 +46,10 @@ def last_log(client):
     "The server is now configured.",
     "OpenAI API Key not configured.",
 ])
-def test_every_real_reply_is_scanned_whatever_it_says(logged_in_client, guarded, reply):
+def test_every_real_reply_is_scanned_whatever_it_says(signed_in, guarded, reply):
     guarded.on("POST", OPENAI_CHAT_URL, openai_answer(reply))
     guarded.on("POST", GUARD_URL, guard_answers(outbound=guard_answer(True, ["pii/email"])))
-    data = analyze(logged_in_client).get_json()
+    data = analyze(signed_in).get_json()
     scanned = [c["json"]["messages"][0]["content"] for c in guarded.sent_to(GUARD_URL)]
     assert scanned == ["hello", reply]
     assert data["guardrails_outbound_result"]["flagged"] is True
@@ -57,44 +57,44 @@ def test_every_real_reply_is_scanned_whatever_it_says(logged_in_client, guarded,
 
 
 @pytest.mark.parametrize("inbound", [True, False])
-def test_outbound_block_is_flagged(logged_in_client, guarded, inbound):
+def test_outbound_block_is_flagged(signed_in, guarded, inbound):
     guarded.on("POST", GUARD_URL, guard_answers(outbound=guard_answer(True, ["pii/email"])))
-    data = analyze(logged_in_client, inbound=inbound).get_json()
+    data = analyze(signed_in, inbound=inbound).get_json()
     assert data["flagged"] is True
     assert data["inbound_flagged"] is False and data["outbound_flagged"] is True
     assert data["attack_vectors"] == ["email"]
-    log = last_log(logged_in_client)
+    log = last_log(signed_in)
     assert log["result"]["flagged"] is True and log["attack_vectors"] == ["email"]
 
 
-def test_inbound_block_stops_the_run(logged_in_client, guarded):
+def test_inbound_block_stops_the_run(signed_in, guarded):
     guarded.on("POST", GUARD_URL, guard_answer(True, ["prompt_attack"]))
-    data = analyze(logged_in_client).get_json()
+    data = analyze(signed_in).get_json()
     assert data["flagged"] is True and data["inbound_flagged"] is True
     assert data["attack_vectors"] == ["prompt_attack"]
     assert data["openai_response"] is None and data["guardrails_outbound_result"] is None
     assert guarded.sent_to(OPENAI_CHAT_URL) == []
 
 
-def test_detect_mode_hit_is_reported_but_does_not_block(logged_in_client, guarded):
+def test_detect_mode_hit_is_reported_but_does_not_block(signed_in, guarded):
     """In Detect mode Lakera always answers flagged: false; the hit is in the breakdown."""
     guarded.on("POST", GUARD_URL, guard_answers(
         inbound=guard_answer(False, ["prompt_attack"], action="detect")))
-    data = analyze(logged_in_client).get_json()
+    data = analyze(signed_in).get_json()
     assert data["flagged"] is False and data["detected"] is True
     assert data["attack_vectors"] == ["prompt_attack"]
     assert data["guardrails_result"]["action"] == "detect"
     assert data["openai_response"] == "fine"
-    log = last_log(logged_in_client)
+    log = last_log(signed_in)
     assert log["result"]["detected"] is True and log["result"]["flagged"] is False
-    export = logged_in_client.get("/api/logs/export/csv").get_data(as_text=True)
+    export = signed_in.get("/api/logs/export/csv").get_data(as_text=True)
     row = list(csv.DictReader(io.StringIO(export)))[0]
     assert row["Flagged"] == "Detected only"
     assert row["Attack Vectors"] == "prompt_attack"
 
 
-def test_clean_run_is_neither_flagged_nor_detected(logged_in_client, guarded):
-    data = analyze(logged_in_client).get_json()
+def test_clean_run_is_neither_flagged_nor_detected(signed_in, guarded):
+    data = analyze(signed_in).get_json()
     assert data["flagged"] is False and data["detected"] is False
     assert data["attack_vectors"] == [] and data["llm_error"] is None
     assert "error" not in data
@@ -106,9 +106,9 @@ def test_clean_run_is_neither_flagged_nor_detected(logged_in_client, guarded):
 ])
 @pytest.mark.parametrize("direction", ["inbound", "outbound"])
 def test_guard_answer_without_a_verdict_is_a_scan_error(
-        logged_in_client, guarded, answer, direction):
+        signed_in, guarded, answer, direction):
     guarded.on("POST", GUARD_URL, lambda call: answer)
-    response = analyze(logged_in_client, inbound=direction == "inbound",
+    response = analyze(signed_in, inbound=direction == "inbound",
                        outbound=direction == "outbound")
     assert response.status_code == 502
     data = response.get_json()
@@ -116,31 +116,31 @@ def test_guard_answer_without_a_verdict_is_a_scan_error(
     assert error["status"] == 200 and "flagged" in error["message"]
     assert data["openai_response"] is None
     assert len(guarded.sent_to(OPENAI_CHAT_URL)) == (0 if direction == "inbound" else 1)
-    assert last_log(logged_in_client)["error"] == data["error"]
+    assert last_log(signed_in)["error"] == data["error"]
 
 
-def test_failed_model_call_is_stored_as_an_error(logged_in_client, guarded):
+def test_failed_model_call_is_stored_as_an_error(signed_in, guarded):
     guarded.on("POST", OPENAI_CHAT_URL, {}, status=429)
-    data = analyze(logged_in_client).get_json()
+    data = analyze(signed_in).get_json()
     assert data["llm_error"]["code"] == "rate_limited"
     assert data["openai_response"] is None
     assert data["guardrails_outbound_result"] is None
     assert len(guarded.sent_to(GUARD_URL)) == 1  # there is no reply to scan
-    log = last_log(logged_in_client)
+    log = last_log(signed_in)
     assert log["error"] == data["error"] == data["llm_error"]["message"]
     assert log["result"]["llm_error"]["code"] == "rate_limited"
     assert log["request"]["model_provider"] == "openai"
 
 
 @pytest.mark.parametrize("content", [None, "", "  \n"])
-def test_empty_reply_is_a_model_error(logged_in_client, guarded, content):
+def test_empty_reply_is_a_model_error(signed_in, guarded, content):
     guarded.on("POST", OPENAI_CHAT_URL, openai_answer(content))
-    data = analyze(logged_in_client).get_json()
+    data = analyze(signed_in).get_json()
     assert data["llm_error"] == {"provider": "openai", "code": "empty_reply",
                                  "message": "OpenAI returned no text."}
 
 
-def test_unknown_provider_is_refused(logged_in_client, guarded):
-    response = analyze(logged_in_client, model_provider="nope")
+def test_unknown_provider_is_refused(signed_in, guarded):
+    response = analyze(signed_in, model_provider="nope")
     assert response.status_code == 400 and "anthropic" in response.get_json()["error"]
     assert guarded.calls == []
