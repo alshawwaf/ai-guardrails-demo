@@ -15,7 +15,7 @@ name = "aiguard-demo-kit"
 dynamic = ["version"]
 description = "AI Guard Demo Kit: set up and demonstrate Check Point AI Agent Security on a gateway"
 requires-python = ">=3.8"
-readme = "README.md"
+readme = "docs/GATEWAY_CLI.md"  # README.md is about the web app
 license = {text = "MIT"}
 dependencies = []
 classifiers = [

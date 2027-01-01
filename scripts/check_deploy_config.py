@@ -7,7 +7,10 @@ What is checked, and why:
   (Dokploy deletes the code folder on every deploy), no port may be published (the
   app trusts one proxy there, so a direct client could forge its address), and no
   variable may be required (the installer does not set new ones).
-* docker-compose.override.yml publishes the port, so there the app must trust no proxy.
+* The network keeps the definition it always had, or Compose tries to recreate it and the
+  first deploy over an older version fails with the app stopped.
+* docker-compose.override.yml publishes the port, for this computer only unless APP_BIND
+  says otherwise, and there the app must trust no proxy.
 * docker-compose.prod.yml adds nginx as the only way in.
 * nginx sets every header the app trusts, in every place that forwards to the app.
 * The Dockerfile builds with the classic builder and its first FROM is a literal
@@ -51,6 +54,14 @@ DATA_SETTINGS = {
     "HF_HOME": "/app/models_cache",
     "AIGUARD_HOME": "/app/logs/aiguard",
 }
+# What scripts/backup.py needs to know about .env. It gets nothing else from there.
+BACKUP_SETTINGS = {
+    "DATABASE_URL": "${DATABASE_URL:-}",
+    "DB_PATH": "${DB_PATH:-}",
+    "SETTINGS_ENCRYPTION_KEY": "${SETTINGS_ENCRYPTION_KEY:+set}",
+}
+LOCAL_PORT = "${APP_BIND:-127.0.0.1}:${APP_PORT:-9000}:9000"
+NETWORK = {"driver": "bridge", "name": "guardrails-network"}
 # Header -> the only value nginx may send for it ('""' removes the header).
 PROXY_HEADERS = {
     "Host": "$host",
@@ -192,6 +203,15 @@ def base_problems(text):
         problems += _data_problems("docker-compose.yml: backup", backup, ("instance", "logs", "backups"))
         if backup.get("profiles"):
             problems.append("docker-compose.yml: backup must run by default.")
+        if backup.get("env_file"):
+            problems.append("docker-compose.yml: backup must not read .env, which holds every key.")
+        for name, value in BACKUP_SETTINGS.items():
+            if _environment(backup).get(name) != value:
+                problems.append("docker-compose.yml: backup must set %s to %s." % (name, value))
+
+    if (config.get("networks") or {}).get("guardrails-network") != NETWORK:
+        problems.append("docker-compose.yml: guardrails-network must stay exactly %s. Compose removes a network "
+                        "whose definition changed, which fails while an old container uses it." % NETWORK)
 
     volumes = config.get("volumes") or {}
     for name in DATA_FOLDERS:
@@ -216,15 +236,16 @@ def base_problems(text):
     return problems
 
 
-def override_problems(text):
-    """Problems in docker-compose.override.yml, which publishes the port."""
+def local_problems(name, text):
+    """Problems in a file that publishes the port: docker-compose.override.yml and docker-compose.dev.yml."""
     web = yaml.safe_load(text).get("services", {}).get("web") or {}
     problems = []
-    if not web.get("ports"):
-        problems.append("docker-compose.override.yml must publish port 9000.")
+    if web.get("ports") != [LOCAL_PORT]:
+        problems.append("%s must publish %s. Without an address Docker opens the port to the whole "
+                        "network, past firewalls such as ufw." % (name, LOCAL_PORT))
     if _environment(web).get("TRUSTED_PROXY_HOPS") != "0":
-        problems.append("docker-compose.override.yml must set TRUSTED_PROXY_HOPS to 0: clients connect "
-                        "directly and could forge their address.")
+        problems.append("%s must set TRUSTED_PROXY_HOPS to 0: clients connect "
+                        "directly and could forge their address." % name)
     return problems
 
 
@@ -258,6 +279,8 @@ def resolved_problems(base, local, prod):
         problems += _web_problems("compose (%s): web" % where, web[where])
     if not web["local"].get("ports"):
         problems.append("compose (local): web publishes no port.")
+    if any(_host_ip(port) not in LOOPBACK for port in web["local"].get("ports") or []):
+        problems.append("compose (local): web is open to the whole network.")
     services = {where: set(config["services"]) for where, config in (("base", base), ("prod", prod))}
     if services["base"] != {"web", "backup"}:
         problems.append("compose (base): expected web and backup only, found %s." % ", ".join(sorted(services["base"])))
@@ -425,7 +448,8 @@ def package_files():
 
 def repository_problems():
     return (base_problems(_read("docker-compose.yml"))
-            + override_problems(_read("docker-compose.override.yml"))
+            + local_problems("docker-compose.override.yml", _read("docker-compose.override.yml"))
+            + local_problems("docker-compose.dev.yml", _read("docker-compose.dev.yml"))
             + prod_problems(_read("docker-compose.prod.yml"))
             + nginx_problems(_read("nginx/nginx.conf"), _read("nginx/locations.conf"))
             + dockerfile_problems(_read("Dockerfile"))
@@ -443,7 +467,8 @@ def _resolved_examples():
     base = {"services": {"web": web, "backup": {}}}
     local = copy.deepcopy(base)
     local["services"]["web"]["environment"]["TRUSTED_PROXY_HOPS"] = "0"
-    local["services"]["web"]["ports"] = [{"published": "9000", "target": 9000}]
+    local["services"]["web"]["ports"] = [
+        {"host_ip": "127.0.0.1", "published": "9000", "target": 9000}]
     prod = copy.deepcopy(base)
     prod["services"]["nginx"] = {}
     return base, local, prod
@@ -479,8 +504,18 @@ def self_test():
     base("redis page for everyone", "127.0.0.1:8082:8081", "8082:8081", "reachable from other computers")
     base("redis published", "user: redis", 'ports: ["127.0.0.1:6380:6379"]', "reachable from other computers")
 
-    expect("open port and a trusted proxy",
-           override_problems(changed("docker-compose.override.yml", 'HOPS: "0"', 'HOPS: "1"')), "TRUSTED_PROXY_HOPS to 0")
+    base("network that Compose would recreate", "    driver: bridge\n", "", "guardrails-network must stay")
+    base("backup that looks in the wrong place", "DB_PATH: ${DB_PATH:-}", "DB_FILE: x", "backup must set DB_PATH")
+    base("backup that holds the key", "${SETTINGS_ENCRYPTION_KEY:+set}", "${SETTINGS_ENCRYPTION_KEY:-}",
+         "backup must set SETTINGS_ENCRYPTION_KEY")
+    base("backup that holds every key", 'command: ["python", "scripts/backup.py", "--every", "24h"]', "env_file: .env",
+         "must not read .env")
+
+    for name in ("docker-compose.override.yml", "docker-compose.dev.yml"):
+        expect("open port and a trusted proxy",
+               local_problems(name, changed(name, 'HOPS: "0"', 'HOPS: "1"')), "TRUSTED_PROXY_HOPS to 0")
+        expect("port open to the network",
+               local_problems(name, changed(name, "${APP_BIND:-127.0.0.1}:", "")), "past firewalls")
     expect("nginx in front and no proxy trusted",
            prod_problems(changed("docker-compose.prod.yml", 'HOPS: "1"', 'HOPS: "0"')), "TRUSTED_PROXY_HOPS to 1")
     expect("second way in beside nginx",
@@ -526,7 +561,9 @@ def self_test():
     good = _resolved_examples()
     if resolved_problems(*good):
         failures.append("resolved files: expected no problem, got %s" % resolved_problems(*good))
-    published, proxied, unprotected = (copy.deepcopy(good) for _ in range(3))
+    published, proxied, unprotected, opened = (copy.deepcopy(good) for _ in range(4))
+    del opened[1]["services"]["web"]["ports"][0]["host_ip"]
+    expect("resolved: port open to the network", resolved_problems(*opened), "whole network")
     published[0]["services"]["web"]["ports"] = [{"published": "9000"}]
     expect("resolved: published port", resolved_problems(*published), "publishes a port")
     proxied[1]["services"]["web"]["environment"]["TRUSTED_PROXY_HOPS"] = "1"
