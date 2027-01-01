@@ -33,7 +33,7 @@
     <a class="skip-link" href="#main">Skip to the content</a>
     <header class="site-header">
       <div class="site-header__bar">
-        <a class="brand" href="{{ url_for('playground') }}">
+        <a class="brand" href="{{ url_for('pages.playground') }}">
           {{ icon("guard", "brand__mark") }}
           <span class="brand__name">AI Guardrails <span class="brand__more">Playground</span></span>
         </a>
@@ -42,21 +42,21 @@
         <button class="btn btn--ghost btn--icon site-nav-toggle" id="site-nav-toggle" type="button"
                 aria-label="Menu" aria-expanded="false" aria-controls="site-nav">{{ icon("menu") }}</button>
         <nav class="site-nav" id="site-nav" aria-label="Main">
-          {{ nav_link(url_for('playground'), "Playground", request.endpoint in ['playground', 'index']) }}
+          {{ nav_link(url_for('pages.playground'), "Playground", request.endpoint in ['pages.playground', 'pages.index']) }}
           {% if gateway_mode_enabled %}
           {{ nav_link(url_for('gateway.index'), "Gateway Mode", request.blueprint == 'gateway') }}
           {% endif %}
-          {{ nav_link(url_for('benchmarking'), "Benchmark", request.endpoint == 'benchmarking') }}
-          {{ nav_link(url_for('dashboard'), "Dashboard", request.endpoint == 'dashboard') }}
-          {{ nav_link(url_for('logs'), "Logs", request.endpoint == 'logs') }}
+          {{ nav_link(url_for('pages.benchmarking'), "Benchmark", request.endpoint == 'pages.benchmarking') }}
+          {{ nav_link(url_for('pages.dashboard'), "Dashboard", request.endpoint == 'pages.dashboard') }}
+          {{ nav_link(url_for('pages.logs'), "Logs", request.endpoint == 'pages.logs') }}
           <div class="menu">
-            <button class="nav-link menu__button{{ ' active' if request.endpoint in ['settings', 'apidocs'] }}" type="button"
+            <button class="nav-link menu__button{{ ' active' if request.endpoint in ['settings.form', 'pages.apidocs'] }}" type="button"
                     data-menu aria-expanded="false" aria-controls="setup-menu">
               Setup {{ icon("chevron", "menu__chevron") }}
             </button>
             <div class="menu__panel" id="setup-menu">
-              {{ menu_item(url_for('settings'), "Settings", request.endpoint == 'settings') }}
-              {{ menu_item(url_for('apidocs'), "API docs", request.endpoint == 'apidocs') }}
+              {{ menu_item(url_for('settings.form'), "Settings", request.endpoint == 'settings.form') }}
+              {{ menu_item(url_for('pages.apidocs'), "API docs", request.endpoint == 'pages.apidocs') }}
             </div>
           </div>
         </nav>
@@ -68,7 +68,10 @@
             {{ icon("sun", "theme-icon--light") }}{{ icon("moon", "theme-icon--dark") }}
           </button>
           {% if current_user.is_authenticated %}
-          <a class="btn btn--ghost btn--icon" href="{{ url_for('logout') }}" aria-label="Sign out" title="Sign out">{{ icon("sign-out") }}</a>
+          {#- Only a POST signs out, so a link on another page cannot do it. -#}
+          <form method="post" action="{{ url_for('auth.logout') }}">
+            <button class="btn btn--ghost btn--icon" type="submit" aria-label="Sign out" title="Sign out">{{ icon("sign-out") }}</button>
+          </form>
           {% endif %}
         </div>
       </div>

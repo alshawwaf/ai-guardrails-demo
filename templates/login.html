@@ -25,7 +25,7 @@
     {% endif %}
     {% endwith %}
 
-    <form class="stack" method="POST" action="{{ url_for('login') }}">
+    <form class="stack" method="POST" action="{{ url_for('auth.login') }}">
       <div class="field">
         <label class="field__label" for="email">Email</label>
         <input class="input" type="email" id="email" name="email" required maxlength="320" autocomplete="username"

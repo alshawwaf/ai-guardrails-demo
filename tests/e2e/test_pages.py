@@ -142,7 +142,7 @@ def test_sign_in_and_out(open_page, app):
     page.keyboard.type(app.password)
     page.keyboard.press("Enter")
     page.wait_for_url("**/playground")
-    page.get_by_role("link", name="Sign out").click()
+    page.get_by_role("button", name="Sign out").click()
     page.wait_for_url("**/login")
     page.goto(app.url + "/settings")
     assert page.url.endswith("/login")

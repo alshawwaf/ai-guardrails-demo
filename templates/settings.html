@@ -115,7 +115,7 @@
     </div>
   </section>
 
-  <form class="split settings-form" method="POST" action="{{ url_for('settings') }}" autocomplete="off"{% if errors %} data-refused{% endif %}>
+  <form class="split settings-form" method="POST" action="{{ url_for('settings.form') }}" autocomplete="off"{% if errors %} data-refused{% endif %}>
     <div class="tabs tabs--vertical settings-tabs" role="tablist" aria-label="Services" aria-orientation="vertical">
       {% for group, services in groups %}
       <span class="settings-tabs__group" role="presentation">{{ group }}</span>
@@ -181,8 +181,8 @@
   </form>
 
   <p class="help">
-    Choose the default model on the <a href="{{ url_for('playground') }}">Playground</a>.
-    Download the LLM Guard models on the <a href="{{ url_for('benchmarking') }}">Benchmark</a> page.
+    Choose the default model on the <a href="{{ url_for('pages.playground') }}">Playground</a>.
+    Download the LLM Guard models on the <a href="{{ url_for('pages.benchmarking') }}">Benchmark</a> page.
   </p>
 </div>
 {% endblock %}

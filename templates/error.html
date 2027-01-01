@@ -18,9 +18,9 @@
   <h1>{{ title }}</h1>
   <p>{{ text }}</p>
   {% if current_user.is_authenticated %}
-  <a class="btn btn--primary" href="{{ url_for('playground') }}">Go to the Playground</a>
+  <a class="btn btn--primary" href="{{ url_for('pages.playground') }}">Go to the Playground</a>
   {% else %}
-  <a class="btn btn--primary" href="{{ url_for('login') }}">Go to the sign-in page</a>
+  <a class="btn btn--primary" href="{{ url_for('auth.login') }}">Go to the sign-in page</a>
   {% endif %}
   <p class="small">Error {{ code }}</p>
 </section>
