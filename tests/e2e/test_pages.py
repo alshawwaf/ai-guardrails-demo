@@ -14,7 +14,8 @@ PAGES = {
     "apidocs": "/apidocs/",
 }
 # Built on the components. The others still use static/css/legacy.
-REBUILT = {"login": "/login", "settings": "/settings", "apidocs": "/apidocs/", "error": "/no-such-page"}
+REBUILT = {"login": "/login", "settings": "/settings", "apidocs": "/apidocs/", "error": "/no-such-page",
+           "gateway": "/gateway/"}
 
 
 def fits(page):
@@ -60,7 +61,7 @@ def test_a_page_that_cannot_load_says_so(open_page):
     page.wait_for_selector("text=This page did not start")
 
 
-@pytest.mark.parametrize("path, bar", [("/", "#batch-progress-bar"), ("/gateway/preflight", "[data-gw=pf-bar]")])
+@pytest.mark.parametrize("path, bar", [("/", "#batch-progress-bar")])
 def test_a_progress_bar_starts_empty(open_page, path, bar):
     page = open_page(path)
     assert page.eval_on_selector(bar, "bar => getComputedStyle(bar).width") == "0px"
