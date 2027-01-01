@@ -269,6 +269,7 @@ Next:
        docker ps --filter label=com.aiguardrails.service=redis --filter label=com.aiguardrails.demo=true
        docker ps --filter label=com.aiguardrails.service=redis-ui
      and remove them with: docker rm -f NAME
-If you go back to the previous version, it starts with an empty database: it does
-not read the volumes. The data stays in them for the next deploy of the new version.
+The previous version does not read the volumes, and it needs its own image. Before you
+go back to it, read docs/MOVE_DATA.md. The data stays in the volumes for the
+next deploy of the new version.
 TEXT

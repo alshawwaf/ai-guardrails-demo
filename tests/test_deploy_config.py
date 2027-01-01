@@ -39,6 +39,7 @@ COMPOSE_ONLY = {"APP_TAG", "VOLUME_PREFIX", "REDIS_PASSWORD", "COMPOSE_FILE"}
 # The template shows another value than the code, on purpose.
 DIFFERENT_DEFAULT = {
     "OLLAMA_API_URL": "the template shows the default inside a container",
+    "OLLAMA_TIMEOUT": "the template shows the default of Docker Compose",
     "HF_HOME": "the code names the folder in the container",
 }
 
@@ -135,8 +136,16 @@ def test_compose_uses_the_defaults_of_the_template():
     found = {name: match.group(1) for name, match in defaults.items() if match and name != "TRUSTED_PROXY_HOPS"}
     # An older .env may hold these with no value, and the app would then use the empty text.
     assert {"OPENAI_API_URL", "AZURE_OPENAI_DEPLOYMENT", "OLLAMA_MODEL", "DEFAULT_LLM_PROVIDER",
-            "DEFAULT_LLM_MODEL"} <= set(found)
+            "DEFAULT_LLM_MODEL", "OLLAMA_TIMEOUT"} <= set(found)
     assert {name: template[name][0] for name in found} == found
+
+
+def test_every_compose_file_waits_equally_long_for_ollama():
+    import yaml
+
+    waits = {yaml.safe_load(read(name))["services"]["web"]["environment"]["OLLAMA_TIMEOUT"]
+             for name in ("docker-compose.yml", "docker-compose.dev.yml")}
+    assert waits == {"${OLLAMA_TIMEOUT:-300}"}
 
 
 def test_active_lines_of_the_template_hold_no_secret_and_break_nothing():

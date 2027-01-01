@@ -287,13 +287,13 @@ if [ -n "$PAYLOAD_LINE" ]; then
       ok "stopped the running web console; it starts again at the end"
     fi
     # Earlier versions ran the container as root: hand its files to this user once.
-    for data in instance logs models_cache; do
+    for data in instance logs models_cache backups; do
       if [ -n "$(find "$DIR/$data" ! -user "$(id -u)" -print -quit 2>/dev/null)" ]; then
         $SUDO chown -R "$(id -u):$(id -g)" "$DIR/$data"
       fi
     done
     # keep this host's settings, data and CA files; replace the code
-    for keep in .env instance logs; do if [ -e "$DIR/$keep" ]; then cp -a "$DIR/$keep" "$SRC/"; fi; done
+    for keep in .env instance logs backups; do if [ -e "$DIR/$keep" ]; then cp -a "$DIR/$keep" "$SRC/"; fi; done
     for crt in "$DIR"/certs/*.crt; do if [ -f "$crt" ]; then cp -a "$crt" "$SRC/certs/"; fi; done
     mv "$DIR" "$BAK"
     ok "updated (previous copy kept in $BAK)"

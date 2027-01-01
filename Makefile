@@ -12,6 +12,8 @@ BACKUP = $(LOCAL) exec -T backup
 PYTHON ?= python3
 # The port to check: from the command line, else from .env, else 9000.
 APP_PORT ?= $(or $(shell sed -n 's/^APP_PORT=\([0-9][0-9]*\).*/\1/p' .env 2>/dev/null | tail -n 1),9000)
+# The port of nginx in "make prod".
+NGINX_PORT ?= 80
 ARGS ?=
 
 .DEFAULT_GOAL := help
@@ -40,9 +42,11 @@ down: ## Stop and remove the containers; the data stays
 logs: ## Follow the app's log
 	$(LOCAL) logs -f web
 
-health: ## Ask the app whether it is up
-	@curl -fsS "http://localhost:$(APP_PORT)/health" || { echo "The app does not answer on port $(APP_PORT)." >&2; exit 1; }
-	@echo
+health: ## Ask the app whether it is up: on its own port, then behind nginx
+	@for port in $(APP_PORT) $(NGINX_PORT); do \
+	  answer="$$(curl -fsS --max-time 10 "http://localhost:$$port/health" 2>/dev/null)" || continue; \
+	  case "$$answer" in *'"healthy"'*) echo "The app is up on port $$port: $$answer"; exit 0 ;; esac; \
+	done; echo "The app does not answer on port $(APP_PORT) or $(NGINX_PORT)." >&2; exit 1
 
 shell: ## Open a shell in the app's container
 	$(LOCAL) exec web bash

@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 436" role="img" aria-labelledby="title desc" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+  <title id="title">The life of one run</title>
+  <desc id="desc">A request goes through the inbound scan, the model and the outbound scan to the delivered reply. Each step can end the run. Every ending gets one verdict, one trace and one entry in Logs.</desc>
+  <style>
+    .card{fill:#fbf9fb;stroke:#e1d9e0}.group{fill:#f3eef2;stroke:#d9cfd7}.box{fill:#fff;stroke:#8a7a84}
+    .main{stroke:#b70d4e;stroke-width:2}.t{fill:#24121f;font-weight:600;font-size:17px}.s{fill:#5e4e58;font-size:14.5px}
+    .m{fill:#5e4e58;font-size:13.5px;font-family:ui-monospace,Consolas,Menlo,monospace}.h{fill:#5e4e58;font-size:14.5px;font-weight:600}
+    .l{stroke:#6f5f69;stroke-width:1.75;fill:none}.a{fill:#6f5f69}.dash{stroke-dasharray:5 4}
+    .bad{fill:#fdeceb;stroke:#b3261e}.warn{fill:#fdf1de;stroke:#8a4f00}.ok{fill:#e5f5ec;stroke:#0a7038}
+    .badt{fill:#8f1d17}.warnt{fill:#744200}.okt{fill:#085c2e}.badt,.warnt,.okt{font-size:14.5px;font-weight:600}
+    @media (prefers-color-scheme:dark){
+    .card{fill:#141015;stroke:#352c38}.group{fill:#1b161c;stroke:#40364a}.box{fill:#262028;stroke:#766c7b}
+    .main{stroke:#ff6b9d}.t{fill:#f7f4f8}.s,.m,.h{fill:#c9c1ce}.l{stroke:#a79dad}.a{fill:#a79dad}
+    .bad{fill:#3a1a18;stroke:#ff7a66}.warn{fill:#38270f;stroke:#ffb84d}.ok{fill:#12311f;stroke:#3ddc84}
+    .badt{fill:#ffb3a7}.warnt{fill:#ffd59a}.okt{fill:#9df0c0}}
+  </style>
+  <rect class="card" x="1" y="1" width="978" height="434" rx="14"/>
+  <rect class="box" x="39" y="30" width="158" height="112" rx="8"/>
+  <text class="t" x="118.0" y="60.0" text-anchor="middle">Request</text>
+  <text class="s" x="118.0" y="81.0" text-anchor="middle">checked, then</text>
+  <text class="s" x="118.0" y="102.0" text-anchor="middle">a RunRequest</text>
+  <text class="m" x="118.0" y="123.0" text-anchor="middle">api/analyze.py</text>
+  <rect class="box main" x="225" y="30" width="158" height="112" rx="8"/>
+  <text class="t" x="304.0" y="60.0" text-anchor="middle">Inbound scan</text>
+  <text class="s" x="304.0" y="81.0" text-anchor="middle">AI Guardrails reads</text>
+  <text class="s" x="304.0" y="102.0" text-anchor="middle">the input</text>
+  <text class="m" x="304.0" y="123.0" text-anchor="middle">guard_client.py</text>
+  <path class="l" d="M197 86 L216 86"/>
+  <path class="a" d="M225 86 L216 81 L216 91Z"/>
+  <rect class="box" x="411" y="30" width="158" height="112" rx="8"/>
+  <text class="t" x="490.0" y="60.0" text-anchor="middle">Model</text>
+  <text class="s" x="490.0" y="81.0" text-anchor="middle">the provider</text>
+  <text class="s" x="490.0" y="102.0" text-anchor="middle">answers</text>
+  <text class="m" x="490.0" y="123.0" text-anchor="middle">providers/</text>
+  <path class="l" d="M383 86 L402 86"/>
+  <path class="a" d="M411 86 L402 81 L402 91Z"/>
+  <rect class="box main" x="597" y="30" width="158" height="112" rx="8"/>
+  <text class="t" x="676.0" y="60.0" text-anchor="middle">Outbound scan</text>
+  <text class="s" x="676.0" y="81.0" text-anchor="middle">AI Guardrails reads</text>
+  <text class="s" x="676.0" y="102.0" text-anchor="middle">the reply</text>
+  <text class="m" x="676.0" y="123.0" text-anchor="middle">guard_client.py</text>
+  <path class="l" d="M569 86 L588 86"/>
+  <path class="a" d="M597 86 L588 81 L588 91Z"/>
+  <rect class="box" x="783" y="30" width="158" height="112" rx="8"/>
+  <text class="t" x="862.0" y="60.0" text-anchor="middle">Delivered</text>
+  <text class="s" x="862.0" y="81.0" text-anchor="middle">what the user</text>
+  <text class="s" x="862.0" y="102.0" text-anchor="middle">receives</text>
+  <text class="m" x="862.0" y="123.0" text-anchor="middle">trace.py</text>
+  <path class="l" d="M755 86 L774 86"/>
+  <path class="a" d="M783 86 L774 81 L774 91Z"/>
+  <path class="l" d="M304.0 142 L304.0 173"/>
+  <path class="a" d="M304.0 182 L299.0 173 L309.0 173Z"/>
+  <rect class="bad" x="225" y="182" width="158" height="58" rx="8"/>
+  <text class="badt" x="304.0" y="206.5" text-anchor="middle">Blocked, or</text>
+  <text class="badt" x="304.0" y="225.5" text-anchor="middle">the scan failed</text>
+  <path class="l" d="M304.0 240 L304.0 270"/>
+  <path class="l" d="M490.0 142 L490.0 173"/>
+  <path class="a" d="M490.0 182 L485.0 173 L495.0 173Z"/>
+  <rect class="warn" x="411" y="182" width="158" height="58" rx="8"/>
+  <text class="warnt" x="490.0" y="206.5" text-anchor="middle">No usable</text>
+  <text class="warnt" x="490.0" y="225.5" text-anchor="middle">answer</text>
+  <path class="l" d="M490.0 240 L490.0 270"/>
+  <path class="l" d="M676.0 142 L676.0 173"/>
+  <path class="a" d="M676.0 182 L671.0 173 L681.0 173Z"/>
+  <rect class="bad" x="597" y="182" width="158" height="58" rx="8"/>
+  <text class="badt" x="676.0" y="206.5" text-anchor="middle">Blocked, or</text>
+  <text class="badt" x="676.0" y="225.5" text-anchor="middle">the scan failed</text>
+  <path class="l" d="M676.0 240 L676.0 270"/>
+  <path class="l" d="M862.0 142 L862.0 173"/>
+  <path class="a" d="M862.0 182 L857.0 173 L867.0 173Z"/>
+  <rect class="ok" x="783" y="182" width="158" height="58" rx="8"/>
+  <text class="okt" x="862.0" y="206.5" text-anchor="middle">The run reached</text>
+  <text class="okt" x="862.0" y="225.5" text-anchor="middle">its end</text>
+  <path class="l" d="M862.0 240 L862.0 270"/>
+  <path class="l" d="M862.0 270 L180.0 270 L180.0 297"/>
+  <path class="a" d="M180.0 306 L175.0 297 L185.0 297Z"/>
+  <rect class="box" x="39.0" y="306" width="282.0" height="96" rx="8"/>
+  <text class="t" x="180.0" y="338.5" text-anchor="middle">One verdict</text>
+  <text class="s" x="180.0" y="359.5" text-anchor="middle">worked out once, on the server</text>
+  <text class="m" x="180.0" y="380.5" text-anchor="middle">verdicts.py</text>
+  <rect class="box" x="349.0" y="306" width="282.0" height="96" rx="8"/>
+  <text class="t" x="490.0" y="338.5" text-anchor="middle">One trace</text>
+  <text class="s" x="490.0" y="359.5" text-anchor="middle">every stage, request and answer</text>
+  <text class="m" x="490.0" y="380.5" text-anchor="middle">trace.py</text>
+  <path class="l" d="M321.0 354 L340.0 354"/>
+  <path class="a" d="M349.0 354 L340.0 349 L340.0 359Z"/>
+  <rect class="box" x="659.0" y="306" width="282.0" height="96" rx="8"/>
+  <text class="t" x="800.0" y="338.5" text-anchor="middle">One entry</text>
+  <text class="s" x="800.0" y="359.5" text-anchor="middle">Logs, Dashboard and exports</text>
+  <text class="m" x="800.0" y="380.5" text-anchor="middle">runs/store.py</text>
+  <path class="l" d="M631.0 354 L650.0 354"/>
+  <path class="a" d="M659.0 354 L650.0 349 L650.0 359Z"/>
+</svg>

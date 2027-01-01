@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 440" role="img" aria-labelledby="title desc" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+  <title id="title">Gateway Mode: who talks to whom</title>
+  <desc id="desc">The demo computer sends a prompt through the Check Point gateway to the AI provider. The gateway decrypts it, asks AI Guardrails for a verdict, and lets it through or blocks it. The demo computer also sends approved changes to the management server, which installs the policy on the gateway and receives its logs.</desc>
+  <style>
+    .card{fill:#fbf9fb;stroke:#e1d9e0}.group{fill:#f3eef2;stroke:#d9cfd7}.box{fill:#fff;stroke:#8a7a84}
+    .main{stroke:#b70d4e;stroke-width:2}.t{fill:#24121f;font-weight:600;font-size:17px}.s{fill:#5e4e58;font-size:14.5px}
+    .m{fill:#5e4e58;font-size:13.5px;font-family:ui-monospace,Consolas,Menlo,monospace}.h{fill:#5e4e58;font-size:14.5px;font-weight:600}
+    .l{stroke:#6f5f69;stroke-width:1.75;fill:none}.a{fill:#6f5f69}.dash{stroke-dasharray:5 4}
+    .bad{fill:#fdeceb;stroke:#b3261e}.warn{fill:#fdf1de;stroke:#8a4f00}.ok{fill:#e5f5ec;stroke:#0a7038}
+    .badt{fill:#8f1d17}.warnt{fill:#744200}.okt{fill:#085c2e}.badt,.warnt,.okt{font-size:14.5px;font-weight:600}
+    @media (prefers-color-scheme:dark){
+    .card{fill:#141015;stroke:#352c38}.group{fill:#1b161c;stroke:#40364a}.box{fill:#262028;stroke:#766c7b}
+    .main{stroke:#ff6b9d}.t{fill:#f7f4f8}.s,.m,.h{fill:#c9c1ce}.l{stroke:#a79dad}.a{fill:#a79dad}
+    .bad{fill:#3a1a18;stroke:#ff7a66}.warn{fill:#38270f;stroke:#ffb84d}.ok{fill:#12311f;stroke:#3ddc84}
+    .badt{fill:#ffb3a7}.warnt{fill:#ffd59a}.okt{fill:#9df0c0}}
+  </style>
+  <rect class="card" x="1" y="1" width="978" height="438" rx="14"/>
+  <rect class="box" x="365" y="30" width="250" height="72" rx="8"/>
+  <text class="t" x="490.0" y="61.0" text-anchor="middle">AI Guardrails</text>
+  <text class="s" x="490.0" y="82.0" text-anchor="middle">the policy of your project</text>
+  <rect class="box" x="39" y="168" width="210" height="104" rx="8"/>
+  <text class="t" x="144.0" y="204.5" text-anchor="middle">Demo computer</text>
+  <text class="s" x="144.0" y="225.5" text-anchor="middle">this app, or the</text>
+  <text class="s" x="144.0" y="246.5" text-anchor="middle">aiguard command line</text>
+  <rect class="box main" x="365" y="160" width="250" height="120" rx="8"/>
+  <text class="t" x="490.0" y="204.5" text-anchor="middle">Check Point gateway</text>
+  <text class="s" x="490.0" y="225.5" text-anchor="middle">HTTPS Inspection decrypts,</text>
+  <text class="s" x="490.0" y="246.5" text-anchor="middle">AI Agent Security decides</text>
+  <rect class="box" x="731" y="168" width="210" height="104" rx="8"/>
+  <text class="t" x="836.0" y="204.5" text-anchor="middle">AI provider</text>
+  <text class="s" x="836.0" y="225.5" text-anchor="middle">OpenAI, Anthropic,</text>
+  <text class="s" x="836.0" y="246.5" text-anchor="middle">Gemini, and more</text>
+  <rect class="box" x="365" y="338" width="250" height="72" rx="8"/>
+  <text class="t" x="490.0" y="369.0" text-anchor="middle">Management server</text>
+  <text class="s" x="490.0" y="390.0" text-anchor="middle">policy and logs</text>
+  <path class="l" d="M249 220 L356 220"/>
+  <path class="a" d="M365 220 L356 215 L356 225Z"/>
+  <text class="s" x="303" y="208" text-anchor="middle">prompt</text>
+  <path class="l" d="M615 200 L722 200"/>
+  <path class="a" d="M731 200 L722 195 L722 205Z"/>
+  <text class="s" x="669" y="188" text-anchor="middle">allowed</text>
+  <path class="l" d="M460 160 L460 111"/>
+  <path class="a" d="M460 102 L465 111 L455 111Z"/>
+  <text class="s" x="450" y="136" text-anchor="end">asks</text>
+  <path class="l" d="M520 102 L520 151"/>
+  <path class="a" d="M520 160 L515 151 L525 151Z"/>
+  <text class="s" x="530" y="136" text-anchor="start">verdict</text>
+  <path class="l" d="M460 338 L460 289"/>
+  <path class="a" d="M460 280 L465 289 L455 289Z"/>
+  <text class="s" x="450" y="314" text-anchor="end">policy</text>
+  <path class="l" d="M520 280 L520 329"/>
+  <path class="a" d="M520 338 L515 329 L525 329Z"/>
+  <text class="s" x="530" y="314" text-anchor="start">logs</text>
+  <path class="l" d="M144 272 L144 374 L356 374"/>
+  <path class="a" d="M365 374 L356 369 L356 379Z"/>
+  <text class="s" x="254" y="362" text-anchor="middle">changes you approve</text>
+  <path class="l" d="M615 244 L673 244 L673 374 L722 374"/>
+  <path class="a" d="M731 374 L722 369 L722 379Z"/>
+  <rect class="bad" x="731" y="338" width="210" height="72" rx="8"/>
+  <text class="badt" x="836.0" y="369.5" text-anchor="middle">Blocked:</text>
+  <text class="badt" x="836.0" y="388.5" text-anchor="middle">never reaches the provider</text>
+</svg>

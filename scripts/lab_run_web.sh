@@ -9,9 +9,11 @@
 # (default 9000) and the gateway sees this host's own IP, so the demo rule's
 # scope and the log matching use the right address without AIGUARD_LOCAL_IP.
 # Settings come from .env (cp .env.example .env). Data stays on this host in
-# ./instance (database, generated keys), ./logs (app log, aiguard run logs) and
-# ./models_cache (downloaded models). The container runs as the user who starts
-# this script, so those files belong to that user. Gateway Mode is always on here.
+# ./instance (database, generated keys), ./logs (app log, aiguard run logs),
+# ./models_cache (downloaded models) and ./backups (scripts/backup.py). The
+# container runs as the user who starts this script, so those files belong to that
+# user. Gateway Mode is always on here. To back up:
+#   docker exec aiguard-web python scripts/backup.py
 case "$(head -c 4096 -- "$0" 2>/dev/null || true)" in *$'\r'*) printf '%s\n' "This file has Windows (CRLF) line endings. Fix: sed -i 's/\r\$//' \"$0\"" >&2; exit 2 ;; esac # CRLF guard: this line ends in a comment so it still parses with CRLF
 set -euo pipefail
 
@@ -74,13 +76,14 @@ OLLAMA_ARGS=()
 if ! grep -qE '^OLLAMA_API_URL=.+' .env; then OLLAMA_ARGS=(-e "OLLAMA_API_URL=http://${OLLAMA_HOST}:11434"); fi
 
 mkdir -p instance logs models_cache
+(umask 077; mkdir -p backups)   # a backup holds the keys
 if remove_container; then echo "Stopped the previous $NAME."; fi
 # Earlier versions ran as root and left files here that only root can read.
 ME="$(id -u):$(id -g)"
-if [ -n "$(find instance logs models_cache ! -user "$(id -u)" -print -quit 2>/dev/null)" ]; then
-  echo "Handing the files in instance/, logs/ and models_cache/ to $(id -un)..."
+if [ -n "$(find instance logs models_cache backups ! -user "$(id -u)" -print -quit 2>/dev/null)" ]; then
+  echo "Handing the files in instance/, logs/, models_cache/ and backups/ to $(id -un)..."
   $SUDO docker run --rm --network none --user 0:0 -v "$PWD:/kit" --entrypoint chown "$IMAGE" \
-    -R "$ME" /kit/instance /kit/logs /kit/models_cache
+    -R "$ME" /kit/instance /kit/logs /kit/models_cache /kit/backups
 fi
 # Another program (for example an older copy of this app) on the same port would
 # make the new container fail to start, and its /health would look like ours.
@@ -98,10 +101,11 @@ $SUDO docker run -d --name "$NAME" --restart unless-stopped --init --stop-timeou
   --user "$ME" "${NET_ARGS[@]}" --env-file .env \
   -e APP_PORT="$PORT" -e HOME=/tmp -e GATEWAY_MODE_ENABLED=true \
   -e INSTANCE_DIR=/app/instance -e LOGS_DIR=/app/logs -e HF_HOME=/app/models_cache \
-  -e AIGUARD_HOME=/app/logs/aiguard ${OLLAMA_ARGS[@]+"${OLLAMA_ARGS[@]}"} \
+  -e BACKUP_DIR=/app/backups -e AIGUARD_HOME=/app/logs/aiguard ${OLLAMA_ARGS[@]+"${OLLAMA_ARGS[@]}"} \
   -v "$PWD/instance:/app/instance" \
   -v "$PWD/logs:/app/logs" \
   -v "$PWD/models_cache:/app/models_cache" \
+  -v "$PWD/backups:/app/backups" \
   "$IMAGE" >/dev/null
 
 echo "Started $NAME. Waiting for the app..."
