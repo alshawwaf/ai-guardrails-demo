@@ -59,8 +59,9 @@ sign in and look at the last line of the security log. It should show the addres
 docker compose exec web tail -n 1 logs/security.log
 ```
 
-With a Cloudflare tunnel and 0 trusted proxies it shows an address of Docker or of the tunnel. That is expected, and visitors
-still do not share one sign-in limit.
+With a Cloudflare tunnel and 0 trusted proxies it shows an address of Docker or of the tunnel. That is expected. Each
+visitor still has a limit of 10 wrong passwords a minute, but all of them share a second limit of 100 a minute. A browser that
+signed in before is not affected, so sign in once on the demo laptop beforehand.
 
 ### nginx from this repository
 

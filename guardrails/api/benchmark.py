@@ -265,7 +265,8 @@ def get_benchmark(job_id):
       200:
         description: >
           state (running, done, cancelled, stopped with a problem, or incomplete after a restart),
-          progress, vendors, items and summary. problem says why it stopped. results of an item has a row per vendor id with state (pending,
+          progress, vendors, items and summary. problem says why it stopped.
+          results of an item has a row per vendor id with state (pending,
           running, detected, passed, not_covered, failed or not_run), outcome, ms and checks.
           Each check has its evidence in the scale of its vendor. something_else is true when a
           vendor detected nothing of the kind the input is about, but something else. A running row
