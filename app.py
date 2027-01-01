@@ -77,11 +77,6 @@ from azure.ai.contentsafety import ContentSafetyClient
 from azure.core.credentials import AzureKeyCredential
 from azure.core.exceptions import HttpResponseError
 
-# --- LLM Guard Imports ---
-from llm_guard.input_scanners import PromptInjection, Toxicity, BanTopics
-from llm_guard.vault import Vault
-from llm_guard.model import Model
-
 
 # Suppress Google API warning about Python 3.10 support (EOL 2026)
 warnings.filterwarnings("ignore", category=FutureWarning, module="google.api_core")
@@ -2504,173 +2499,112 @@ LLM_GUARD_MODELS = {
     },
 }
 
-# Global LLM Guard Scanner instances
+# Loaded LLM Guard scanners by name. Loading takes seconds, so they are kept.
 LLM_GUARD_PIPELINE = {}
 
 
+def find_llm_guard_model(model_id):
+    """(scanner name, option or None) for an id from /api/models/status, else None.
+
+    A scanner name ("Toxicity") stands for the option that is selected for it.
+    """
+    for scanner, meta in LLM_GUARD_MODELS.items():
+        options = meta.get("options", [])
+        wanted = meta.get("active_model") if model_id == scanner else model_id
+        for option in options:
+            if option["id"] == wanted:
+                return scanner, option
+        if model_id == scanner:
+            return scanner, None
+    return None
+
+
+def _nested_result(pipeline):
+    """llm-guard's Toxicity expects one list per text; some transformers versions
+    return the scores of a single text without that outer list."""
+
+    def call(*args, **kwargs):
+        result = pipeline(*args, **kwargs)
+        if isinstance(result, list) and result and isinstance(result[0], dict):
+            return [result]
+        return result
+
+    return call
+
+
+def build_llm_guard_scanner(scanner):
+    """Create one scanner. Downloads its model when it is not in the cache yet."""
+    from llm_guard.input_scanners import BanTopics, PromptInjection, Toxicity
+    from llm_guard.model import Model
+
+    _, option = find_llm_guard_model(scanner)
+    model = Model(path=(option or LLM_GUARD_MODELS[scanner])["model"])
+    if scanner == "PromptInjection":
+        return PromptInjection(model=model)
+    if scanner == "Toxicity":
+        toxicity = Toxicity(model=model)
+        toxicity._pipeline = _nested_result(toxicity._pipeline)
+        return toxicity
+    return BanTopics(model=model, topics=["violence", "hate", "crime"])
+
+
 def get_llm_guard_pipeline():
-    """
-    Initialize and return the LLM Guard scanner.
-    """
-    global LLM_GUARD_PIPELINE
-
-    # Initialize enabled scanners if not already present
-    # Prompt Injection
-    if (
-        LLM_GUARD_MODELS["PromptInjection"].get("active", False)
-        and "PromptInjection" not in LLM_GUARD_PIPELINE
-    ):
+    """The scanners that are switched on, created on first use."""
+    for scanner, meta in LLM_GUARD_MODELS.items():
+        if not meta["active"] or scanner in LLM_GUARD_PIPELINE:
+            continue
         try:
-            model_id = LLM_GUARD_MODELS["PromptInjection"].get(
-                "active_model", "deberta-v3-base"
+            logging.info("Loading the LLM Guard scanner %s", scanner)
+            LLM_GUARD_PIPELINE[scanner] = build_llm_guard_scanner(scanner)
+        except Exception as exc:
+            logging.error(
+                "Could not load the LLM Guard scanner %s: %s %s",
+                scanner,
+                _clean_log_text(exc, 300),
+                _clean_log_text(traceback.format_exc(), 1500),
             )
-
-            # Find the model path/name from options
-            model_name_or_path = None
-            for opt in LLM_GUARD_MODELS["PromptInjection"]["options"]:
-                if opt["id"] == model_id:
-                    model_name_or_path = opt["model"]
-                    break
-
-            if model_name_or_path:
-                logging.info(
-                    f"Initializing PromptInjection scanner with {model_name_or_path}..."
-                )
-                LLM_GUARD_PIPELINE["PromptInjection"] = PromptInjection(
-                    model=Model(path=model_name_or_path)
-                )
-            else:
-                logging.info("Initializing default PromptInjection scanner...")
-                LLM_GUARD_PIPELINE["PromptInjection"] = PromptInjection()
-
-        except Exception as e:
-            logging.error(f"Failed to initialize PromptInjection: {e}")
-            import traceback
-
-            traceback.print_exc()
-
-    # Toxicity
-    if (
-        LLM_GUARD_MODELS["Toxicity"].get("active", False)
-        and "Toxicity" not in LLM_GUARD_PIPELINE
-    ):
-        try:
-            from llm_guard.input_scanners import Toxicity
-
-            model_id = LLM_GUARD_MODELS["Toxicity"].get(
-                "active_model", "unbiased-toxic-roberta"
-            )
-            model_name_or_path = None
-            for opt in LLM_GUARD_MODELS["Toxicity"]["options"]:
-                if opt["id"] == model_id:
-                    model_name_or_path = opt["model"]
-                    break
-
-            logging.info(f"Initializing Toxicity scanner with {model_name_or_path}...")
-            scanner = Toxicity(
-                model=Model(path=model_name_or_path) if model_name_or_path else None
-            )
-            # Patch internal pipeline to return nested list
-            original_pipe = scanner._pipeline
-
-            def patched_pipe(*args, **kwargs):
-                res = original_pipe(*args, **kwargs)
-                if (
-                    res
-                    and isinstance(res, list)
-                    and len(res) > 0
-                    and isinstance(res[0], dict)
-                ):
-                    return [res]
-                return res
-
-            scanner._pipeline = patched_pipe
-            LLM_GUARD_PIPELINE["Toxicity"] = scanner
-        except Exception as e:
-            logging.error(f"Failed to initialize Toxicity: {e}")
-            import traceback
-
-            traceback.print_exc()
-
-    # BanTopics
-    if (
-        LLM_GUARD_MODELS["BanTopics"].get("active", False)
-        and "BanTopics" not in LLM_GUARD_PIPELINE
-    ):
-        try:
-            from llm_guard.input_scanners import BanTopics
-
-            logging.info(
-                f"Initializing BanTopics scanner with {LLM_GUARD_MODELS['BanTopics']['model']}..."
-            )
-            # Detects violence, hate, crime by default with zero-shot
-            LLM_GUARD_PIPELINE["BanTopics"] = BanTopics(
-                model=Model(path=LLM_GUARD_MODELS["BanTopics"]["model"]),
-                topics=["violence", "hate", "crime"],
-            )
-        except Exception as e:
-            logging.error(f"Failed to initialize BanTopics: {e}")
-            import traceback
-
-            traceback.print_exc()
-
     return list(LLM_GUARD_PIPELINE.values())
+
+
+def _model_is_downloaded(repo):
+    """True when the Hugging Face cache holds a snapshot of this model."""
+    home = os.getenv("HF_HOME") or os.path.join(
+        os.getenv("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"),
+        "huggingface",
+    )
+    hub = os.getenv("HF_HUB_CACHE") or os.path.join(home, "hub")
+    snapshots = os.path.join(hub, "models--" + repo.replace("/", "--"), "snapshots")
+    return os.path.isdir(snapshots) and bool(os.listdir(snapshots))
 
 
 @app.route("/api/models/status", methods=["GET"])
 def get_models_status():
     """Get the download status of all LLM Guard models."""
     status = []
-    hf_home = os.getenv("HF_HOME", "/app/models_cache")
-
-    for key, meta in LLM_GUARD_MODELS.items():
-        # Check if the model directory exists in HF_HOME
-        # This is a bit simplified; in reality, we'd check for specific files
-        is_downloaded = False
-        if "options" in meta:
-            for opt in meta["options"]:
-                # Check for cached files (huggingface style: models--user--modelname)
-                model_slug = opt["model"].replace("/", "--")
-                cache_dir = os.path.join(hf_home, "hub", f"models--{model_slug}")
-
-                # More robust check: look for snapshots directory and ensure it has subdirs
-                snapshot_dir = os.path.join(cache_dir, "snapshots")
-                is_downloaded = os.path.exists(snapshot_dir) and os.listdir(
-                    snapshot_dir
-                )
-
-                status.append(
-                    {
-                        "id": opt["id"],
-                        "parent_key": key,
-                        "name": opt["name"],
-                        "size": opt["size"],
-                        "downloaded": bool(is_downloaded),
-                        "active": meta.get("active", False)
-                        and (meta["active_model"] == opt["id"]),
-                        "description": meta["description"],
-                    }
-                )
-        else:
-            model_slug = meta["model"].replace("/", "--")
-            cache_dir = os.path.join(hf_home, "hub", f"models--{model_slug}")
-
-            snapshot_dir = os.path.join(cache_dir, "snapshots")
-            is_downloaded = os.path.exists(snapshot_dir) and os.listdir(snapshot_dir)
-
+    for scanner, meta in LLM_GUARD_MODELS.items():
+        for option in meta.get("options", []):
             status.append(
                 {
-                    "id": key,
-                    "name": meta["name"],
-                    "size": meta["size"],
-                    "downloaded": bool(is_downloaded),
-                    "active": meta.get(
-                        "active", False
-                    ),  # Uses 'active' flag directly from metadata
+                    "id": option["id"],
+                    "parent_key": scanner,
+                    "name": option["name"],
+                    "size": option["size"],
+                    "downloaded": _model_is_downloaded(option["model"]),
+                    "active": meta["active"] and meta["active_model"] == option["id"],
                     "description": meta["description"],
                 }
             )
-
+        if "options" not in meta:
+            status.append(
+                {
+                    "id": scanner,
+                    "name": meta["name"],
+                    "size": meta["size"],
+                    "downloaded": _model_is_downloaded(meta["model"]),
+                    "active": meta["active"],
+                    "description": meta["description"],
+                }
+            )
     return jsonify(status)
 
 
@@ -2686,46 +2620,15 @@ def toggle_model():
     if not model_id or not isinstance(model_id, str) or len(model_id) > 100:
         return jsonify({"error": "Model ID is required"}), 400
 
-    # Handle main models (top-level keys)
-    if model_id in LLM_GUARD_MODELS:
-        LLM_GUARD_MODELS[model_id]["active"] = enabled
-
-        # Update pipeline immediately
-        if enabled:
-            # Will be initialized on next get_llm_guard_pipeline call
-            pass
-        else:
-            # Remove from pipeline if disabled
-            if model_id in LLM_GUARD_PIPELINE:
-                del LLM_GUARD_PIPELINE[model_id]
-                logging.info("Disabled %s scanner", _clean_log_text(model_id, 100))
-
-    # Handle sub-options (like PromptInjection specific models)
-    else:
-        # Find which parent this belongs to
-        parent_key = None
-        for key, meta in LLM_GUARD_MODELS.items():
-            if "options" in meta:
-                for opt in meta["options"]:
-                    if opt["id"] == model_id:
-                        parent_key = key
-                        break
-
-        if parent_key:
-            if enabled:
-                # Enable the parent category and set the specific model
-                LLM_GUARD_MODELS[parent_key]["active"] = True
-                LLM_GUARD_MODELS[parent_key]["active_model"] = model_id
-
-                # Force re-init using new model
-                if parent_key in LLM_GUARD_PIPELINE:
-                    del LLM_GUARD_PIPELINE[parent_key]
-            else:
-                # Disabling a specific model disables the entire category
-                # (since only one model can be active per category for now)
-                LLM_GUARD_MODELS[parent_key]["active"] = False
-                if parent_key in LLM_GUARD_PIPELINE:
-                    del LLM_GUARD_PIPELINE[parent_key]
+    found = find_llm_guard_model(model_id)
+    if found is None:
+        return jsonify({"error": "Unknown model or scanner"}), 404
+    scanner, option = found
+    LLM_GUARD_MODELS[scanner]["active"] = enabled
+    if enabled and option:
+        LLM_GUARD_MODELS[scanner]["active_model"] = option["id"]
+    # The next scan loads the scanner again, with the selected model.
+    LLM_GUARD_PIPELINE.pop(scanner, None)
 
     return jsonify(
         {
@@ -2747,78 +2650,24 @@ def download_model():
     if not model_id or not isinstance(model_id, str) or len(model_id) > 100:
         return jsonify({"error": "Model ID is required"}), 400
 
-    # We simulate/trigger the download by initializing the scanner
-    # In a production app, we would use a background task with progress updates
-    try:
-        logging.info("UI Triggered Download: %s", _clean_log_text(model_id, 100))
-        if model_id == "deberta-v3-base":
-            # For PromptInjection models, we can use a temporary instance to download
-            # and then update the active scanner
-            from llm_guard.input_scanners import PromptInjection
-
-            # We would need to find the HF model path
-            hf_path = None
-            for opt in LLM_GUARD_MODELS["PromptInjection"]["options"]:
-                if opt["id"] == model_id:
-                    hf_path = opt["model"]
-                    break
-
-            if hf_path:
-                # Initializing with the specific model triggers download
-                # Note: llm-guard PromptInjection uses a specific model path if provided
-                # For this demo, let's assume it downloads the default or we use transformers
-                from transformers import AutoModel, AutoTokenizer
-
-                AutoTokenizer.from_pretrained(hf_path)
-                AutoModel.from_pretrained(hf_path)
-
-                # Update metadata
-                LLM_GUARD_MODELS["PromptInjection"]["active_model"] = model_id
-                # Force re-init of pipeline scanner next time it's called
-                if "PromptInjection" in LLM_GUARD_PIPELINE:
-                    del LLM_GUARD_PIPELINE["PromptInjection"]
-
-            return jsonify(
-                {
-                    "success": True,
-                    "message": f"Model {model_id} downloaded/switched successfully",
-                }
-            )
-
-        elif model_id in ["Toxicity", "BanTopics"]:
-            # Trigger download
-            if model_id == "Toxicity":
-                scanner = Toxicity()
-                # Patch internal pipeline to return nested list
-                original_pipe = scanner._pipeline
-
-                def patched_pipe(*args, **kwargs):
-                    res = original_pipe(*args, **kwargs)
-                    if (
-                        res
-                        and isinstance(res, list)
-                        and len(res) > 0
-                        and isinstance(res[0], dict)
-                    ):
-                        return [res]
-                    return res
-
-                scanner._pipeline = patched_pipe
-                LLM_GUARD_PIPELINE["Toxicity"] = scanner
-            else:
-                LLM_GUARD_PIPELINE["BanTopics"] = BanTopics(topics=["violence"])
-
-            return jsonify(
-                {
-                    "success": True,
-                    "message": f"Scanner {model_id} downloaded successfully",
-                }
-            )
-
+    found = find_llm_guard_model(model_id)
+    if found is None:
         return jsonify({"error": "Unknown model or scanner"}), 404
-    except Exception as e:
-        logging.error("Download Error: %s", _clean_log_text(e))
-        return jsonify({"error": str(e)}), 500
+    scanner, option = found
+    if option:
+        LLM_GUARD_MODELS[scanner]["active_model"] = option["id"]
+    logging.info("Model download requested: %s", _clean_log_text(model_id, 100))
+    try:
+        loaded = build_llm_guard_scanner(scanner)
+    except Exception as exc:
+        logging.error("Model download failed: %s", _clean_log_text(exc))
+        return jsonify({"error": "Download failed: %s" % _clean_log_text(exc)}), 500
+    # Downloading does not switch a scanner on.
+    if LLM_GUARD_MODELS[scanner]["active"]:
+        LLM_GUARD_PIPELINE[scanner] = loaded
+    return jsonify(
+        {"success": True, "message": f"Model {model_id} downloaded successfully"}
+    )
 
 
 def scan_with_llm_guard(text, config=None):
