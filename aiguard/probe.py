@@ -561,6 +561,34 @@ _TERMINATED = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
 # --------------------------------------------------------------------------- send_prompt
 
 
+def _check_prompt(prompt: Any, expect: Any) -> None:
+    if expect not in ("block", "allow"):
+        raise AiguardError("expect must be 'block' or 'allow' (got %r)" % (expect,),
+                           code="probe.bad_expect", state="Nothing was sent.")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise AiguardError("The prompt is empty", code="probe.empty_prompt",
+                           fix=["Type a prompt to send"], state="Nothing was sent.")
+    size = len(prompt.encode("utf-8"))
+    if size > MAX_PROMPT_BYTES:
+        raise AiguardError(
+            "The prompt is too long (%d KB)" % (size // 1024),
+            code="probe.prompt_too_long",
+            why="AI Agent Security inspects text prompts up to 512 KB.",
+            fix=["Send a shorter prompt"], state="Nothing was sent.")
+
+
+def _model_name(p: Dict[str, Any], model: Optional[str]) -> str:
+    name = (model or "").strip()
+    if not name and p.get("model_env"):
+        name = os.environ.get(p["model_env"], "").strip()
+    name = name or p["model"]
+    if len(name) > 200 or any(ord(ch) < 0x21 for ch in name):
+        raise AiguardError("Invalid model name", code="probe.bad_model",
+                           fix=["Use the provider's model id, e.g. %s" % p["model"]],
+                           state="Nothing was sent.")
+    return name
+
+
 def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect: str = "block",
                 api_key: Optional[str] = None, model: Optional[str] = None,
                 ca_file: Optional[str] = None, timeout: float = 30,
@@ -575,34 +603,14 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
     """
     name = (provider or "").strip().lower()
     p = _provider(name)
-    if expect not in ("block", "allow"):
-        raise AiguardError("expect must be 'block' or 'allow' (got %r)" % (expect,),
-                           code="probe.bad_expect", state="Nothing was sent.")
-    if not isinstance(prompt, str) or not prompt.strip():
-        raise AiguardError("The prompt is empty", code="probe.empty_prompt",
-                           fix=["Type a prompt to send"], state="Nothing was sent.")
-    size = len(prompt.encode("utf-8"))
-    if size > MAX_PROMPT_BYTES:
-        raise AiguardError(
-            "The prompt is too long (%d KB)" % (size // 1024),
-            code="probe.prompt_too_long",
-            why="AI Agent Security inspects text prompts up to 512 KB.",
-            fix=["Send a shorter prompt"], state="Nothing was sent.")
+    _check_prompt(prompt, expect)
     timeout = _check_timeout(timeout)
-    model_name = (model or "").strip()
-    if not model_name and p.get("model_env"):
-        model_name = os.environ.get(p["model_env"], "").strip()
-    model_name = model_name or p["model"]
-    if len(model_name) > 200 or any(ord(ch) < 0x21 for ch in model_name):
-        raise AiguardError("Invalid model name", code="probe.bad_model",
-                           fix=["Use the provider's model id, e.g. %s" % p["model"]],
-                           state="Nothing was sent.")
+    model_name = _model_name(p, model)
     host, port, path = _target(p, model_name, base_url)
     key, key_source = resolve_key(name, api_key)
     ctx = tlsutil.make_context(ca_file)   # raises TlsTrustError for a bad CA file
 
     pid = str(prompt_id or "custom")
-    rid = "%s-%s-%s" % (pid, name, secrets.token_hex(3))
     url = _url(host, port, path)
     body = json.dumps(p["body"](model_name, prompt)).encode("utf-8")
     headers = {"Content-Type": "application/json", "Accept": "application/json",
@@ -611,114 +619,25 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
 
     sent_at, sent_epoch = _now()
     result = ProbeResult(
-        id=rid, provider=name, host=host, prompt=prompt, expect=expect, verdict="ERROR",
+        id="%s-%s-%s" % (pid, name, secrets.token_hex(3)), provider=name, host=host, prompt=prompt,
+        expect=expect, verdict="ERROR",
         reason="", http_status=None, content_type="", ms=0, inspected=None, issuer="",
         local_ip="", remote_ip="", sent_at=sent_at, snippet="",
         dummy_key=(key_source == "dummy"), evidence="", prompt_id=pid, model=model_name,
         url=url, key_source=key_source, sent_epoch=sent_epoch,
     )
     digest = hashlib.sha256(prompt.encode("utf-8", "backslashreplace")).hexdigest()[:12]
-    _log(log, "info", "send", id=rid, provider=name, url=url, model=model_name,
+    _log(log, "info", "send", id=result.id, provider=name, url=url, model=model_name,
          prompt_id=pid, expect=expect, prompt_len=len(prompt), prompt_sha256=digest,
          prompt_head=_redact.redact(prompt)[:60], key=key_source, timeout=timeout)
 
     t0 = time.perf_counter()
     conn = _ProbeConnection(host, port, context=ctx, timeout=timeout)
     try:
-        # ---- TCP + TLS handshake
-        try:
-            conn.connect()
-        except ssl.SSLCertVerificationError as exc:
-            err = tlsutil.trust_error(exc, host, "provider", port=port, ca_file=ca_file)
-            _log_exception(log, err)
-            result.inspected = err.details.get("inspected")
-            result.verdict, result.reason = "ERROR", err.what
-            result.evidence = "TLS verification failed: %s" % (err.server_said or "")
-            result.error = err.to_dict()
-            return result
-        except (OSError, ssl.SSLError, ValueError) as exc:
-            err = _connect_error(exc, host, port, tcp_ok=conn.tcp_ok, timeout=timeout)
-            _log_exception(log, err)
-            result.verdict, result.reason = "ERROR", err.what
-            result.evidence = "%s: %s" % (type(exc).__name__, exc)
-            result.error = err.to_dict()
-            return result
-        finally:
-            result.local_ip = conn.tcp_local or local_ip_for(host, port) or ""
-            result.remote_ip = conn.tcp_remote or ""
-
-        peer = conn.peer or {}
-        result.local_ip = peer.get("local_ip") or result.local_ip
-        result.remote_ip = peer.get("peer_ip") or result.remote_ip
-        result.issuer = _issuer_text(peer)
-        result.tls = _tls_view(peer)
-        if peer:
-            result.inspected = not tlsutil.is_public_issuer(peer.get("issuer_org"),
-                                                            peer.get("issuer_cn"))
-
-        # ---- request / response (no redirects are followed)
-        try:
-            conn.request("POST", path, body=body, headers=headers)
-            resp = conn.getresponse()
-            result.http_status = resp.status
-            result.content_type = resp.getheader("Content-Type", "") or ""
-            location = resp.getheader("Location")
-            if location:
-                result.location = _redact.redact(location)[:500]
-            raw = resp.read(MAX_READ)
-        except (socket.timeout, TimeoutError):
-            result.verdict = "UNKNOWN"
-            result.evidence = "timeout"
-            if result.http_status is None:
-                result.reason = "no response in %gs; a silent drop is possible" % timeout
-            else:
-                result.reason = ("the reply (HTTP %d) stopped arriving for %gs; a silent drop "
-                                 "is possible" % (result.http_status, timeout))
-            return result
-        except _TERMINATED as exc:
-            _set_terminated(result, type(exc).__name__,
-                            "The connection was closed after the prompt was sent (%s)."
-                            % type(exc).__name__)
-            return result
-        except ssl.SSLError as exc:
-            _set_terminated(result, "TLS alert: %s" % (getattr(exc, "reason", None)
-                                                       or type(exc).__name__),
-                            "The TLS session was aborted after the prompt was sent (%s)."
-                            % _redact.redact(str(exc))[:160])
-            return result
-        except http.client.HTTPException as exc:
-            result.verdict = "UNKNOWN"
-            result.evidence = "malformed HTTP reply (%s)" % type(exc).__name__
-            result.reason = "The reply was not valid HTTP (%s)." % type(exc).__name__
-            return result
-        except OSError as exc:
-            # The handshake succeeded; the network failed while sending or reading (route
-            # lost, VPN down ...). Not a trust problem, and not a block.
-            result.verdict = "ERROR"
-            result.evidence = "%s: %s" % (type(exc).__name__, exc)
-            result.reason = "Sending the prompt failed: %s" % _redact.redact(str(exc))[:200]
-            err = ConnectError(
-                "The connection to %s:%d failed while the prompt was being sent" % (host, port),
-                code="probe.send_failed", server_said="%s: %s" % (type(exc).__name__, exc),
-                why=("The TLS handshake worked, then the network failed before the reply arrived "
-                     "(for example a lost route or a VPN that went down). This is not a block "
-                     "by the gateway."),
-                fix=[Step("Check {host}'s network connection (route, VPN, proxy) to %s" % host),
-                     "Send the prompt again"],
-                state="The prompt may or may not have reached the provider.",
-                details={"host": host, "port": port, "error": "%s: %s" % (type(exc).__name__, exc)})
-            _log_exception(log, err)
-            result.error = err.to_dict()
-            return result
-
-        result.snippet = _snippet(raw)
-        verdict, evidence = classify_http(resp.status, result.content_type, raw,
-                                          location=location)
-        if verdict == "BLOCKED" and result.inspected is False and "usercheck" not in evidence.lower():
-            # It came from the provider's side of an unbroken TLS connection.
-            verdict, evidence = "UNKNOWN", "%s, but %s" % (evidence, _not_inspected(result))
-        result.verdict, result.evidence = verdict, evidence
-        result.reason = _reason(verdict, evidence, result)
+        if _open(conn, result, host, port, ca_file, timeout, log):
+            reply = _exchange(conn, result, path, body, headers, timeout, log)
+            if reply is not None:
+                _judge(result, reply[0], reply[1])
         return result
     finally:
         try:
@@ -726,13 +645,122 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
         except Exception:  # noqa: BLE001
             pass
         result.ms = int((time.perf_counter() - t0) * 1000)
-        _log(log, "info" if result.verdict != "ERROR" else "warn", "result",
-             id=result.id, verdict=result.verdict, expect=result.expect,
-             matched=result.matched, status=result.http_status,
-             content_type=result.content_type, ms=result.ms, evidence=result.evidence,
-             inspected=result.inspected, issuer=result.issuer, local_ip=result.local_ip,
-             remote_ip=result.remote_ip, location=result.location,
-             snippet=result.snippet or None, dummy_key=result.dummy_key)
+        _log_result(log, result)
+
+
+def _open(conn: _ProbeConnection, result: ProbeResult, host: str, port: int,
+          ca_file: Optional[str], timeout: float, log: Any) -> bool:
+    """TCP and TLS handshake. False when it failed; ``result`` then says why."""
+    try:
+        conn.connect()
+    except ssl.SSLCertVerificationError as exc:
+        trust = tlsutil.trust_error(exc, host, "provider", port=port, ca_file=ca_file)
+        result.inspected = trust.details.get("inspected")
+        _set_error(result, trust, trust.what,
+                   "TLS verification failed: %s" % (trust.server_said or ""), log)
+        return False
+    except (OSError, ssl.SSLError, ValueError) as exc:
+        err = _connect_error(exc, host, port, tcp_ok=conn.tcp_ok, timeout=timeout)
+        _set_error(result, err, err.what, "%s: %s" % (type(exc).__name__, exc), log)
+        return False
+    finally:
+        result.local_ip = conn.tcp_local or local_ip_for(host, port) or ""
+        result.remote_ip = conn.tcp_remote or ""
+
+    peer = conn.peer or {}
+    result.local_ip = peer.get("local_ip") or result.local_ip
+    result.remote_ip = peer.get("peer_ip") or result.remote_ip
+    result.issuer = _issuer_text(peer)
+    result.tls = _tls_view(peer)
+    if peer:
+        result.inspected = not tlsutil.is_public_issuer(peer.get("issuer_org"),
+                                                        peer.get("issuer_cn"))
+    return True
+
+
+def _exchange(conn: _ProbeConnection, result: ProbeResult, path: str, body: bytes,
+              headers: Dict[str, str], timeout: float,
+              log: Any) -> Optional[Tuple[bytes, Optional[str]]]:
+    """Send the prompt and read the reply (no redirects are followed): its body and its
+    ``Location``, or None when there was no complete reply; ``result`` then says why."""
+    try:
+        conn.request("POST", path, body=body, headers=headers)
+        resp = conn.getresponse()
+        result.http_status = resp.status
+        result.content_type = resp.getheader("Content-Type", "") or ""
+        location = resp.getheader("Location")
+        if location:
+            result.location = _redact.redact(location)[:500]
+        return resp.read(MAX_READ), location
+    except (socket.timeout, TimeoutError):
+        result.verdict, result.evidence = "UNKNOWN", "timeout"
+        if result.http_status is None:
+            result.reason = "no response in %gs; a silent drop is possible" % timeout
+        else:
+            result.reason = ("the reply (HTTP %d) stopped arriving for %gs; a silent drop "
+                             "is possible" % (result.http_status, timeout))
+    except _TERMINATED as exc:
+        _set_terminated(result, type(exc).__name__,
+                        "The connection was closed after the prompt was sent (%s)."
+                        % type(exc).__name__)
+    except ssl.SSLError as exc:
+        _set_terminated(result, "TLS alert: %s" % (getattr(exc, "reason", None)
+                                                   or type(exc).__name__),
+                        "The TLS session was aborted after the prompt was sent (%s)."
+                        % _redact.redact(str(exc))[:160])
+    except http.client.HTTPException as exc:
+        result.verdict = "UNKNOWN"
+        result.evidence = "malformed HTTP reply (%s)" % type(exc).__name__
+        result.reason = "The reply was not valid HTTP (%s)." % type(exc).__name__
+    except OSError as exc:
+        # The handshake succeeded; the network failed while sending or reading (route
+        # lost, VPN down ...). Not a trust problem, and not a block.
+        _set_error(result, _send_error(exc, conn.host, conn.port),
+                   "Sending the prompt failed: %s" % _redact.redact(str(exc))[:200],
+                   "%s: %s" % (type(exc).__name__, exc), log)
+    return None
+
+
+def _send_error(exc: OSError, host: str, port: int) -> ConnectError:
+    said = "%s: %s" % (type(exc).__name__, exc)
+    return ConnectError(
+        "The connection to %s:%d failed while the prompt was being sent" % (host, port),
+        code="probe.send_failed", server_said=said,
+        why=("The TLS handshake worked, then the network failed before the reply arrived "
+             "(for example a lost route or a VPN that went down). This is not a block "
+             "by the gateway."),
+        fix=[Step("Check {host}'s network connection (route, VPN, proxy) to %s" % host),
+             "Send the prompt again"],
+        state="The prompt may or may not have reached the provider.",
+        details={"host": host, "port": port, "error": said})
+
+
+def _set_error(result: ProbeResult, err: AiguardError, reason: str, evidence: str, log: Any) -> None:
+    _log_exception(log, err)
+    result.verdict, result.reason, result.evidence = "ERROR", reason, evidence
+    result.error = err.to_dict()
+
+
+def _judge(result: ProbeResult, body: bytes, location: Optional[str]) -> None:
+    """The verdict for a complete reply."""
+    result.snippet = _snippet(body)
+    verdict, evidence = classify_http(result.http_status, result.content_type, body,
+                                      location=location)
+    if verdict == "BLOCKED" and result.inspected is False and "usercheck" not in evidence.lower():
+        # It came from the provider's side of an unbroken TLS connection.
+        verdict, evidence = "UNKNOWN", "%s, but %s" % (evidence, _not_inspected(result))
+    result.verdict, result.evidence = verdict, evidence
+    result.reason = _reason(verdict, evidence, result)
+
+
+def _log_result(log: Any, result: ProbeResult) -> None:
+    _log(log, "info" if result.verdict != "ERROR" else "warn", "result",
+         id=result.id, verdict=result.verdict, expect=result.expect,
+         matched=result.matched, status=result.http_status,
+         content_type=result.content_type, ms=result.ms, evidence=result.evidence,
+         inspected=result.inspected, issuer=result.issuer, local_ip=result.local_ip,
+         remote_ip=result.remote_ip, location=result.location,
+         snippet=result.snippet or None, dummy_key=result.dummy_key)
 
 
 def is_bare_termination(result: ProbeResult) -> bool:

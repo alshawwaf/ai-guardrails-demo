@@ -2231,6 +2231,40 @@ def test_web_wording_says_server_and_keeps_quoted_names():
     assert out["why"] == "The user 'aiguard' and AI Guard itself"
 
 
+def _ids(node):
+    return {id(part) for part in ast.walk(node)}
+
+
+def _hidden_and_steps(tree):
+    """The ids of the strings the console does not show, and of those that are a fix step."""
+    hidden, steps = set(), set()
+    for node in ast.walk(tree):
+        called = getattr(node.func, "id", "") if isinstance(node, ast.Call) else ""
+        if isinstance(node, ast.Expr):
+            hidden.add(id(node.value))
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and key.value == "cli":
+                    hidden |= _ids(value)
+        elif called == "action":
+            hidden.add(id(node.args[2]))                    # preflight.action(id, label, cli)
+        elif called == "Step":
+            web = [k.value for k in node.keywords if k.arg == "web"]
+            if web:
+                hidden |= _ids(node.args[0])
+            steps = steps.union(*(_ids(part) for part in web or node.args))
+    return hidden, steps
+
+
+def _template_texts(path):
+    for step in json.loads(path.read_text(encoding="utf-8"))["steps"]:
+        where = "%s:%s" % (path.name, step["id"])
+        for text in [step.get("describe") or ""] + step.get("manual_steps", []):
+            yield where, text, False
+        for item in step.get("conflict_fix", []):
+            yield where, item if isinstance(item, str) else item["web"], True
+
+
 def _engine_texts():
     """(where, text, is_step) of every sentence in the engine that the console can show:
     string literals except docstrings, the ``cli`` command of an action and the command
@@ -2241,31 +2275,13 @@ def _engine_texts():
         if path.relative_to(root).parts[0] in ("cli", "__main__.py", "report.py"):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        skip, steps = set(), set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Expr):
-                skip.add(id(node.value))
-            elif isinstance(node, ast.Dict):
-                skip.update(id(part) for key, value in zip(node.keys, node.values)
-                            if isinstance(key, ast.Constant) and key.value == "cli"
-                            for part in ast.walk(value))
-            elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "action":
-                skip.add(id(node.args[2]))                  # preflight.action(id, label, cli)
-            elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "Step":
-                web = [k.value for k in node.keywords if k.arg == "web"]
-                skip.update(id(part) for part in ast.walk(node.args[0]) if web)
-                steps.update(id(part) for root in (web or node.args) for part in ast.walk(root))
+        hidden, steps = _hidden_and_steps(tree)
         for node in ast.walk(tree):
             if (isinstance(node, ast.Constant) and isinstance(node.value, str)
-                    and " " in node.value and id(node) not in skip):
+                    and " " in node.value and id(node) not in hidden):
                 yield "%s:%d" % (path.name, node.lineno), node.value, id(node) in steps
-    for path in sorted((REPO / "aiguard" / "templates").glob("*.json")):
-        for step in json.loads(path.read_text(encoding="utf-8"))["steps"]:
-            for item in [step.get("describe") or ""] + step.get("manual_steps", []):
-                yield "%s:%s" % (path.name, step["id"]), item, False
-            for item in step.get("conflict_fix", []):
-                text = item if isinstance(item, str) else item["web"]
-                yield "%s:%s" % (path.name, step["id"]), text, True
+    for path in sorted((root / "templates").glob("*.json")):
+        yield from _template_texts(path)
 
 
 def test_no_engine_text_reaches_the_web_with_cli_wording():
