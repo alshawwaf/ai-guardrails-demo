@@ -6,6 +6,8 @@ import pytest
 import requests
 from fake_http import GUARD_URL, OPENAI_CHAT_URL, guard_answer, located, openai_answer
 
+from guardrails.config import PROMPT_MAX_CHARS
+
 MAIL = "jo@example.com"
 PROMPT = "Write to jo@example.com"
 
@@ -306,6 +308,8 @@ def test_a_reply_with_only_a_tool_call_is_scanned_and_delivered(signed_in, guard
     {"messages": []}, {"messages": "hi"}, {"messages": [{"role": "wizard", "content": "x"}]},
     {"messages": [{"role": "user", "content": ""}]}, {"messages": [{"role": "user", "content": 1}]},
     {"messages": [{"role": "tool", "content": "x", "tool_call_id": "nope"}]},
+    {"messages": [{"role": "tool", "content": "x", "tool_call_id": ["a"]}]},
+    {"prompt": "x", "documents": [{"kind": ["file"], "name": "a", "text": "b"}]},
     {"messages": [{"role": "user", "content": "x"}], "prompt": "x"},
     {"messages": [{"role": "assistant", "content": "", "tool_calls": [{"id": "a"}]}]},
     {"messages": [{"role": "assistant", "content": "", "tool_calls": [
@@ -317,6 +321,12 @@ def test_bad_conversations_are_refused(signed_in, guarded, body):
     response = run(signed_in, **body)
     assert response.status_code == 400 and response.get_json()["error"]
     assert guarded.calls == []
+
+
+def test_line_breaks_and_quotes_count_as_one_character(signed_in, guarded):
+    assert run(signed_in, prompt='"\n' * (PROMPT_MAX_CHARS // 2)).status_code == 200
+    message = {"role": "user", "content": "x" * PROMPT_MAX_CHARS}
+    assert run(signed_in, messages=[message, message]).status_code == 413
 
 
 # -- Comparison and saved runs ----------------------------------------------------

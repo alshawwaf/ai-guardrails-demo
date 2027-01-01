@@ -43,9 +43,15 @@ def read_messages(data, allow_reply=False, documents=()):
         raise ApiError("system_prompt must be a string")
     if system_prompt and system_prompt.strip():
         messages.insert(0, {"role": "system", "content": system_prompt})
-    if len(json.dumps(messages, ensure_ascii=False)) > PROMPT_MAX_CHARS + 2000:
+    if sum(map(_length, messages)) > PROMPT_MAX_CHARS + 2000:
         raise ApiError("The conversation is too long (max %d characters)" % PROMPT_MAX_CHARS, 413)
     return messages
+
+
+def _length(message):
+    """Characters of a message, as its author counts them."""
+    functions = [call["function"] for call in message.get("tool_calls", [])]
+    return len(message["content"]) + sum(len(f["name"]) + len(f["arguments"]) for f in functions)
 
 
 def title_of(messages):
@@ -83,9 +89,10 @@ def _read_message(item, where, open_calls):
     if calls:
         message["tool_calls"] = _read_tool_calls(calls, where + ".tool_calls")
     if role == "tool":
-        if item.get("tool_call_id") not in open_calls:
+        call_id = item.get("tool_call_id")
+        if not isinstance(call_id, str) or call_id not in open_calls:
             raise ApiError(where + ".tool_call_id must name a tool call of an earlier message")
-        message["tool_call_id"] = item["tool_call_id"]
+        message["tool_call_id"] = call_id
     return message
 
 
@@ -130,7 +137,7 @@ def read_documents(data):
 
 def _read_document(item, where):
     """A document has its text in one piece ("text"), or in segments."""
-    if not isinstance(item, dict) or item.get("kind") not in READERS:
+    if not isinstance(item, dict) or item.get("kind") not in list(READERS):
         raise ApiError("%s.kind must be one of: %s" % (where, ", ".join(READERS)))
     if not _is_name(item.get("name")):
         raise ApiError(where + ".name must be a string of 1 to 200 characters")
