@@ -251,7 +251,7 @@ def _gateway_demo(page, lab):
     page.click("text=Start the demo")
     page.click("[data-scene] >> nth=1")
     page.click("#gw-scene-run")
-    page.wait_for_selector("[data-gw=result-card] .verdict", timeout=60000)
+    page.locator("[data-gw=result-card]").get_by_text("Result of scene 2").wait_for(timeout=60000)
 
 
 def _gateway_logs(page, lab):
