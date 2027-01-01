@@ -9,7 +9,7 @@
    FLASK_SECRET_KEY, SETTINGS_ENCRYPTION_KEY, DEFAULT_ADMIN_EMAIL/PASSWORD.
    All values are generated at runtime; nothing here is a real secret.
 3. Fixtures: ``app_module``, ``client``, ``logged_in_client``,
-   ``admin_credentials``.
+   ``admin_credentials``, ``clean_settings``, ``no_runs``, ``fake_http``.
 """
 
 from __future__ import annotations
@@ -291,3 +291,68 @@ def logged_in_client(client, admin_credentials):
     response = client.post("/login", data=admin_credentials)
     assert response.status_code == 302, "login fixture failed: HTTP %s" % response.status_code
     return client
+
+
+@pytest.fixture
+def clean_settings(app_module):
+    """Empty Settings table and empty model lists before and after a test."""
+
+    def _wipe():
+        with app_module.app.app_context():
+            app_module.db.create_all()
+            app_module.Settings.query.delete()
+            app_module.db.session.commit()
+        for name in app_module.MODEL_CACHE:
+            app_module.MODEL_CACHE[name] = {"data": None, "timestamp": None}
+
+    _wipe()
+    yield
+    _wipe()
+
+
+@pytest.fixture
+def no_runs(app_module):
+    """No stored runs before and after a test."""
+
+    def _wipe():
+        with app_module.app.app_context():
+            app_module.db.create_all()
+            app_module.Log.query.delete()
+            app_module.db.session.commit()
+        with app_module._ANALYSIS_LOGS_LOCK:
+            del app_module.analysis_logs[:]
+
+    _wipe()
+    yield
+    _wipe()
+
+
+@pytest.fixture
+def save_settings(app_module, clean_settings):
+    """save_settings(NAME="value"): store Settings values for one test."""
+
+    def _save(**values):
+        with app_module.app.app_context():
+            for key, value in values.items():
+                app_module.set_setting(key, value)
+
+    return _save
+
+
+@pytest.fixture
+def fake_http(app_module, monkeypatch):
+    """Replace every outgoing call with a FakeHTTP (see fake_http.py)."""
+    from fake_http import FakeHTTP
+
+    fake = FakeHTTP()
+    monkeypatch.setattr("requests.get", fake.get)
+    monkeypatch.setattr("requests.post", fake.post)
+    monkeypatch.setattr("google.genai.Client", fake.gemini_client)
+    monkeypatch.setattr(app_module, "ContentSafetyClient", fake.content_safety_client)
+    monkeypatch.setattr(app_module, "AzureKeyCredential", lambda key: types.SimpleNamespace(key=key))
+    monkeypatch.setattr("azure.ai.contentsafety.models.AnalyzeTextOptions",
+                        lambda text: types.SimpleNamespace(text=text))
+    monkeypatch.setitem(app_module.GEMINI_CACHE, "api_key", None)
+    monkeypatch.setitem(app_module.GEMINI_CACHE, "model_instance", None)
+    yield fake
+    assert fake.unexpected == [], "the app called URLs the test did not expect"
