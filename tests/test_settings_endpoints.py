@@ -99,6 +99,25 @@ def test_defaults_shown_in_the_form_are_the_ones_used(app, save_settings, monkey
         assert ollama.resolve_ollama_url() == "http://localhost:11434"
 
 
+def test_a_missing_container_name_is_not_looked_up_every_time(app, monkeypatch):
+    lookups = []
+
+    def slow_lookup(host):
+        lookups.append(host)
+        raise OSError("no such name")
+
+    monkeypatch.setenv("OLLAMA_API_URL", "http://localhost:11434")
+    monkeypatch.setattr(ollama.socket, "gethostbyname", slow_lookup)
+    monkeypatch.setattr(ollama, "HOST_CACHE", {})
+    with app.app_context():
+        for _ in range(3):
+            assert ollama.resolve_ollama_url() == "http://localhost:11434"
+        assert len(lookups) == 1
+        monkeypatch.setattr(ollama, "HOST_CACHE_SECONDS", -1)  # the minute is over
+        monkeypatch.setattr(ollama.socket, "gethostbyname", lambda host: "10.0.0.2")
+        assert ollama.resolve_ollama_url() == "http://ollama-cpu:11434"
+
+
 # ---------------------------------------------------------------------------
 # The table of settings drives the lookup, the form, the checks and /api/settings
 # ---------------------------------------------------------------------------

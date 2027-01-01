@@ -2,6 +2,7 @@
 
 import os
 import socket
+import time
 from urllib.parse import urlsplit
 
 from guardrails.outbound import base_url_problem
@@ -21,6 +22,9 @@ from guardrails.settings.store import setting_value
 NAME = "Ollama"
 KNOWN_MODELS = ()
 DEFAULT_MODEL = "richardyoung/mythos-9b-unhinged-abliterated:latest"
+
+HOST_CACHE_SECONDS = 60
+HOST_CACHE = {}  # host -> (time of the lookup, whether the name exists)
 
 
 def ollama_timeout_seconds():
@@ -53,11 +57,22 @@ def resolve_ollama_url():
     if host not in ("localhost", "127.0.0.1"):
         return url
     container_host = os.getenv("OLLAMA_CONTAINER_HOST", "ollama-cpu")
-    try:
-        socket.gethostbyname(container_host)
-    except (OSError, UnicodeError):
+    if not _host_exists(container_host):
         return url  # no such container: a standalone install
     return f"{parts.scheme or 'http'}://{container_host}:{port or 11434}"
+
+
+def _host_exists(host):
+    """Remembered for a minute: looking up a name that does not exist can take seconds."""
+    checked, exists = HOST_CACHE.get(host, (None, False))
+    if checked is None or time.monotonic() - checked > HOST_CACHE_SECONDS:
+        try:
+            socket.gethostbyname(host)
+            exists = True
+        except (OSError, UnicodeError):
+            exists = False
+        HOST_CACHE[host] = (time.monotonic(), exists)
+    return exists
 
 
 def is_configured():
