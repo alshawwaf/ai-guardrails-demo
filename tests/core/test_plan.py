@@ -597,7 +597,7 @@ def test_script_denied(connect, runlog, state):
     plan = build_plan(client, opts(moderation=True), secrets={"lakera_api_key": guard_key()}, log=runlog)
     result = apply_plan(client, plan, approved_plan_id=plan.plan_id, log=runlog, state=state)
     # The policy is published and installed: a script the user does by hand is a warning
-    # with its five fields (spec 4.1 "You do this"), not a failed apply.
+    # with its five fields ("You do this"), not a failed apply.
     assert result.ok and result.error is None and result.published and result.installed
     mod = plan.step("moderation")
     assert result.moderation_enabled is False and mod.status == "manual"   # "You do this"
@@ -1276,6 +1276,7 @@ def test_a_later_install_finishes_a_rollback_that_waited_for_one(connect, runlog
     srv, client = connect()
     first = apply_ok(client, demo_plan(client, runlog), runlog, state)
     rollback(client, first.rollback_id, install=False, log=runlog, state=state)
+    assert state.get_rollback(first.rollback_id)["status"] == "rollback-partial"
     apply_ok(client, demo_plan(client, runlog), runlog, state)
     assert state.get_rollback(first.rollback_id)["status"] == "rolled-back"
 
@@ -1439,3 +1440,21 @@ def test_a_rollback_whose_install_failed_installs_on_the_next_run(connect, runlo
     again = rollback(client, applied.rollback_id, log=runlog, state=state)
     assert again.ok and again.complete and srv.state.install_count == installs + 1
     assert state.get_rollback(applied.rollback_id)["status"] == "rolled-back"
+
+
+def test_turning_moderation_off_corrects_the_other_points(connect, runlog, state):
+    srv, client = connect()
+    first = apply_ok(client, demo_plan(client, runlog, moderation=True), runlog, state)
+    second = apply_ok(client, demo_plan(client, runlog, moderation=True), runlog, state)
+    assert moderation_in_place(state.get_rollback(second.rollback_id))
+    rollback(client, first.rollback_id, log=runlog, state=state)
+    assert srv.state.moderation == {"HQ-GW": False}
+    assert not moderation_in_place(state.get_rollback(second.rollback_id))
+
+
+def test_a_failed_rollback_is_not_reported_as_complete(connect, runlog, state):
+    srv, client = connect()
+    applied = apply_ok(client, demo_plan(client, runlog), runlog, state)
+    srv.scenarios = set(srv.scenarios) | {"install_fails"}
+    failed = rollback(client, applied.rollback_id, log=runlog, state=state).to_dict()
+    assert failed["ok"] is False and failed["complete"] is False

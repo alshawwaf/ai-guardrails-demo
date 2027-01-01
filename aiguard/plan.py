@@ -290,7 +290,7 @@ class ApplyResult:
 
     def to_dict(self) -> dict:
         return _redact.redact_obj({
-            "ok": self.ok, "complete": self.complete, "kind": self.kind,
+            "ok": self.ok, "complete": self.ok and self.complete, "kind": self.kind,
             "plan_id": self.plan_id,
             "rollback_id": self.rollback_id, "published": self.published,
             "installed": self.installed, "message": self.message,
@@ -1918,6 +1918,15 @@ def _settle_installs(state: Any, log: Any, plan: Plan, step: PlanStep) -> None:
         log.info("plan", "earlier rollbacks are complete now", rollback_ids=done)
 
 
+def _forget_moderation(state: Any, log: Any, point: dict) -> None:
+    try:
+        state.moderation_turned_off(server=str(point.get("server") or ""),
+                                    domain=point.get("domain"),
+                                    gateway=str(point.get("gateway") or ""))
+    except (ValueError, TypeError, OSError) as exc:
+        log.warn("plan", "could not update other rollback points", error=str(exc))
+
+
 def _after_discard_fix(fix: Iterable[str], again: str) -> List[str]:
     """Fix steps after aiguard discarded the session: steps that speak of the still-open
     session ("publish again", "View Sessions shows this session") no longer apply."""
@@ -2345,6 +2354,8 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
                     if entry.get("step") == "moderation":
                         result.moderation_enabled = bool(re.search(
                             r"-v true\b", str(step.payload.get("script") or "")))
+                        if not result.moderation_enabled:
+                            _forget_moderation(state, log, point)
                 else:
                     left.append(entry)
                     _manual_if_denied(step, err2, progress_cb, log)

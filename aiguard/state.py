@@ -466,6 +466,23 @@ class State:
                 self._save(data, _finished())
         return done
 
+    def moderation_turned_off(self, *, server: str, domain: Optional[str],
+                              gateway: str) -> List[str]:
+        """A rollback just turned content moderation off: points that only found it on already
+        must not go on saying that it is on. Returns their ids."""
+        changed: List[str] = []
+        with self._path_lock.write():
+            data = self._load()
+            for rec in data["rollbacks"]:
+                if (rec.get("moderation_on") and rec.get("server") == server
+                        and (rec.get("domain") or "").lower() == (domain or "").lower()
+                        and rec.get("gateway") == gateway):
+                    rec["moderation_on"] = False
+                    changed.append(str(rec.get("id")))
+            if changed:
+                self._save(data, {})
+        return changed
+
     def prune_finished(self, *, days: int, keep: int) -> List[str]:
         """Remove finished rollback points older than ``days``, except the newest ``keep``.
         Returns the removed ids.
