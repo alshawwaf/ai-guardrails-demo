@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 404" role="img" aria-labelledby="title desc" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+  <title id="title">What runs where</title>
+  <desc id="desc">Browsers reach a proxy on the Docker host that ends HTTPS. It forwards to the web container on port 9000, which is not published. Web and backup keep their data in four Docker volumes. The web container calls AI Guardrails, the model providers and Ollama.</desc>
+  <style>
+    .card{fill:#fbf9fb;stroke:#e1d9e0}.group{fill:#f3eef2;stroke:#d9cfd7}.box{fill:#fff;stroke:#8a7a84}
+    .main{stroke:#b70d4e;stroke-width:2}.t{fill:#24121f;font-weight:600;font-size:17px}.s{fill:#5e4e58;font-size:14.5px}
+    .m{fill:#5e4e58;font-size:13.5px;font-family:ui-monospace,Consolas,Menlo,monospace}.h{fill:#5e4e58;font-size:14.5px;font-weight:600}
+    .l{stroke:#6f5f69;stroke-width:1.75;fill:none}.a{fill:#6f5f69}.dash{stroke-dasharray:5 4}
+    .bad{fill:#fdeceb;stroke:#b3261e}.warn{fill:#fdf1de;stroke:#8a4f00}.ok{fill:#e5f5ec;stroke:#0a7038}
+    .badt{fill:#8f1d17}.warnt{fill:#744200}.okt{fill:#085c2e}.badt,.warnt,.okt{font-size:14.5px;font-weight:600}
+    @media (prefers-color-scheme:dark){
+    .card{fill:#141015;stroke:#352c38}.group{fill:#1b161c;stroke:#40364a}.box{fill:#262028;stroke:#766c7b}
+    .main{stroke:#ff6b9d}.t{fill:#f7f4f8}.s,.m,.h{fill:#c9c1ce}.l{stroke:#a79dad}.a{fill:#a79dad}
+    .bad{fill:#3a1a18;stroke:#ff7a66}.warn{fill:#38270f;stroke:#ffb84d}.ok{fill:#12311f;stroke:#3ddc84}
+    .badt{fill:#ffb3a7}.warnt{fill:#ffd59a}.okt{fill:#9df0c0}}
+  </style>
+  <rect class="card" x="1" y="1" width="978" height="402" rx="14"/>
+  <rect class="group" x="208" y="28" width="520" height="348" rx="12"/>
+  <text class="h" x="232" y="56" text-anchor="start">Docker host</text>
+  <rect class="box" x="28" y="94" width="130" height="76" rx="8"/>
+  <text class="t" x="93.0" y="127.0" text-anchor="middle">Browser</text>
+  <text class="s" x="93.0" y="148.0" text-anchor="middle">the presenter</text>
+  <rect class="box" x="232" y="84" width="160" height="96" rx="8"/>
+  <text class="t" x="312.0" y="116.5" text-anchor="middle">Proxy</text>
+  <text class="s" x="312.0" y="137.5" text-anchor="middle">Traefik, nginx</text>
+  <text class="s" x="312.0" y="158.5" text-anchor="middle">or a tunnel</text>
+  <rect class="box main" x="440" y="76" width="264" height="112" rx="8"/>
+  <text class="t" x="572.0" y="106.0" text-anchor="middle">web</text>
+  <text class="s" x="572.0" y="127.0" text-anchor="middle">the app, one process</text>
+  <text class="s" x="572.0" y="148.0" text-anchor="middle">port 9000, not published</text>
+  <text class="m" x="572.0" y="169.0" text-anchor="middle">docker-compose.yml</text>
+  <rect class="box" x="232" y="214" width="160" height="66" rx="8"/>
+  <text class="t" x="312.0" y="242.0" text-anchor="middle">backup</text>
+  <text class="s" x="312.0" y="263.0" text-anchor="middle">once a day</text>
+  <path class="l" d="M158 132 L223 132"/>
+  <path class="a" d="M232 132 L223 127 L223 137Z"/>
+  <text class="s" x="183" y="120" text-anchor="middle">https</text>
+  <path class="l" d="M392 132 L431 132"/>
+  <path class="a" d="M440 132 L431 127 L431 137Z"/>
+  <rect class="box" x="232" y="312" width="112" height="46" rx="6"/>
+  <text class="m" x="288.0" y="331" text-anchor="middle">backups</text>
+  <text class="s" x="288.0" y="349" text-anchor="middle">14 archives</text>
+  <rect class="box" x="352" y="312" width="112" height="46" rx="6"/>
+  <text class="m" x="408.0" y="331" text-anchor="middle">instance</text>
+  <text class="s" x="408.0" y="349" text-anchor="middle">database, keys</text>
+  <rect class="box" x="472" y="312" width="112" height="46" rx="6"/>
+  <text class="m" x="528.0" y="331" text-anchor="middle">logs</text>
+  <text class="s" x="528.0" y="349" text-anchor="middle">app, rollback</text>
+  <rect class="box" x="592" y="312" width="112" height="46" rx="6"/>
+  <text class="m" x="648.0" y="331" text-anchor="middle">models</text>
+  <text class="s" x="648.0" y="349" text-anchor="middle">LLM Guard</text>
+  <path class="l" d="M288 280 L288 303"/>
+  <path class="a" d="M288 312 L283 303 L293 303Z"/>
+  <path class="l" d="M648 188 L648 303"/>
+  <path class="a" d="M648 312 L643 303 L653 303Z"/>
+  <path class="l" d="M648 296 L408 296 L408 303"/>
+  <path class="a" d="M408 312 L403 303 L413 303Z"/>
+  <path class="l" d="M648 296 L528 296 L528 303"/>
+  <path class="a" d="M528 312 L523 303 L533 303Z"/>
+  <text class="s" x="630" y="232" text-anchor="end">the data is in volumes,</text>
+  <text class="s" x="630" y="251" text-anchor="end">not in the code folder</text>
+  <rect class="box" x="776" y="28" width="176" height="60" rx="8"/>
+  <text class="t" x="864.0" y="53.0" text-anchor="middle">AI Guardrails</text>
+  <text class="s" x="864.0" y="74.0" text-anchor="middle">every scan</text>
+  <path class="l" d="M752 132 L752 58 L767 58"/>
+  <path class="a" d="M776 58 L767 53 L767 63Z"/>
+  <rect class="box" x="776" y="102" width="176" height="60" rx="8"/>
+  <text class="t" x="864.0" y="127.0" text-anchor="middle">Model providers</text>
+  <text class="s" x="864.0" y="148.0" text-anchor="middle">OpenAI, Azure, and more</text>
+  <path class="l" d="M704 132 L767 132"/>
+  <path class="a" d="M776 132 L767 127 L767 137Z"/>
+  <rect class="box" x="776" y="176" width="176" height="60" rx="8"/>
+  <text class="t" x="864.0" y="201.0" text-anchor="middle">Ollama</text>
+  <text class="s" x="864.0" y="222.0" text-anchor="middle">a local model</text>
+  <path class="l" d="M752 132 L752 206 L767 206"/>
+  <path class="a" d="M776 206 L767 201 L767 211Z"/>
+</svg>
