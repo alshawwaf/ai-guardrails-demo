@@ -1581,6 +1581,25 @@ def test_connect_page_without_env_defaults_is_unchanged(logged_in_client, clean_
     assert d["server"] is None and d["ca"] is None and d["gateway"] is None
 
 
+def test_a_locked_server_cannot_be_edited(logged_in_client, clean_store, monkeypatch):
+    monkeypatch.setenv("AIGUARD_MGMT_SERVER", "mgmt.lab.example")
+    monkeypatch.setenv("AIGUARD_MGMT_LOCK", "1")
+    html = logged_in_client.get("/gateway/connect").get_data(as_text=True)
+    for field in ("gw-server", "gw-port"):
+        assert re.search(r'id="%s"[^>]*readonly' % field, html), field
+    assert "allows only this management server" in html
+
+
+def test_configure_says_why_the_saved_key_is_not_used(logged_in_client, clean_store, settings):
+    html = logged_in_client.get("/gateway/configure").get_data(as_text=True)
+    assert "The key saved in Settings is not used here" not in html
+    settings("DEMO_API_KEY", fake_key("fake-guard-"))
+    html = logged_in_client.get("/gateway/configure").get_data(as_text=True)
+    assert "The key saved in Settings is not used here" in html
+    assert "AIGUARD_MGMT_SERVER" in html                 # the reason
+    assert "Use the key saved in Settings" not in html
+
+
 def test_connect_page_reports_unusable_env_defaults(logged_in_client, clean_store, monkeypatch,
                                                     pki, tmp_path):
     keyed = tmp_path / "with-key.pem"

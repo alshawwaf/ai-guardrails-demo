@@ -52,9 +52,6 @@ export function errorBlock(error, { tone = "bad", actions = true, onAction } = {
 
 export const showError = (container, error, options) => container.replaceChildren(errorBlock(error, options));
 
-export const showWarnings = (container, warnings) =>
-  container.replaceChildren(...(warnings || []).map((warning) => callout("warn", null, el("p", {}, warning))));
-
 // ------------------------------------------------------------------ steps of a job
 
 export function stepList(steps) {
