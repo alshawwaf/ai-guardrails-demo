@@ -88,7 +88,7 @@ def restore(archive):
         for name, target in targets.items():
             if name in files:
                 write_private(target, files[name])
-            else:
+            elif name != backup.IMPORT_MARKER:  # not in older backups, and still true
                 # A key or format marker from now does not belong to the older data.
                 with contextlib.suppress(FileNotFoundError):
                     target.unlink()

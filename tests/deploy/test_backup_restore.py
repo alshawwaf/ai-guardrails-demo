@@ -90,6 +90,17 @@ def test_a_backup_brings_back_the_database_the_keys_and_the_rollback_points(tool
         assert db.execute("SELECT prompt FROM logs").fetchall() == [("later",)]
 
 
+def test_an_archive_without_the_import_marker_leaves_the_marker_alone(tools, home):
+    """Older backups do not have it. Without it the app would import the old log file again."""
+    backup, restore = tools
+    marker = home / "instance" / ".logs_imported"
+    marker.unlink()
+    archive, _ = backup.create_backup()
+    marker.write_text("done")
+    assert restore.main(["--yes", str(archive)]) == 0
+    assert marker.exists()
+
+
 def test_a_backup_during_a_write_is_complete(tools, home):
     """Rows that are only in the write-ahead log are in the backup; an unfinished change is not."""
     backup, _ = tools
