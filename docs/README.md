@@ -4,6 +4,7 @@ For anyone who looks for the right page. To start the app, read the [README](../
 
 | Document | For |
 |---|---|
+| [DEMO.md](DEMO.md) | Whoever presents: before, during and after a demo of ten minutes. |
 | [CONFIGURATION.md](CONFIGURATION.md) | Whoever runs the app: every setting with its default. |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Whoever puts it on a server: HTTPS, updates, backup and restore. |
 | [MOVE_DATA.md](MOVE_DATA.md) | Whoever updates an installation that keeps its data next to the code: the one-time move. |

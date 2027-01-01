@@ -9,7 +9,9 @@ from __future__ import annotations
 import argparse
 import ast
 import fnmatch
+import json
 import re
+import runpy
 import shutil
 import subprocess
 from pathlib import Path
@@ -23,8 +25,6 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Documents that are still to be written for the rebuilt pages. Remove a line with its document.
 NOT_YET = {
-    "README.md": "it is written when the rebuilt pages exist",
-    "docs/DEMO.md": "it is written when the rebuilt pages exist",
     "docs/guides/": "the guides are written when the rebuilt pages exist",
     "demo_guides/": "these old guides are replaced by docs/guides",
 }
@@ -183,6 +183,18 @@ def test_named_files_exist(name):
 
 
 @each_document
+def test_no_long_dashes(name):
+    assert re.findall("[\u2013\u2014]", read(name)) == []
+
+
+@each_document
+def test_links_to_other_repositories_of_the_owner_are_not_used(name):
+    """Some of them are private, and a reader would get an error page."""
+    owned = set(re.findall(r"github(?:usercontent)?\.com/alshawwaf/([\w.-]+)", read(name)))
+    assert {repository.removesuffix(".git") for repository in owned} <= {"ai-guardrails-demo"}
+
+
+@each_document
 def test_make_targets_exist(name):
     targets = set(re.findall(r"^([a-z][a-z-]*):", read("Makefile"), re.M))
     used = {target for piece in code(read(name)) for target in re.findall(r"(?:^|[\s;&|])make ([a-z][a-z-]*)", piece)}
@@ -233,6 +245,47 @@ def test_named_settings_exist(name):
 
 
 # ---------------------------------------------------------------------------
+# README.md and the pictures
+# ---------------------------------------------------------------------------
+
+
+def test_the_readme_stays_short():
+    assert len(read("README.md").splitlines()) <= 180
+
+
+def test_every_screenshot_is_taken_by_the_command_in_both_themes():
+    command = ast.parse(read("tests/e2e/capture_docs.py"))
+    names = {key.value for node in ast.walk(command) if isinstance(node, ast.Dict) for key in node.keys
+             if isinstance(key, ast.Constant)}
+    pictures = {name.rpartition("/")[2] for name in FILES if name.startswith("docs/images/screens/")}
+    assert pictures and pictures <= {"%s-%s.png" % (name, theme) for name in names for theme in ("dark", "light")}
+    assert {name.replace("-dark.", "-light.") for name in pictures} == {name for name in pictures if "-light." in name}
+
+
+def test_the_pictures_of_the_readme_are_up_to_date():
+    draw = runpy.run_path(str(ROOT / "docs" / "readme" / "draw.py"))
+    spec = json.loads(read("docs/readme/art.json"))
+    for theme in ("light", "dark"):
+        assert draw["banner"](spec, theme) == read("docs/readme/banner-%s.svg" % theme), "run docs/readme/draw.py"
+
+
+def test_the_numbers_of_the_readme_are_those_of_the_app():
+    from guardrails.providers.registry import MODEL_PROVIDERS
+    from guardrails.scanners.registry import VENDORS
+
+    scenarios = json.loads(read("guardrails/scenarios/library.json"))["scenarios"]
+    stories = json.loads(read("guardrails/scenarios/walkthroughs.json"))
+    blocked = sum(scenario["expect"] == "block" for scenario in scenarios)
+    shown = {what: (number, more) for number, what, more in json.loads(read("docs/readme/art.json"))["stats"]}
+    assert shown["scenarios"] == (str(len(scenarios)), "%d to stop, %d to pass" % (blocked, len(scenarios) - blocked))
+    assert shown["agent stories"][0] == str(len(stories))
+    assert shown["model providers"][0] == str(len(MODEL_PROVIDERS))
+    assert shown["vendors"][0] == str(len(VENDORS))
+    for document in ("README.md", "docs/DEMO.md"):
+        assert set(re.findall(r"(\d+) scenarios", read(document))) == {str(len(scenarios))}
+
+
+# ---------------------------------------------------------------------------
 # docs/CONFIGURATION.md
 # ---------------------------------------------------------------------------
 
@@ -274,7 +327,7 @@ def test_the_data_move_quotes_the_script():
     assert {name.rpartition("-")[2] for name in removed} <= volumes
 
 
-@pytest.mark.parametrize("name", ["CHANGELOG.md", "docs/DEPLOYMENT.md", "docs/README.md"])
+@pytest.mark.parametrize("name", ["README.md", "CHANGELOG.md", "docs/DEPLOYMENT.md", "docs/README.md"])
 def test_who_updates_is_sent_to_the_data_move(name):
     assert any(target.endswith("MOVE_DATA.md") for target in links(read(name)))
 
