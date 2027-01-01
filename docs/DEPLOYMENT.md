@@ -56,7 +56,7 @@ The app itself speaks plain HTTP. Choose one way in, and make sure that nobody c
 sign in and look at the last line of the security log. It should show the address of your own computer or network:
 
 ```bash
-docker compose exec web tail -n 1 /app/logs/security.log
+docker compose exec web tail -n 1 logs/security.log
 ```
 
 With a Cloudflare tunnel and 0 trusted proxies it shows an address of Docker or of the tunnel. That is expected, and visitors
@@ -163,7 +163,8 @@ BACKUP=$(docker ps -q --filter label=com.aiguardrails.service=backup)
 
 # Back up now, and copy all backups to this folder
 docker exec "$BACKUP" python scripts/backup.py
-docker cp "$BACKUP:/app/backups" ./guardrails-backups
+mkdir -p guardrails-backups
+docker cp "$BACKUP:/app/backups/." guardrails-backups
 
 # Restore: put the name of the file in the second line
 docker stop "$WEB"

@@ -189,6 +189,18 @@ def test_make_targets_exist(name):
     assert used - targets == set()
 
 
+def paths_git_bash_rewrites(text):
+    """Arguments of docker exec that start with /. Git Bash turns them into a path on Windows."""
+    return [word for piece in code(text) for line in piece.splitlines()
+            for call in re.findall(r"\bdocker (?:compose )?exec (.+)", line)
+            for word in re.sub(r"'[^']*'|\"[^\"]*\"", "", call).split() if word.startswith("/")]
+
+
+@each_document
+def test_docker_commands_work_in_git_bash(name):
+    assert paths_git_bash_rewrites(read(name)) == []
+
+
 def template_settings():
     """{name: default} from .env.example."""
     return dict(re.findall(r"^#?([A-Z][A-Z0-9_]+)=(.*)$", read(".env.example"), re.M))
@@ -346,6 +358,11 @@ def test_a_removed_file_is_found():
 def test_headings_get_the_ids_of_github():
     text = "# Redis (optional)\n## `make` and more\n## Same\n## Same\n```\n# not a heading\n```\n"
     assert list(anchors(text)) == ["redis-optional", "make-and-more", "same", "same-1"]
+
+
+def test_a_path_that_git_bash_rewrites_is_found():
+    text = "`docker compose exec web tail /app/x.log` `docker exec web tail logs/x.log` `docker exec web sh -c 'ls /app'`"
+    assert paths_git_bash_rewrites(text) == ["/app/x.log"]
 
 
 def test_an_unknown_setting_is_found():
