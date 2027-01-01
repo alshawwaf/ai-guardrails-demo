@@ -29,6 +29,7 @@ const PLACES = {
   reply: (n) => `${n} stopped at the reply of the model`,
   agent: (n) => `${n} stopped in an agent walk-through`,
   gateway: (n) => `${n} stopped by the gateway`,
+  unknown: (n) => `${n} saved by an older version, which did not say where`,
 };
 
 /**
@@ -42,20 +43,27 @@ export function headline(data) {
       return { count: null, title: "No scan gave an answer", tone: "warn", icon: "error",
         text: `${plural(verdicts.scan_error, "scan")} failed. A run with a failed scan is stopped. Check the key and the connection in Settings.` };
     }
-    return { count: null, title: "Nothing was scanned", tone: "neutral", icon: "off",
-      text: `${plural(data.total_runs, "run")} without a scan. Turn on a scan in the Playground to see what AI Guardrails finds.` };
+    const allOff = verdicts.not_scanned === data.total_runs;
+    return { count: null, title: allOff ? "Nothing was scanned" : "No scan results", tone: "neutral", icon: "off",
+      text: `${plural(data.total_runs, "run")} without ${allOff ? "a scan" : "the result of a scan"}. Turn on a scan in the Playground to see what AI Guardrails finds.` };
   }
-  const more = [
-    verdicts.masked && `${formatCount(verdicts.masked)} had personal data masked`,
-    verdicts.detected_only && `${formatCount(verdicts.detected_only)} had a threat that was only reported`,
-  ].filter(Boolean);
   const title = blocked === 1 ? "run blocked" : "runs blocked";
   const whole = plural(scanned, "scanned run");
-  if (!blocked) {
-    return { count: 0, title, tone: "neutral", icon: "guard",
-      text: more.length ? `Of ${whole}, ${joined(more)}.` : `Of ${whole}, every one passed.` };
-  }
-  return { count: blocked, title, tone: "bad", icon: "blocked", text: `${share(blocked, scanned)} of ${whole}.${more.length ? ` Another ${joined(more)}.` : ""}` };
+  const [said, tone, icon] = blocked ? [`${share(blocked, scanned)} of ${whole}.`, "bad", "blocked"]
+    : verdicts.passed === scanned ? [scanned === 1 ? "The only scanned run passed." : `All ${whole} passed.`, "neutral", "guard"]
+      : [`None of ${whole}.`, "neutral", "guard"];
+  return { count: blocked, title, tone, icon, text: [said, ...otherEndings(verdicts)].join(" ") };
+}
+
+/** What must not be overlooked next to the blocked runs. A failure is never counted as a pass. */
+function otherEndings({ masked, detected_only: reported, model_error: unanswered, scan_error: failed }) {
+  const went = (count) => (count === 1 ? "was" : "were");
+  return [
+    masked && `Sensitive data was masked in ${formatCount(masked)}.`,
+    reported && `In ${formatCount(reported)}, a threat was only reported.`,
+    unanswered && `${plural(unanswered, "run")} got no answer from the model.`,
+    failed && `${plural(failed, "run")} ${went(failed)} stopped because a scan failed.`,
+  ].filter(Boolean);
 }
 
 /** ["10 stopped at the prompt, before the model saw it", "2 stopped at the reply of the model"] */
@@ -99,8 +107,16 @@ export function activityText(points, stepSeconds) {
   const where = stepSeconds >= DAY ? `on ${name}` : stepSeconds === MINUTE ? `at ${name}` : stepSeconds >= HOUR ? `on ${name.replace(",", " from")}` : `from ${name}`;
   if (busy.length === 1 && top.runs === 1) return `One run ${where}.`;
   const blocked = `${top.blocked ? formatCount(top.blocked) : "none"} of them blocked`;
-  return busy.length === 1 ? `All ${formatCount(top.runs)} runs ${where}, ${blocked}.`
+  return busy.length === 1 ? `${top.runs === 2 ? "Both" : `All ${formatCount(top.runs)}`} runs ${where}, ${blocked}.`
     : `Most runs ${where}: ${formatCount(top.runs)}, ${blocked}.`;
+}
+
+/** What an empty list of detectors means: {title, text}. */
+export function nothingFound({ total_scans: scanned, threats_detected: detected, verdicts }) {
+  if (!scanned) return { title: "No scan results", text: "Detectors only look at runs with a scan that worked." };
+  if (detected) return { title: "No detector was named", text: "Scans found something, but these runs were saved without the names of the detectors." };
+  return { title: "No detector found anything",
+    text: verdicts.scan_error ? "Every scan that gave an answer was clean. Some scans failed." : "Every scan in this time was clean." };
 }
 
 /** "Most often: Prompt attack, in 8 runs." */

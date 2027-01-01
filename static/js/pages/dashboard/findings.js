@@ -7,7 +7,7 @@ import { el } from "../../core/dom.js";
 import { formatCount } from "../../core/format.js";
 import { detectorInfo } from "../../domain/detectors.js";
 import { logsUrl } from "./links.js";
-import { findingsText } from "./words.js";
+import { findingsText, nothingFound } from "./words.js";
 
 const SHOWN = 7;
 
@@ -20,13 +20,11 @@ export function createFindings() {
   function update(data, period) {
     last = [data, period];
     const threats = data.top_threats;
-    const scanned = data.total_scans;
     text.textContent = findingsText(threats);
     text.hidden = !threats.length;
     if (!threats.length) {
-      body.replaceChildren(scanned
-        ? emptyState("No detector found anything", "Every scan in this time was clean.")
-        : emptyState("Nothing was scanned", "Detectors only look at runs with a scan."));
+      const nothing = nothingFound(data);
+      body.replaceChildren(emptyState(nothing.title, nothing.text));
       return;
     }
     const most = threats[0].runs;

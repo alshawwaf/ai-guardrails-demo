@@ -4,6 +4,7 @@ import { icon } from "../../components/icons.js";
 import { append, el } from "../../core/dom.js";
 import { formatCount, plural } from "../../core/format.js";
 import { verdictInfo } from "../../domain/verdicts.js";
+import { partClass } from "./hatch.js";
 import { logsUrl } from "./links.js";
 import { blockedPlaces, headline, share } from "./words.js";
 
@@ -56,9 +57,4 @@ export function createResults() {
       }));
     },
   };
-}
-
-function partClass(id) {
-  const info = verdictInfo(id);
-  return `dash-part tone-${info.tone}${info.failed ? " dash-part--failed" : ""}${id === "passed" ? " dash-part--quiet" : ""}`;
 }

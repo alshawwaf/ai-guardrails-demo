@@ -16,7 +16,8 @@ from guardrails.verdicts import VERDICTS
 
 # A benchmark only compares vendors. Its runs are not traffic that was protected.
 GUARDED_KINDS = ("playground", "gateway")
-# The scans of these runs ran and gave an answer.
+# The scans of these runs ran and gave an answer. Other runs can have such a scan too: when the
+# model failed after the scan of the prompt, or the scan of the reply failed.
 SCANNED_VERDICTS = ("blocked", "masked", "detected_only", "passed")
 DETECTED_VERDICTS = ("blocked", "masked", "detected_only")
 RECENT_RUNS = 10
@@ -62,11 +63,11 @@ def period_since(start, zone=None):
 
 def dashboard_numbers(period):
     """Counts and times of the playground and Gateway Mode runs of a Period."""
-    intervals = _count_by_interval(period)
+    intervals, scans = _count_by_interval(period)
     verdicts = sum(intervals.values(), Counter())
-    scanned = _sum_of(verdicts, SCANNED_VERDICTS)
+    scanned = sum(scans.values())
     threats = _count_threats(period)
-    points = _timeline(period, intervals)
+    points = _timeline(period, intervals, scans)
     return {
         "period": {
             "start": _moment(period.start),
@@ -109,20 +110,27 @@ def _in(period):
     return Log.kind.in_(GUARDED_KINDS), Log.timestamp >= period.start
 
 
+def _has_scan_answer():
+    return db.or_(Log.verdict.in_(SCANNED_VERDICTS), Log.inbound_ms.isnot(None),
+                  Log.outbound_ms.isnot(None))
+
+
 def _count_by_interval(period):
-    """{start of an interval: Counter of verdicts}"""
+    """{start of an interval: Counter of verdicts}, and a Counter of the runs with an answer of
+    a scan in each interval."""
     parts = [db.extract(part, Log.timestamp) for part in ("year", "month", "day", "hour", "minute")]
     rows = db.session.execute(
-        db.select(Log.verdict, db.func.count(), *parts).where(*_in(period))
-        .group_by(Log.verdict, *parts))
-    intervals = {}
-    for verdict, count, *minute in rows:
+        db.select(Log.verdict, db.func.count(), db.func.count(db.case((_has_scan_answer(), 1))), *parts)
+        .where(*_in(period)).group_by(Log.verdict, *parts))
+    intervals, scans = {}, Counter()
+    for verdict, count, scanned, *minute in rows:
         start = period.interval_of(datetime(*(int(part) for part in minute)))
         intervals.setdefault(start, Counter())[verdict or UNKNOWN] += count
-    return intervals
+        scans[start] += scanned
+    return intervals, scans
 
 
-def _timeline(period, intervals):
+def _timeline(period, intervals, scans):
     """Every interval of the period in order, the empty ones too."""
     points, start = [], period.interval_of(period.start)
     while start <= period.interval_of(period.end):
@@ -131,7 +139,7 @@ def _timeline(period, intervals):
             "start": start.isoformat(timespec="seconds"),
             "label": start.strftime(period.label),
             "runs": sum(found.values()),
-            "scans": _sum_of(found, SCANNED_VERDICTS),
+            "scans": scans[start],
             "blocked": found["blocked"],
             "detected": _sum_of(found, DETECTED_VERDICTS),
             "verdicts": {name: count for name, count in found.items() if count},

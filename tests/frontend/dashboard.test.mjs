@@ -7,7 +7,7 @@ import { countOf, presentSeries } from "../../static/js/pages/dashboard/activity
 import { logsUrl } from "../../static/js/pages/dashboard/links.js";
 import { clock, describePeriod, periodParams, readPeriod, savedStart, startDemo, writePeriod } from "../../static/js/pages/dashboard/period.js";
 import { RESULT_ORDER } from "../../static/js/pages/dashboard/results.js";
-import { activityText, blockedPlaces, findingsText, headline, intervalLabel, intervalName, joined, reportPeriod, scanCost, share, slowEndText, sources } from "../../static/js/pages/dashboard/words.js";
+import { activityText, blockedPlaces, findingsText, headline, intervalLabel, intervalName, joined, nothingFound, reportPeriod, scanCost, share, slowEndText, sources } from "../../static/js/pages/dashboard/words.js";
 
 const memory = (start = {}) => {
   const values = new Map(Object.entries(start));
@@ -58,29 +58,43 @@ test("a number leads to the runs it counts, never to benchmark runs", () => {
 // ---- the first card
 
 const NONE = { ...Object.fromEntries(VERDICT_IDS.map((id) => [id, 0])), unknown: 0 };
-const numbers = (verdicts) => {
+const numbers = (verdicts, scannedAndFailed = 0) => {
   const all = { ...NONE, ...verdicts };
   const sum = (ids) => ids.reduce((total, id) => total + all[id], 0);
-  return { verdicts: all, total_runs: sum(Object.keys(all)), threats_blocked: all.blocked, total_scans: sum(["blocked", "masked", "detected_only", "passed"]) };
+  return { verdicts: all, total_runs: sum(Object.keys(all)), threats_blocked: all.blocked, total_scans: scannedAndFailed + sum(["blocked", "masked", "detected_only", "passed"]), threats_detected: sum(["blocked", "masked", "detected_only"]) };
 };
 
 test("the first sentence says what was blocked, and of how many", () => {
   const some = headline(numbers({ blocked: 2, masked: 1, detected_only: 1, passed: 4, not_scanned: 3 }));
   assert.deepEqual([some.count, some.title, some.tone], [2, "runs blocked", "bad"]);
-  assert.equal(some.text, "25% of 8 scanned runs. Another 1 had personal data masked and 1 had a threat that was only reported.");
+  assert.equal(some.text, "25% of 8 scanned runs. Sensitive data was masked in 1. In 1, a threat was only reported.");
   assert.equal(headline(numbers({ blocked: 1 })).title, "run blocked");
 });
 
 test("without a block it does not claim one, and without a scan it does not say that all is well", () => {
   const clean = headline(numbers({ passed: 5 }));
-  assert.deepEqual([clean.count, clean.tone, clean.text], [0, "neutral", "Of 5 scanned runs, every one passed."]);
+  assert.deepEqual([clean.count, clean.tone, clean.text], [0, "neutral", "All 5 scanned runs passed."]);
   const detect = headline(numbers({ detected_only: 2, passed: 1 }));
-  assert.match(detect.text, /2 had a threat that was only reported/);
-  const unscanned = headline(numbers({ not_scanned: 3, model_error: 1 }));
+  assert.match(detect.text, /^None of 3 scanned runs\. In 2, a threat was only reported\.$/);
+  const unscanned = headline(numbers({ not_scanned: 3 }));
   assert.deepEqual([unscanned.count, unscanned.title], [null, "Nothing was scanned"]);
+  assert.equal(headline(numbers({ not_scanned: 3, model_error: 1 })).title, "No scan results");
   const down = headline(numbers({ scan_error: 2, not_scanned: 1 }));
   assert.equal(down.title, "No scan gave an answer");
   for (const words of [unscanned, down]) assert.doesNotMatch(words.text, /passed|safe/i);
+});
+
+test("a run that failed after its scan is scanned, and is never one that passed", () => {
+  const some = headline(numbers({ passed: 1, model_error: 1 }, 1));
+  assert.deepEqual([some.count, some.text], [0, "None of 2 scanned runs. 1 run got no answer from the model."]);
+  assert.match(headline(numbers({ blocked: 1, scan_error: 2 })).text, /2 runs were stopped because a scan failed\.$/);
+});
+
+test("an empty list of detectors does not claim more than is known", () => {
+  assert.match(nothingFound(numbers({ passed: 2 })).text, /^Every scan in this time was clean/);
+  assert.match(nothingFound(numbers({ passed: 2, scan_error: 1 })).text, /Some scans failed/);
+  assert.equal(nothingFound(numbers({ blocked: 1 })).title, "No detector was named");
+  assert.equal(nothingFound(numbers({ not_scanned: 1 })).title, "No scan results");
 });
 
 test("every result has its place in the bar", () => {
@@ -89,7 +103,7 @@ test("every result has its place in the bar", () => {
 
 test("places, sources and shares in words", () => {
   assert.deepEqual(blockedPlaces({ prompt: 3, reply: 0, agent: 0, gateway: 1, unknown: 2 }),
-    ["3 stopped at the prompt, before the model saw it", "1 stopped by the gateway"]);
+    ["3 stopped at the prompt, before the model saw it", "1 stopped by the gateway", "2 saved by an older version, which did not say where"]);
   assert.equal(sources({ playground: 1, gateway: 2, benchmark: 1 }),
     "1 Playground run and 2 Gateway Mode runs. 1 Benchmark run is not counted, because a benchmark only compares.");
   assert.equal(sources({ playground: 0, gateway: 0, benchmark: 0 }), "");
@@ -113,7 +127,7 @@ test("the sentence of the timeline", () => {
   const first = point("2026-03-02T09:00:00Z", { blocked: 1, passed: 1 });
   const second = point("2026-03-02T09:05:00Z", { passed: 5 });
   assert.equal(activityText([first, second], 300), "Most runs from 09:05 to 09:10: 5, none of them blocked.");
-  assert.equal(activityText([first], 3600), "All 2 runs on 2 Mar from 09:00 to 10:00, 1 of them blocked.");
+  assert.equal(activityText([first], 3600), "Both runs on 2 Mar from 09:00 to 10:00, 1 of them blocked.");
   assert.equal(activityText([point("2026-03-02T09:00:00Z", { passed: 1 })], 60), "One run at 09:00.");
   assert.equal(activityText([first, second], 86400), "Most runs on 2 Mar: 5, none of them blocked.");
   assert.equal(activityText([point("2026-03-02T09:00:00Z", {})], 60), "No runs in this time.");
@@ -123,6 +137,7 @@ test("no run is missing from the timeline, whatever its result", () => {
   const every = point("2026-03-02T09:00:00Z", Object.fromEntries([...VERDICT_IDS, "unknown"].map((id) => [id, 1])));
   const series = presentSeries([every]);
   assert.equal(series.reduce((sum, one) => sum + countOf(every, one), 0), every.runs);
+  assert.deepEqual(presentSeries([point("", { unknown: 1 })]).map((one) => one.label), ["Unknown result"]); // not "Failed"
   assert.deepEqual(presentSeries([point("", { passed: 2 })]).map((one) => one.label), ["Passed"]);
 });
 

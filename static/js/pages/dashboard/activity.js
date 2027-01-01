@@ -4,16 +4,17 @@ import { createChart } from "../../components/chart.js";
 import { el } from "../../core/dom.js";
 import { formatCount } from "../../core/format.js";
 import { verdictInfo } from "../../domain/verdicts.js";
-import { hatched, sameOnHover } from "./hatch.js";
+import { hatched, partClass, sameOnHover } from "./hatch.js";
 import { activityText, intervalLabel, intervalName } from "./words.js";
 
-// Three ways to fail share one part of a bar: nobody compares them over time, and the list of
-// results above the chart has each of them.
+// Two ways to fail share one part of a bar: nobody compares them over time, and the list of
+// results above the chart has both. A run without a known result did not have to fail.
 const SERIES = [
   { id: "blocked", token: "--bad" },
   { id: "masked", token: "--info" },
   { id: "detected_only", token: "--warn" },
-  { id: "failed", token: "--warn", failed: true, label: "Failed", verdicts: ["scan_error", "model_error", "unknown"] },
+  { id: "failed", token: "--warn", failed: true, label: "Failed", verdicts: ["scan_error", "model_error"] },
+  { id: "unknown", token: "--border-control", failed: true },
   { id: "not_scanned", token: "--border-control" },
   { id: "passed", token: "--ok", quiet: true },
 ].map((series) => ({ verdicts: [series.id], label: verdictInfo(series.id).label, ...series }));
@@ -88,7 +89,7 @@ export function createActivity() {
       step = data.period.step_seconds;
       text.textContent = activityText(points, step);
       legend.replaceChildren(...presentSeries(points).map((series) => el("li", {},
-        el("span", { class: `dash-part tone-${verdictInfo(series.verdicts[0]).tone}${series.failed ? " dash-part--failed" : ""}${series.quiet ? " dash-part--quiet" : ""}` }), series.label)));
+        el("span", { class: partClass(series.verdicts[0]) }), series.label)));
       return chart.draw();
     },
   };

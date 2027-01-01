@@ -122,6 +122,17 @@ def test_where_the_blocked_runs_were_stopped(add, numbers):
     assert sum(data["blocked_at"].values()) == data["threats_blocked"]
 
 
+def test_a_run_counts_as_scanned_when_any_scan_gave_an_answer(add, numbers):
+    add(trace(inbound=50, model=("error", 9000)), verdict="model_error")
+    add(trace(inbound=50, model=300, outbound=("error", 9000)), verdict="scan_error")
+    add(trace(inbound=("error", 9000), model=("skip", None)), verdict="scan_error")
+    add(trace(model=("error", 9000)), verdict="model_error")
+    add(None, verdict="passed")  # an older version, without the times of its steps
+    data = numbers()
+    assert (data["total_runs"], data["total_scans"]) == (5, 3)
+    assert sum(point["scans"] for point in data["timeline_points"]) == 3
+
+
 # ---- the time the numbers are about
 
 
