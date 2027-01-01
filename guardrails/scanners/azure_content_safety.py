@@ -5,6 +5,7 @@ The contract is in scanners/registry.py.
 
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from guardrails import outbound
 from guardrails.providers.base import https_endpoint, keyed_endpoint
@@ -13,15 +14,23 @@ from guardrails.scanners.result import empty_result, finish, make_check, not_set
 from guardrails.settings.store import setting_value
 
 ID = "azure"
-NAME = "Azure AI"
+NAME = "Azure AI Content Safety"
+ABOUT = "A cloud service of Microsoft, in your Azure subscription."
+SETUP = "azure-cs"
 COVERS = ("prompt_attack", "harmful_content")
 SCALE = "Severity of each category: 0, 2, 4 or 6. Prompt Shield answers only yes or no."
-NOTE = ("The two checks that this app asks for look for harmful content and prompt attacks. "
-        "Prompt Shield also reads tool results. A severity above 0 counts as detected.")
+NOTE = ("This app calls two of its checks: text categories and Prompt Shield. Azure has more, such "
+        "as blocklists and protected material.")
+COUNTS = ("Any severity above 0, or an attack reported by Prompt Shield. Azure leaves the limit for the "
+          "severity to its customers, and a higher one gives fewer detections.")
+READS = ("The texts of the user, the assistant and the tools. Prompt Shield gets the texts of the user and "
+         "the tools. Not the system prompt, tool calls or tool definitions.")
+MODERATES = {"Hate": ("hate",), "Violence": ("violence", "weapons"), "Sexual": ("sexual",),
+             "SelfHarm": ("self_harm",)}
 API_VERSION = "2024-09-01"
 REQUEST_TIMEOUT_SECONDS = 10
-# Two checks, one after the other, each with some time to connect.
-TIMEOUT_SECONDS = 2 * (REQUEST_TIMEOUT_SECONDS + 10) + 5
+# Both checks run at the same time, each with some time to connect.
+TIMEOUT_SECONDS = REQUEST_TIMEOUT_SECONDS + 15
 
 
 def read_config():
@@ -57,11 +66,15 @@ def scan(messages, config, tools=()):
     started = time.monotonic()
     result = {**empty_result(ID, NAME), "checks_failed": []}
     checks, answers = [], {}
-    for name, kind, check in (("Text categories", "harmful_content", _categories),
-                              ("Prompt Shield", "prompt_attack", _prompt_shield)):
+    endpoint = https_endpoint(config["endpoint"])
+    # At the same time: one after the other, the time would be that of this app, not of Azure.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        running = [(name, kind, pool.submit(check, messages, endpoint, config["key"]))
+                   for name, kind, check in (("Text categories", "harmful_content", _categories),
+                                             ("Prompt Shield", "prompt_attack", _prompt_shield))]
+    for name, kind, future in running:
         try:
-            found, details, detections, answers[name] = check(
-                messages, https_endpoint(config["endpoint"]), config["key"])
+            found, details, detections, answers[name] = future.result()
         except _CheckFailed as exc:
             logging.warning("Azure %s failed: %s", name, exc)
             reason = "%s did not run (%s)" % (name, exc)
@@ -127,7 +140,8 @@ def _prompt_shield(messages, endpoint, key):
     # A list, so that every entry is read: one without an answer is a failed check.
     in_documents = any([_attack_detected(item) for item in analysis])  # noqa: C419
     attack = by_user or in_documents
-    place = "in the prompt" if by_user else "in a tool result"
+    place = " and ".join(name for name, hit in (("in the prompt", by_user),
+                                               ("in a tool result", in_documents)) if hit)
     check = make_check("Prompt Shield", "prompt_attack", "detected" if attack else "clear",
                        "Attack detected " + place if attack else "No attack detected",
                        user_prompt=by_user, documents=in_documents)

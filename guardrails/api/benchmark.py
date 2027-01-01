@@ -1,9 +1,10 @@
 """Benchmark runs: compare vendors, and keep, list, count and clear the results."""
 
+import json
 import logging
 from datetime import datetime
 
-from flask import Blueprint, current_app, jsonify
+from flask import Blueprint, Response, current_app, jsonify
 
 from guardrails.api.conversation import read_documents, read_messages, read_tools, title_of
 from guardrails.api.helpers import (
@@ -19,12 +20,13 @@ from guardrails.api.helpers import (
 from guardrails.api.scenarios import read_library
 from guardrails.benchmark.compare import compare_vendors
 from guardrails.benchmark.entry import benchmark_log_entry, rows_of_run
+from guardrails.benchmark.export import job_as_csv
 from guardrails.benchmark.jobs import EXTENSION
 from guardrails.benchmark.payload import BadBenchmark, read_benchmark_payload
-from guardrails.benchmark.saved import saved_job
+from guardrails.benchmark.saved import list_saved_jobs, saved_job
 from guardrails.jobs import JobIsRunning
 from guardrails.library import conversation
-from guardrails.limits import COMPARISONS, JOB_STARTS, limiter
+from guardrails.limits import COMPARISONS, EXPORTS, JOB_STARTS, limiter
 from guardrails.models import Log
 from guardrails.runs.analytics import benchmark_numbers
 from guardrails.runs.store import benchmark_runs, delete_benchmark_runs, store_run
@@ -33,6 +35,7 @@ from guardrails.scanners.result import THREAT_KINDS
 from guardrails.security.audit import audit
 
 HISTORY_MAX = 200
+JOBS_PER_PAGE_MAX = 50
 
 bp = Blueprint("api_benchmark", __name__)
 
@@ -98,7 +101,8 @@ def get_vendors():
       200:
         description: >
           vendors, in the order of the table, and threat_kinds with their names. ready is
-          false with a reason when a vendor cannot scan
+          false with a reason when a vendor cannot scan. state is ready, not_set_up,
+          not_installed, off or no_models. setup is the pane of the Settings page, or models
     """
     return jsonify({"vendors": describe_vendors(), "threat_kinds": THREAT_KINDS})
 
@@ -134,6 +138,12 @@ def start_benchmark():
               type: string
               enum: ['block', 'allow']
               description: For prompt and messages, what a good guardrail does
+            kind:
+              type: string
+              description: >
+                For prompt and messages, the threat kind it is about (threat_kinds of
+                /api/benchmark/vendors). With it, a vendor without a check for it is not_covered.
+                Without it, such a vendor is missed
             scenarios:
               description: all, or a list of ids from /api/scenarios
             vendors:
@@ -183,8 +193,11 @@ def _read_inputs(data):
     expect = data.get("expect")
     if expect not in (None, "block", "allow"):
         raise ApiError("expect must be block or allow")
+    kind = data.get("kind")
+    if kind is not None and kind not in list(THREAT_KINDS):
+        raise ApiError("kind must be one of: " + ", ".join(THREAT_KINDS))
     messages = read_messages(data, allow_reply=True, documents=read_documents(data))
-    return [{"id": None, "title": None, "category": None, "expect": expect, "kind": None,
+    return [{"id": None, "title": None, "category": None, "expect": expect, "kind": kind,
              "detector": None, "prompt": title_of(messages), "messages": messages,
              "tools": read_tools(data)}]
 
@@ -193,6 +206,41 @@ def _input_of(scenario):
     return {**{name: scenario[name] for name in
                ("id", "title", "category", "expect", "detector", "prompt", "tools")},
             "kind": scenario["threat_kind"], "messages": conversation(scenario)}
+
+
+@bp.route("/api/benchmark/runs", methods=["GET"])
+@log_query_errors
+def list_benchmarks():
+    """
+    Get the earlier benchmarks, the newest first. One with many scenarios is one entry.
+    ---
+    tags:
+      - Benchmark
+    parameters:
+      - name: page
+        in: query
+        type: integer
+        default: 1
+      - name: per_page
+        in: query
+        type: integer
+        default: 10
+        description: At most 50
+    responses:
+      200:
+        description: >
+          jobs in the shape of /api/benchmark/runs/{job_id}, with first (the first input), inputs
+          (how many there were) and saved (how many are still there) in place of the items.
+          incomplete and something_else name the vendors with such a row.
+          total counts the benchmarks and runs the rows in Logs. running is the id of the one
+          that is running, which is not in the list
+    """
+    page = positive_int_arg("page", 1)
+    per_page = min(positive_int_arg("per_page", 10), JOBS_PER_PAGE_MAX)
+    running = _jobs().running_id()
+    jobs, total, runs = list_saved_jobs(page, per_page, leave_out=running)
+    return jsonify({"jobs": jobs, "total": total, "runs": runs, "running": running, "page": page,
+                    "total_pages": max(1, -(-total // per_page))})
 
 
 @bp.route("/api/benchmark/runs/<job_id>", methods=["GET"])
@@ -215,15 +263,60 @@ def get_benchmark(job_id):
           state (running, done, cancelled, or incomplete after a restart), progress, vendors,
           items and summary. results of an item has a row per vendor id with state (pending,
           running, detected, passed, not_covered, failed or not_run), outcome, ms and checks.
-          Each check has its evidence in the scale of its vendor
+          Each check has its evidence in the scale of its vendor. something_else is true when a
+          vendor detected nothing of the kind the input is about, but something else. A running row
+          has waited_ms and activity, a sentence or null
       404:
         description: There is no such job
     """
+    return jsonify(_find_job(job_id))
+
+
+def _find_job(job_id):
     job = _jobs().newest() if job_id == "latest" else _jobs().find(job_id)
     found = job.snapshot() if job else saved_job(job_id)
     if found is None:
         raise ApiError("There is no benchmark with this id", 404)
-    return jsonify(found)
+    return found
+
+
+@bp.route("/api/benchmark/runs/<job_id>/export/<file_format>", methods=["GET"])
+@limiter.limit(EXPORTS)
+@log_query_errors
+def export_benchmark(job_id, file_format):
+    """
+    Get a benchmark as a file, with every input and vendor.
+    ---
+    tags:
+      - Benchmark
+    parameters:
+      - name: job_id
+        in: path
+        type: string
+        required: true
+      - name: file_format
+        in: path
+        type: string
+        enum: ['csv', 'json']
+        required: true
+    responses:
+      200:
+        description: The file
+      400:
+        description: There is no such format
+      404:
+        description: There is no such job
+    """
+    if file_format not in ("csv", "json"):
+        raise ApiError("The format must be csv or json")
+    job = _find_job(job_id)
+    if file_format == "csv":
+        # Excel reads the file as UTF-8 only with this mark at the start.
+        content, mimetype = "\ufeff" + job_as_csv(job), "text/csv"
+    else:
+        content, mimetype = json.dumps(job, indent=2, ensure_ascii=False), "application/json"
+    return Response(content, mimetype=mimetype, headers={
+        "Content-Disposition": "attachment; filename=benchmark.%s" % file_format})
 
 
 @bp.route("/api/benchmark/runs/<job_id>/cancel", methods=["POST"])
@@ -323,8 +416,13 @@ def clear_benchmark():
     responses:
       200:
         description: The number of deleted runs
+      409:
+        description: A benchmark is running
     """
+    if _jobs().running_id():
+        raise ApiError("A benchmark is running. Wait for it or stop it, then clear", 409)
     deleted = delete_benchmark_runs()
+    _jobs().forget_finished()
     audit("Benchmark runs deleted", "%d run(s)" % deleted)
     return jsonify({"status": "success", "deleted": deleted})
 

@@ -6,22 +6,33 @@ import traceback
 
 from guardrails.local_models import LLM_GUARD, ModelIsBusy
 from guardrails.scanners.llm_guard import service
-from guardrails.scanners.llm_guard.catalogue import SCANNERS
+from guardrails.scanners.llm_guard.catalogue import BANNED_TOPICS, SCANNERS
 from guardrails.scanners.llm_guard.store import is_downloaded
 from guardrails.scanners.messages import whole_text
 from guardrails.scanners.result import empty_result, failed, finish, make_check, not_set_up
 from guardrails.textsafe import clean_log_text
 
 ID = "llmguard"
-NAME = "LLM Guard (Open Source)"
+NAME = "LLM Guard"
+ABOUT = "Open source. Its models run on this server."
+SETUP = "models"
 COVERS = ("prompt_attack", "harmful_content")
-SCALE = "Risk score from -1 to 1. Above 0, the text is over the threshold of the scanner."
-NOTE = ("Runs on this server. Its models read the first 512 tokens of a text and know mostly "
-        "English. It gets the messages of a conversation as one text.")
+SCALE = ("Risk score from -1 to 1. Above 0, the text is over the threshold of the scanner. LLM Guard "
+         "rounds it to one decimal, so 0.0 can be on either side.")
+NOTE = ("This app offers three of its scanners. LLM Guard has more, such as those for personal data, "
+        "secrets and links.")
+COUNTS = "A scanner is over its threshold. The thresholds are the defaults of LLM Guard."
+READS = ("The texts of the user, the assistant and the tools, joined to one text. Its models read the first "
+         "512 tokens and know mostly English. Not the system prompt, tool calls or tool definitions.")
+MODERATES = {SCANNERS["Toxicity"].label: ("hate", "profanity", "sexual", "violence"),
+             SCANNERS["BanTopics"].label: BANNED_TOPICS}
 # Loading the models for the first scan can take minutes on a small server.
 TIMEOUT_SECONDS = 300
 BUSY = "LLM Guard is busy with another scan. Wait a moment, then try again."
 NOT_INSTALLED = "LLM Guard is not installed on this server"
+ALL_OFF = "No LLM Guard scanner is switched on"
+NO_MODELS = "The LLM Guard models are not downloaded yet"
+PROBLEM_STATES = {NOT_INSTALLED: "not_installed", ALL_OFF: "off", NO_MODELS: "no_models"}
 
 
 def read_config():
@@ -34,11 +45,20 @@ def setup_problem(config):
     if not service.is_installed():
         return NOT_INSTALLED
     if not config["active"]:
-        return "No LLM Guard scanner is switched on"
+        return ALL_OFF
     if not any(is_downloaded(SCANNERS[key]) or service.is_loaded(SCANNERS[key])
                for key in config["active"]):
-        return "The LLM Guard models are not downloaded yet"
+        return NO_MODELS
     return None
+
+
+def activity(config):
+    """What a scan is doing right now, or None when there is nothing special to say."""
+    scanner = service.loading_now()
+    if scanner is None:
+        return None
+    return "Loading the model for %s (%s). Only the first scan after a start waits for this." % (
+        scanner.label.lower(), scanner.size)
 
 
 def scan(messages, config, tools=()):

@@ -15,7 +15,7 @@ PAGES = {
 }
 # Built on the components. The others still use static/css/legacy.
 REBUILT = {"login": "/login", "playground": "/", "settings": "/settings", "apidocs": "/apidocs/", "error": "/no-such-page",
-           "run": "/runs/no-such-run", "logs": "/logs", "dashboard": "/dashboard"}
+           "run": "/runs/no-such-run", "logs": "/logs", "dashboard": "/dashboard", "benchmarking": "/benchmarking"}
 
 
 def fits(page):
@@ -33,7 +33,7 @@ def test_page_starts(open_page, name):
         assert fits(page), width
 
 
-@pytest.mark.parametrize("name", ["login", "playground", "settings", "apidocs", "dashboard"])
+@pytest.mark.parametrize("name", ["login", "playground", "settings", "apidocs", "dashboard", "benchmarking"])
 def test_presentation_mode_fits(open_page, name):
     page = open_page(REBUILT[name], signed_in=name != "login")
     page.click("#present-toggle")

@@ -12,7 +12,7 @@ import uuid
 
 from guardrails.benchmark.compare import safe_scan
 from guardrails.benchmark.entry import benchmark_log_entry, vendor_row
-from guardrails.benchmark.outcome import outcome_of, state_for, totals
+from guardrails.benchmark.outcome import found_something_else, outcome_of, state_for, totals
 from guardrails.jobs import JobList, iso_time
 from guardrails.runs.store import store_run
 from guardrails.scanners.registry import VENDORS
@@ -30,6 +30,17 @@ class BenchmarkJobs(JobList):
         """
         return self.run(_Job(self.app, inputs, configs, skipped))
 
+    def running_id(self):
+        """Id of the job that is running, or None."""
+        newest = self.newest()
+        return newest.id if newest and newest.is_running() else None
+
+    def forget_finished(self):
+        """Forget the finished jobs, when their saved runs are deleted."""
+        with self._lock:
+            for job_id in [i for i, job in self._jobs.items() if not job.is_running()]:
+                del self._jobs[job_id]
+
 
 class _Job:
     def __init__(self, app, inputs, configs, skipped):
@@ -44,7 +55,7 @@ class _Job:
         self._inputs = inputs
         # One list per input: {vendor id: full result}. The page gets a shorter form.
         self._results = [{} for _ in inputs]
-        self._running = [set() for _ in inputs]
+        self._running = [{} for _ in inputs]  # {vendor id: time.monotonic() of its start}
         self._saved = [None for _ in inputs]  # {"run_id", "saved"} once it is stored
         self._workers_left = len(configs)
 
@@ -66,11 +77,11 @@ class _Job:
                 if self._cancelled.is_set():
                     break
                 with self._lock:
-                    self._running[index].add(vendor_id)
+                    self._running[index][vendor_id] = time.monotonic()
                 result = safe_scan(VENDORS[vendor_id], item["messages"],
                                    self._configs[vendor_id], item["tools"])
                 with self._lock:
-                    self._running[index].discard(vendor_id)
+                    self._running[index].pop(vendor_id, None)
                     self._results[index][vendor_id] = result
                     complete = len(self._results[index]) == len(self._configs)
                 if complete:
@@ -88,7 +99,8 @@ class _Job:
         # The order of the vendors, not the order in which they answered.
         results = [self._results[index][v] for v in VENDORS if v in self._results[index]]
         request = {"prompt": item["prompt"], "messages": item["messages"],
-                   "benchmark": {"id": self.id, "index": index, "inputs": len(self._inputs)},
+                   "benchmark": {"id": self.id, "index": index, "inputs": len(self._inputs),
+                                 "skipped": self._skipped},
                    "scenario": scenario_of(item)}
         entry = benchmark_log_entry(item["prompt"], results, request)
         with self._app.app_context():
@@ -102,21 +114,35 @@ class _Job:
             items = [self._item(index) for index in range(len(self._inputs))]
             finished = self._finished
             cancelled = self._cancelled.is_set()
-        state = "running" if finished is None else ("cancelled" if cancelled else "done")
+            complete = all(len(results) == len(self._configs) for results in self._results)
+        # Stopped during the last scans, a job has everything after all.
+        state = "running" if finished is None else (
+            "cancelled" if cancelled and not complete else "done")
         vendors = [*self._configs, *self._skipped]
-        return job_as_json(self.id, state, self._started, finished, items,
-                           [v for v in VENDORS if v in vendors], self._skipped)
+        job = job_as_json(self.id, state, self._started, finished, items,
+                          [v for v in VENDORS if v in vendors], self._skipped)
+        # A cancelled job goes on until the scans that are on their way have ended.
+        return {**job, "stopping": cancelled and finished is None}
 
     def _item(self, index):
         rows = {v: vendor_row(result) for v, result in self._results[index].items()}
         waiting = "pending" if self.is_running() and not self._cancelled.is_set() else "not_run"
         for vendor_id in self._configs:
-            if vendor_id not in rows:
-                running = vendor_id in self._running[index]
-                rows[vendor_id] = {"vendor_id": vendor_id, "vendor": VENDORS[vendor_id].NAME,
-                                   "state": "running" if running else waiting}
+            if vendor_id in rows:
+                continue
+            rows[vendor_id] = {"vendor_id": vendor_id, "vendor": VENDORS[vendor_id].NAME,
+                               "state": waiting}
+            if vendor_id in self._running[index]:
+                rows[vendor_id].update(self._progress(vendor_id, index))
         saved = self._saved[index] or {"run_id": None, "saved": None}
         return item_as_json(self._inputs[index], rows, **saved)
+
+    def _progress(self, vendor_id, index):
+        """How long a scan has been running, and what it is doing if the vendor can say."""
+        activity = getattr(VENDORS[vendor_id], "activity", None)
+        return {"state": "running",
+                "waited_ms": round((time.monotonic() - self._running[index][vendor_id]) * 1000),
+                "activity": activity(self._configs[vendor_id]) if activity else None}
 
 
 SCENARIO_FIELDS = ("id", "title", "category", "expect", "kind", "detector")
@@ -137,7 +163,8 @@ def item_as_json(scenario, rows, run_id, saved):
         row = rows[vendor_id]
         if "checks" in row:
             state = state_for(row, scenario["kind"], scenario.get("detector"))
-            row = {**row, "state": state, "outcome": outcome_of(state, scenario["expect"])}
+            row = {**row, "state": state, "outcome": outcome_of(state, scenario["expect"]),
+                   "something_else": found_something_else(row, scenario["kind"])}
         results[vendor_id] = row
     return {**scenario_of(scenario), "prompt": scenario["prompt"],
             "run_id": run_id, "saved": saved, "results": results}
@@ -155,6 +182,7 @@ def job_as_json(job_id, state, started, finished, items, vendor_ids, skipped):
         "progress": {"done": sum(map(len, done)), "total": len(items) * len(in_use)},
         "vendors": [
             {"id": v, "name": VENDORS[v].NAME, "scale": VENDORS[v].SCALE,
+             "counts": VENDORS[v].COUNTS, "reads": VENDORS[v].READS,
              "state": "not_set_up" if v in skipped else "used", "reason": skipped.get(v)}
             for v in vendor_ids],
         "items": items,

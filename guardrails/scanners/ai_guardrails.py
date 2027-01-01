@@ -17,9 +17,13 @@ from guardrails.textsafe import clean_log_text
 
 ID = "guardrails"
 NAME = "Check Point AI Guardrails"
+ABOUT = "A cloud service of Check Point."
+SETUP = "guardrails"
 COVERS = tuple(THREAT_KINDS)
 SCALE = "Confidence level of each detector, from l1 (confident) to l5 (unlikely)."
 NOTE = "The policy of your AI Guardrails project decides which detectors run."
+COUNTS = "A detector of your project's policy reports it, in Block mode and in Detect mode."
+READS = "The whole conversation with its roles, the system prompt, tool calls and tool definitions."
 TIMEOUT_SECONDS = GUARD_TIMEOUT + 15
 
 _KIND_OF_GROUP = {"prompt_attack": "prompt_attack", "moderated_content": "harmful_content",

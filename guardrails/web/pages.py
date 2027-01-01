@@ -5,7 +5,6 @@ from flask_login import login_required
 
 from guardrails.runs.pairs import other_side
 from guardrails.runs.store import find_run
-from guardrails.scanners import azure_content_safety
 
 bp = Blueprint("pages", __name__)
 
@@ -51,13 +50,8 @@ def run(run_id):
 @bp.route("/benchmarking")
 @login_required
 def benchmarking():
-    """
-    Render the competitor benchmarking dashboard.
-    """
-    return render_template(
-        "benchmarking.html",
-        is_azure_content_safety_configured=azure_content_safety.is_configured(),
-    )
+    """The benchmark. Its script loads the vendors and the earlier comparisons."""
+    return render_template("benchmarking.html")
 
 
 @bp.route("/apidocs/")

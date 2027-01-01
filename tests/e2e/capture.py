@@ -173,6 +173,15 @@ def _delete_demo(page, app):
     delete_rows(app, DEMO_ID)
 
 
+def _benchmark_library(page, app):
+    page.click("#tab-library")
+
+
+def _benchmark_models(page, app):
+    page.click("#open-models")
+    page.wait_for_selector(".models__item")
+
+
 @contextlib.contextmanager
 def _app_without_keys(_browser, port):
     with running_app(port) as app:
@@ -212,6 +221,8 @@ WITHOUT_KEYS = {
     "run-missing": ("/runs/no-such-run", True, None, None),
     "gateway": ("/gateway/", True, None, None),
     "benchmarking": ("/benchmarking", True, None, None),
+    "benchmarking-library": ("/benchmarking", True, _benchmark_library, None),
+    "benchmarking-models": ("/benchmarking", True, _benchmark_models, None),
     "dashboard": ("/dashboard", True, None, None),
     "logs": ("/logs", True, None, None),
 }

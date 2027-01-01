@@ -1638,8 +1638,11 @@ def test_pages_have_no_inline_scripts(logged_in_client, no_model_lists, gateway_
 # ---------------------------------------------------------------------------
 
 
+JS = Path(__file__).parent.parent / "static" / "js"
+
+
 def _js(relative):
-    return (Path(__file__).parent.parent / "static" / "js" / relative).read_text(encoding="utf-8")
+    return (JS / relative).read_text(encoding="utf-8")
 
 
 def _js_function(source, signature):
@@ -1652,10 +1655,10 @@ def test_frontend_redirects_to_login_on_401():
     api_fetch = _js_function(utils, "export async function apiFetch")
     assert "response.status === 401" in api_fetch and "redirectToLogin()" in api_fetch
     assert 'window.location.assign("/login")' in _js("core/api.js")
-    for page in ("pages/benchmarking.js",):
-        source = _js(page)
-        assert "apiFetch(" in source, page
-        assert not re.search(r"(?<![\w.])fetch\(", source), page  # every API call goes through apiFetch
+    # Every call of a page goes through core/, which goes to the sign-in page on a 401.
+    for page in sorted((JS / "pages").rglob("*.js")):
+        if page.name != "gateway.js":
+            assert not re.search(r"(?<![\w.])fetch\(", page.read_text(encoding="utf-8")), page
 
 
 def test_frontend_never_shows_a_failed_scan_as_safe():
@@ -1665,13 +1668,6 @@ def test_frontend_never_shows_a_failed_scan_as_safe():
     display = _js_function(_js("shared/traffic-flow.js"), "export function displayResults")
     assert "data.guardrails_outbound_error" in display and "scanToStages(" in display
     assert "data.request_failed" in display
-
-
-def test_benchmark_counts_a_key_only_guard_as_configured():
-    steps = _js_function(_js("pages/benchmarking.js"), "function resetProgressSteps")
-    assert "guardrails_key_configured" in steps
-    assert "config.guardrails_configured" not in steps
-
 
 
 def test_quoted_admin_values_from_docker_env_file_are_unquoted(monkeypatch):
