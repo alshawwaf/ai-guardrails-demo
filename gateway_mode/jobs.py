@@ -33,13 +33,14 @@ from typing import Any, Callable, Dict, Hashable, List, Optional
 from aiguard import redact as _redact
 from aiguard.errors import AiguardError
 
-__all__ = ["Job", "JobFailure", "JobBusyError", "JobRegistry", "error_dict", "file_name"]
+__all__ = ["Job", "JobFailure", "JobBusyError", "JobRegistry", "error_dict",
+           "result_error", "file_name", "now_iso"]
 
 FINAL_STEP_STATES = frozenset({"done", "failed", "skipped", "manual", "pass", "fail", "warn",
                                "skip", "warning", "ok", "error"})
 
 
-def _now_iso() -> str:
+def now_iso() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -59,6 +60,14 @@ def error_dict(exc: BaseException, *, log_path: Optional[str] = None) -> Dict[st
             state="The operation stopped. See the log for what was done before the error.",
         ).to_dict()
     return _with_log(data, log_path)
+
+
+def result_error(res: Any, fallback: str) -> Dict[str, Any]:
+    """Five-field error of an :class:`aiguard.plan.ApplyResult` that is not ``ok``."""
+    if res.error is not None:
+        return res.error.to_dict()
+    return AiguardError(res.message or fallback, code="plan.failed",
+                        state=res.to_dict().get("state")).to_dict()
 
 
 def _with_log(data: Dict[str, Any], log_path: Optional[str]) -> Dict[str, Any]:
@@ -103,7 +112,7 @@ class Job(object):
         self.error: Optional[Dict[str, Any]] = None
         self.log_line: Optional[int] = None
         self.log_path = log_path
-        self.started_at = _now_iso()
+        self.started_at = now_iso()
         self.finished_at: Optional[str] = None
         self._t0 = time.monotonic()
         self._t1: Optional[float] = None
@@ -142,7 +151,7 @@ class Job(object):
             if idx is None:
                 self._index[sid] = len(self._steps)
                 self._steps.append({"id": sid, "title": sid, "status": st, "pct": pct_v,
-                                    "message": msg, "at": _now_iso()})
+                                    "message": msg, "at": now_iso()})
             else:
                 step = self._steps[idx]
                 step["status"] = st
@@ -150,7 +159,7 @@ class Job(object):
                     step["pct"] = pct_v
                 if msg:
                     step["message"] = msg
-                step["at"] = _now_iso()
+                step["at"] = now_iso()
             if msg:
                 self.message = msg
             self._recompute()
@@ -183,7 +192,7 @@ class Job(object):
             if status == "done":
                 self.progress = 100
             self._t1 = time.monotonic()
-            self.finished_at = _now_iso()
+            self.finished_at = now_iso()
 
     @property
     def running(self) -> bool:

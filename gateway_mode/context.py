@@ -63,6 +63,37 @@ def mask_hint(value: Optional[str]) -> str:
     return "****" + value[-4:]
 
 
+_RESULT_KEYS = ("expect", "matched", "evidence", "reason", "category_source", "confidence_label",
+                "provider", "host", "http_status", "content_type", "ms", "inspected", "issuer",
+                "log_match", "prompt_id")
+
+
+def _log_entry(rd: Dict[str, Any], *, gateway: Optional[str], kind: str, user: Optional[str],
+               diagnosis: Optional[List[str]]) -> Dict[str, Any]:
+    """One prompt result in the shape of the app's Logs."""
+    verdict = str(rd.get("verdict") or "")
+    blocked = verdict == "BLOCKED"
+    category = rd.get("category") or None
+    error = rd.get("error") if isinstance(rd.get("error"), dict) else {}
+    result = {key: rd.get(key) for key in _RESULT_KEYS}
+    result.update(flagged=blocked, verdict=verdict, category=category, gateway=gateway,
+                  result_id=rd.get("id"), diagnosis=list(diagnosis or []))
+    return {
+        "timestamp": rd.get("sent_at"),
+        "prompt": rd.get("prompt") or "",
+        "verdict": verdict,
+        "category": category if blocked else None,
+        "attack_vectors": [category or "AI Agent Security"] if blocked else [],
+        "result": result,
+        "request": {
+            "mode": "gateway", "kind": kind, "provider": rd.get("provider"),
+            "model": rd.get("model"), "prompt_id": rd.get("prompt_id"),
+            "expect": rd.get("expect"), "gateway": gateway, "user": user,
+        },
+        "error": error.get("what") if verdict == "ERROR" else None,
+    }
+
+
 class GatewayContext(object):
     """Per-app state: settings access, the session store and the job registry."""
 
@@ -244,38 +275,8 @@ class GatewayContext(object):
         if self.record_log is None or not isinstance(rd, dict):
             return
         try:
-            verdict = str(rd.get("verdict") or "")
-            blocked = verdict == "BLOCKED"
-            cat = rd.get("category") or None
-            vectors = [cat] if (blocked and cat) else (["AI Agent Security"] if blocked else [])
-            err = rd.get("error") if isinstance(rd.get("error"), dict) else {}
-            entry = {
-                "timestamp": rd.get("sent_at"),
-                "prompt": rd.get("prompt") or "",
-                "verdict": verdict,
-                "category": cat if blocked else None,
-                "attack_vectors": vectors,
-                "result": {
-                    "flagged": blocked, "verdict": verdict, "expect": rd.get("expect"),
-                    "matched": rd.get("matched"), "evidence": rd.get("evidence"),
-                    "reason": rd.get("reason"), "category": cat,
-                    "category_source": rd.get("category_source"),
-                    "confidence_label": rd.get("confidence_label"),
-                    "provider": rd.get("provider"), "host": rd.get("host"),
-                    "http_status": rd.get("http_status"), "content_type": rd.get("content_type"),
-                    "ms": rd.get("ms"), "inspected": rd.get("inspected"),
-                    "issuer": rd.get("issuer"), "gateway": gateway,
-                    "log_match": rd.get("log_match"), "prompt_id": rd.get("prompt_id"),
-                    "result_id": rd.get("id"), "diagnosis": list(diagnosis or []),
-                },
-                "request": {
-                    "mode": "gateway", "kind": kind, "provider": rd.get("provider"),
-                    "model": rd.get("model"), "prompt_id": rd.get("prompt_id"),
-                    "expect": rd.get("expect"), "gateway": gateway, "user": user,
-                },
-                "error": (err.get("what") if verdict == "ERROR" else None),
-            }
-            self.record_log(_redact.redact_obj(entry))
+            self.record_log(_redact.redact_obj(_log_entry(
+                rd, gateway=gateway, kind=kind, user=user, diagnosis=diagnosis)))
         except Exception as exc:  # noqa: BLE001 - the demo result stands without the app log
             if log is not None:
                 try:

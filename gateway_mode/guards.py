@@ -88,17 +88,6 @@ def is_connected(sess: Any) -> bool:
         return False
 
 
-def match_logs(sess: Any) -> Optional[str]:
-    """Match the results to the gateway logs; the reason it failed, or None."""
-    try:
-        failure = sess.correlate()
-    except AiguardError as exc:
-        return exc.what
-    if isinstance(failure, dict) and failure.get("what"):
-        return str(failure["what"])
-    return None
-
-
 def client_id(owner: Key) -> Dict[str, str]:
     """Who pressed the button, for the log. Many people can share one login, so the address
     and a short hash of the browser id tell them apart."""
@@ -161,67 +150,76 @@ def provider_field(data: Dict[str, Any]) -> str:
     return name
 
 
+def _json_body() -> Dict[str, Any]:
+    """The JSON object of a POST, or :class:`BadInput` (415, 413 or 400)."""
+    if not request.is_json:
+        raise BadInput("Send the request as JSON (Content-Type: application/json)",
+                       code="web.unsupported_media_type", status=415)
+    length = request.content_length
+    if ((length is not None and length > MAX_BODY_BYTES)
+            or len(request.get_data(cache=True)) > MAX_BODY_BYTES):
+        raise BadInput("The request is too large", code="web.too_large", status=413)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise BadInput("The request body must be a JSON object", code="web.bad_json")
+    return data
+
+
+def _log_unexpected(entry: Optional[_store.Entry], exc: Exception) -> None:
+    """The type goes to the run log, the traceback to its debug level."""
+    if entry is None:
+        return
+    try:
+        entry.session.log.error("web", "unexpected error in %s" % request.path,
+                                type=type(exc).__name__)
+        entry.session.log.debug("web", "traceback", traceback="".join(
+            traceback.format_exception(type(exc), exc, exc.__traceback__)).rstrip())
+    except Exception:  # noqa: BLE001 - the answer matters more than the log
+        pass
+
+
+def _failed(exc: Exception, operation: str, status: int):
+    """Answer with the five-field error and remember it for Diagnostics."""
+    store = gateway_context().store
+    owner = owner_key()
+    entry = store.get(owner, touch=False) if owner else None
+    if not isinstance(exc, AiguardError):
+        _log_unexpected(entry, exc)
+    err = error_dict(exc, log_path=log_path_of(entry))
+    store.remember_error(owner, err, operation)
+    return error_response(err, status)
+
+
 def api(fn: Callable[..., Any]) -> Callable[..., Any]:
-    """JSON API wrapper: JSON-object bodies for POST (415/413/400 otherwise), five-field
-    errors for refused input and AiguardError. The last error stays for Diagnostics until
-    the same operation works."""
+    """JSON API wrapper: JSON-object bodies for POST, five-field errors for refused input
+    and AiguardError. The last error stays for Diagnostics until the same operation works."""
     operation = fn.__name__.replace("api_", "", 1)
 
     @wraps(fn)
     def wrapper(*args: Any, **kwargs: Any):
-        if request.method == "POST":
-            if not request.is_json:
-                return error_response(BadInput(
-                    "Send the request as JSON (Content-Type: application/json)",
-                    code="web.unsupported_media_type", status=415).to_dict(), 415)
-            length = request.content_length
-            if length is not None and length > MAX_BODY_BYTES:
-                return error_response(BadInput("The request is too large",
-                                               code="web.too_large", status=413).to_dict(), 413)
-            raw = request.get_data(cache=True)
-            if len(raw) > MAX_BODY_BYTES:
-                return error_response(BadInput("The request is too large",
-                                               code="web.too_large", status=413).to_dict(), 413)
-            data = request.get_json(silent=True)
-            if not isinstance(data, dict):
-                return error_response(BadInput("The request body must be a JSON object",
-                                               code="web.bad_json").to_dict(), 400)
-            g.gw_body = data
         try:
+            if request.method == "POST":
+                g.gw_body = _json_body()
             response = fn(*args, **kwargs)
             if request.method == "POST" and response.status_code == 200:    # 202: a job
                 gateway_context().store.resolve_error(owner_key(), operation)
             return response
         except _store.SessionClosed:
-            exc = session_closed()
-            return error_response(exc.to_dict(), exc.status)
+            return _refused(session_closed())
         except _store.TooManySessions:
-            exc = too_many_sessions()
-            return error_response(exc.to_dict(), exc.status)
+            return _refused(too_many_sessions())
         except BadInput as exc:
-            return error_response(exc.to_dict(), exc.status, headers=exc.headers)
+            return _refused(exc)
         except AiguardError as exc:
-            owner = owner_key()
-            entry = gateway_context().store.get(owner, touch=False) if owner else None
-            err = error_dict(exc, log_path=log_path_of(entry))
-            gateway_context().store.remember_error(owner, err, operation)
-            return error_response(err, http_status(exc))
+            return _failed(exc, operation, http_status(exc))
         except Exception as exc:  # noqa: BLE001 - JSON five-field error, details in the run log
-            owner = owner_key()
-            entry = gateway_context().store.get(owner, touch=False) if owner else None
-            if entry is not None:
-                try:
-                    entry.session.log.error("web", "unexpected error in %s" % request.path,
-                                            type=type(exc).__name__)
-                    entry.session.log.debug("web", "traceback", traceback="".join(
-                        traceback.format_exception(type(exc), exc, exc.__traceback__)).rstrip())
-                except Exception:  # noqa: BLE001
-                    pass
-            err = error_dict(exc, log_path=log_path_of(entry))
-            gateway_context().store.remember_error(owner, err, operation)
-            return error_response(err, 500)
+            return _failed(exc, operation, 500)
 
     return wrapper
+
+
+def _refused(exc: BadInput):
+    return error_response(exc.to_dict(), exc.status, headers=exc.headers)
 
 
 def start_job(owner: Key, entry: _store.Entry, kind: str, fn: Callable[..., Any], *,
