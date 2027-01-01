@@ -12,13 +12,22 @@
 <div class="stack stack--loose">
   <section class="stack" aria-labelledby="gw-diag-error-title">
     <h2 id="gw-diag-error-title">Last error</h2>
-    <div data-gw="diag-error"></div>
+    <div data-gw="diag-error" class="stack stack--tight"></div>
   </section>
 
-  <section class="stack" aria-labelledby="gw-diag-install-title">
-    <h2 id="gw-diag-install-title">Policy on the gateway</h2>
-    <div data-gw="diag-install"></div>
-  </section>
+  <div class="gw-columns gw-columns--even">
+    <section class="card stack" aria-labelledby="gw-diag-install-title">
+      <h2 id="gw-diag-install-title">Policy on the gateway</h2>
+      <div data-gw="diag-install"></div>
+    </section>
+    <section class="card stack" aria-labelledby="gw-diag-session-title">
+      <div class="card__head gw-flat">
+        <h2 id="gw-diag-session-title">This session</h2>
+        <span data-gw="session-copy"></span>
+      </div>
+      <div data-gw="diag-session"></div>
+    </section>
+  </div>
 
   <section class="card card--flush" aria-labelledby="gw-diag-log-title">
     <div class="card__head">
@@ -41,6 +50,7 @@
           <select id="gw-log-component" class="select"><option value="">All parts</option></select>
         </div>
         <button type="button" class="btn" id="gw-log-refresh">Refresh</button>
+        <span data-gw="log-copy"></span>
         <label class="check"><input type="checkbox" id="gw-log-follow" checked> Follow while something runs</label>
       </div>
     </div>

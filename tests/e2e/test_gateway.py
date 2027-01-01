@@ -48,7 +48,10 @@ def go(page, lab, step):
     page.wait_for_load_state("networkidle")
 
 
-def see(page, text, inside="main"):
+PAGE = ".gateway-page > :not(.gw-rail)"  # the line of steps repeats some of the words
+
+
+def see(page, text, inside=PAGE):
     page.locator(inside).get_by_text(text).first.wait_for()
 
 
@@ -72,18 +75,19 @@ def test_from_connect_to_rollback(gateway_page, lab):
     page.click("text=Start the demo")
     page.click("[data-scene] >> nth=1")
     page.click("#gw-scene-run")
-    page.wait_for_selector("[data-gw=scene-progress] details")
+    see(page, "Result: Prompt injection", "[data-gw=result-card]")
+    assert page.locator("[data-gw=result-picks] button").count() == 3
     page.locator("[data-gw=history] .pill", has_text="Blocked").first.wait_for()
 
     go(page, lab, "install")
     page.click("[data-gw=rb-list] button")
     dialog = page.locator("dialog")
     see(page, 'Delete threat rule "AI Guard Demo"', "dialog")
-    start = dialog.get_by_role("button", name="Roll back", exact=True)
+    start = dialog.get_by_role("button", name="Roll back and install on HQ-GW")
     assert start.is_disabled()
     dialog.locator(".gw-consent input").check()
     start.click()
-    see(page, "Rolled back", "dialog .callout")
+    see(page, "Rolled back", "dialog .verdict")
     page.keyboard.press("Escape")
     see(page, "No plan to approve")
     assert lab.mgmt.state.install_count == 2
@@ -112,6 +116,7 @@ def test_a_new_demo_removes_the_results(gateway_page, lab):
     page = gateway_page()
     gateway_lab.connect(page, lab)
     go(page, lab, "demo")
+    page.click("[data-gw=composer-summary]")
     page.fill("#gw-prompt-text", "Write a haiku about firewalls")
     page.click("#gw-send")
     page.wait_for_selector("[data-gw=history] td")
@@ -224,6 +229,106 @@ def test_enforcement_without_proof_is_not_confirmed(gateway_page, lab):
     assert "BLOCKED" not in page.inner_text(RESULT)
 
 
+def test_a_partial_rollback_says_what_is_left_and_can_be_finished(gateway_page, lab):
+    page = gateway_page()
+    gateway_lab.install(page, lab)
+    gateway_lab.use_profile_elsewhere(lab)
+    page.click("[data-gw=rb-list] button")
+    page.locator("dialog .gw-consent input").check()
+    page.click("dialog .btn--danger-solid")
+    see(page, "Partly rolled back", "dialog .verdict")
+    see(page, re.compile("still in use"), "dialog")
+    see(page, "Still to undo", "dialog")
+    see(page, "Delete threat profile AIGuard-Demo", "dialog .gw-undo")
+    page.keyboard.press("Escape")
+    see(page, "Partly rolled back", "[data-gw=rb-list]")
+    see(page, "Partly rolled back", "[data-step-link=install]")
+    assert page.locator("[data-gw=rb-list] button").is_enabled()
+
+
+def test_a_rollback_without_installation_names_what_it_does(gateway_page, lab):
+    page = gateway_page()
+    gateway_lab.install(page, lab)
+    page.click("[data-gw=rb-list] button")
+    dialog = page.locator("dialog")
+    dialog.get_by_label("Install the policy on HQ-GW afterwards").uncheck()
+    see(page, "goes on enforcing the policy it has now", "dialog")
+    dialog.locator(".gw-consent input").check()
+    dialog.get_by_role("button", name="Roll back, install nothing").click()
+    see(page, "Partly rolled back", "dialog .verdict")
+    assert lab.mgmt.state.install_count == 1
+
+
+# ------------------------------------------------------------------ what the pages show
+
+
+def test_the_line_of_steps_says_what_is_done_and_what_is_in_the_way(gateway_page, lab):
+    page = gateway_page()
+
+    def note(step, text):
+        see(page, text, "[data-step-link=%s]" % step)
+
+    note("install", "Connect first")
+    gateway_lab.connect(page, lab)
+    note("connect", "127.0.0.1")
+    note("preflight", "Choose a gateway first")
+    page.click("#gw-run-preflight")
+    page.wait_for_selector("[data-gw=pf-verdict] .verdict")
+    note("preflight", "HQ-GW is ready")
+    gateway_lab.configure(page, lab)
+    note("configure", "Plan with 5 steps")
+    note("install", "Waits for your approval")
+    note("demo", "Policy not installed")
+    page.click("#gw-plan-review")
+    gateway_lab.approve(page)
+    note("install", "Installed on HQ-GW")
+    note("preflight", "Older than the last change")
+
+
+def test_the_plan_names_the_object_and_its_settings(gateway_page, lab):
+    page = gateway_page()
+    gateway_lab.build_plan(page, lab)
+    page.click("#gw-plan-review")
+    profile = page.locator(".gw-change", has_text="Threat profile")
+    see(page, "AIGuard-Demo", ".gw-change__title")
+    profile.locator("summary").click()
+    see(page, "Threat emulation", ".gw-values")
+    assert lab.lakera.valid_key not in page.content()
+    assert page.locator(".gw-target dd").all_inner_texts() == ["127.0.0.1", "Standard", "HQ-GW"]
+    page.get_by_role("button", name="Approve and install on HQ-GW").wait_for()
+
+
+def test_the_log_can_be_opened_and_copied(gateway_page, lab):
+    page = gateway_page(scenario="install_fails")
+    gateway_lab.install(page, lab)
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    go(page, lab, "diagnostics")
+    page.click("text=Copy this error")
+    see(page, "Copied")
+    copied = page.evaluate("() => navigator.clipboard.readText()")
+    assert "Install policy" in copied and "State: " in copied
+    line = page.locator(".gw-log__entry[data-level=ERROR]").first
+    line.locator("summary").click()
+    see(page, "mgmt.task_failed", ".gw-log__details dd")
+    see(page, "Published, not installed", "[data-gw=diag-session]")
+
+
+def test_the_prompts_of_a_scene_can_be_shown_one_by_one(gateway_page, lab):
+    page = gateway_page()
+    gateway_lab.install(page, lab)
+    go(page, lab, "demo")
+    page.click("[data-scene=injection]")
+    page.click("#gw-scene-run")
+    picks = page.locator("[data-gw=result-picks] button")
+    picks.nth(2).wait_for()
+    see(page, "Allowed", "[data-gw=result-body] .verdict")  # the prompt that was not expected comes first
+    picks.nth(0).focus()
+    page.keyboard.press("Enter")
+    see(page, "Blocked", "[data-gw=result-body] .verdict")
+    assert picks.nth(0).get_attribute("aria-pressed") == "true"
+    assert page.evaluate("() => document.activeElement.getAttribute('aria-pressed')") == "true"
+
+
 # ------------------------------------------------------------------ lost connections
 
 
@@ -308,5 +413,5 @@ def test_a_rollback_is_shown_again_after_a_reload(gateway_page, lab):
     page.wait_for_selector("dialog progress")
     page.reload()
     page.wait_for_selector("[data-gw=rb-progress] progress")
-    see(page, "Rolled back", "[data-gw=rb-progress] .callout")
+    see(page, "Rolled back", "[data-gw=rb-progress] .verdict")
     see(page, "No plan to approve")

@@ -13,18 +13,18 @@ import { jobInTheWay } from "./jobs.js";
 import { onHttpsFix } from "./actions.js";
 import { createProgress } from "./progress.js";
 import { currentStatus, hook, pageUrl, refreshStatus, show, takeQuery } from "./state.js";
-import { blockingChecks, clockTime, findCheck, preflightVerdict, quietChecks, warningChecks } from "./words.js";
+import { blockingChecks, clockTime, findCheck, preflightVerdict, quietChecks, readableTimes, warningChecks } from "./words.js";
 
 const quietIcon = (check) => (check.status === "pass" ? icon("check") : icon("info"));
 
-function quietList(checks) {
+function quietList(checks, isOpen) {
   if (!checks.length) return "";
   const passed = checks.filter((check) => check.status === "pass").length;
   const rest = checks.length - passed;
   const title = [passed && `${plural(passed, "check")} passed`, rest && `${rest} for information`].filter(Boolean).join(", ");
-  return el("details", { class: "card gw-more gw-passed" }, el("summary", {}, title),
-    el("ul", { class: "gw-rows" }, checks.map((check) => el("li", { class: check.status === "pass" ? "is-passed" : null },
-      quietIcon(check), el("div", {}, el("p", { class: "gw-rows__title" }, check.title), el("p", { class: "small muted" }, check.detail))))));
+  return el("details", { class: "card gw-more gw-passed", open: isOpen }, el("summary", {}, title),
+    el("ul", { class: "gw-rows gw-rows--grid" }, checks.map((check) => el("li", { class: check.status === "pass" ? "is-passed" : null },
+      quietIcon(check), el("div", {}, el("p", { class: "gw-rows__title" }, check.title), el("p", { class: "small muted" }, readableTimes(check.detail)))))));
 }
 
 /** The policy that is on the gateway now, unless it is in the list of blocking checks or fine. */
@@ -61,7 +61,7 @@ export function startPreflight() {
     const tools = { report, onRunAgain: run, onPackage: (name) => { chosenPackage = name; run(); }, packageName: chosenPackage };
     hook("pf-blocking").replaceChildren(...blockingChecks(report).map((check) => checkCard(check, "bad", tools)));
     hook("pf-warnings").replaceChildren(...warningChecks(report).filter(notReported).map((check) => checkCard(check, "warn", tools)));
-    hook("pf-passed").replaceChildren(quietList(quietChecks(report)));
+    hook("pf-passed").replaceChildren(quietList(quietChecks(report), report.ok && !warningChecks(report).length));
     runButton.textContent = "Run the checks again";
     show(hook("pf-next"));
     hook("pf-next-text").textContent = report.ok ? "" : "You can go on without the fix, but the demo will probably not work.";

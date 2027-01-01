@@ -2,12 +2,14 @@
 
 import { emptyState } from "../../components/state.js";
 import { toast } from "../../components/toast.js";
+import { copyButton } from "../../components/trace/copy.js";
 import { callout } from "../../components/status.js";
 import { el, setBusy } from "../../core/dom.js";
 import { poll } from "../../core/poll.js";
 import { get } from "./api.js";
-import { errorBlock, showError } from "./blocks.js";
+import { errorBlock, factList, showError } from "./blocks.js";
 import { installCheck } from "./checks.js";
+import { errorText, logFields, logText, sessionFacts } from "./logwords.js";
 import { currentStatus, hook, onStatus, pageUrl, refreshStatus } from "./state.js";
 import { clockTime, findCheck } from "./words.js";
 
@@ -33,8 +35,10 @@ function drawLastError(status) {
   }
   const page = ERROR_PAGES.find(([pattern]) => pattern.test(`${error.code || ""} ${error.type || ""}`));
   hook("diag-error").replaceChildren(
-    el("p", { class: "small muted" }, error.at ? `At ${clockTime(error.at)}` : "The time is not known"),
-    errorBlock(error), page ? el("p", {}, el("a", { href: pageUrl(page[1]) }, page[2])) : "");
+    el("div", { class: "cluster cluster--between" },
+      el("p", { class: "small muted" }, error.at ? `At ${clockTime(error.at)}` : "The time is not known"),
+      el("div", { class: "cluster" }, copyButton("Copy this error", () => errorText(error)), page && el("a", { class: "btn btn--sm", href: pageUrl(page[1]) }, page[2]))),
+    errorBlock(error));
 }
 
 function drawInstall(status) {
@@ -51,15 +55,18 @@ function drawInstall(status) {
 
 // ------------------------------------------------------------------ log
 
-const fieldText = (fields) => Object.entries(fields || {}).filter(([, value]) => value !== null)
-  .map(([name, value]) => `${name}=${typeof value === "object" ? JSON.stringify(value) : value}`).join(" ");
-
 function logLine(record) {
   const level = String(record.level || "").toUpperCase();
-  return el("div", { class: "gw-log__line", dataset: { level }, title: record.line ? `Line ${record.line}` : null },
+  const fields = logFields(record);
+  const parts = [
     el("span", { class: "gw-log__time" }, String(record.ts || "").slice(11, 19)), el("span", { class: "gw-log__level" }, level),
     el("span", { class: "gw-log__part" }, PARTS[record.component] || record.component || ""),
-    el("span", { class: "gw-log__text" }, [record.msg, fieldText(record.fields)].filter(Boolean).join("  ")));
+    el("span", { class: "gw-log__text" }, el("span", {}, record.msg), fields.length > 0 && el("span", { class: "gw-log__fields" }, fields.map(([name, value]) => `${name}=${value}`).join("  "))),
+  ];
+  const data = { dataset: { level }, title: record.line ? `Line ${record.line}` : null };
+  if (!fields.length) return el("div", { class: "gw-log__line", ...data }, parts);
+  return el("details", { class: "gw-log__entry", ...data }, el("summary", { class: "gw-log__line" }, parts),
+    el("dl", { class: "gw-log__details" }, fields.map(([name, value]) => [el("dt", {}, name), el("dd", {}, value)])));
 }
 
 function drawParts(select, components) {
@@ -103,10 +110,11 @@ export function startDiagnostics() {
   const report = document.getElementById("gw-report-save");
   const refresh = document.getElementById("gw-log-refresh");
 
+  let records = [];
   const load = async () => {
     try {
       const data = await get("log", { n: 500, level: level.value, component: part.value });
-      const records = data.records || [];
+      records = data.records || [];
       view.replaceChildren(...(records.length ? records.map(logLine) : [emptyState("No lines", level.value || part.value ? "Nothing matches this choice." : "The log starts when you connect.")]));
       view.scrollTop = view.scrollHeight;
       drawParts(part, data.components);
@@ -118,13 +126,16 @@ export function startDiagnostics() {
   };
 
   // Drawn again only when something changed, so that following the log does not close what is open.
+  hook("log-copy").replaceWith(copyButton("Copy these lines", () => records.map(logText).join("\n"), { small: false }));
+  hook("session-copy").replaceWith(copyButton("Copy", () => sessionFacts(currentStatus()).map(([name, value]) => `${name}: ${value}`).join("\n")));
   let drawn = "";
   onStatus((status) => {
-    const now = JSON.stringify([status.web.last_error, status.job && status.job.error, findCheck(status.preflight, "last_install"), status.web.preflight_outdated, status.connected]);
+    const now = JSON.stringify([status.web.last_error, status.job && status.job.error, findCheck(status.preflight, "last_install"), status.web.preflight_outdated, sessionFacts(status)]);
     if (now === drawn) return;
     drawn = now;
     drawLastError(status);
     drawInstall(status);
+    hook("diag-session").replaceChildren(factList(sessionFacts(status)));
   });
   const showLost = (error) => {
     drawn = "";

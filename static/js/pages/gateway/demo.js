@@ -7,14 +7,15 @@ import { confirmDialog } from "../../components/dialog.js";
 import { toast } from "../../components/toast.js";
 import { announce, el, prefersReducedMotion, qsa, setBusy } from "../../core/dom.js";
 import { plural, shorten } from "../../core/format.js";
-import { get, post } from "./api.js";
+import { GatewayError, get, post } from "./api.js";
 import { actionButton } from "./actions.js";
 import { errorBlock, showError } from "./blocks.js";
 import { jobInTheWay } from "./jobs.js";
 import { createProgress } from "./progress.js";
-import { historyTable, resultView } from "./results.js";
-import { currentStatus, hook, pageUrl, setStatus, show } from "./state.js";
-import { findCheck, headlineResult } from "./words.js";
+import { providerLabel } from "../../domain/providers.js";
+import { historyTable, livePath, resultPicks, resultView } from "./results.js";
+import { currentStatus, hook, pageUrl, refreshStatus, setStatus, show } from "./state.js";
+import { findCheck, headlineResult, pathText } from "./words.js";
 
 const input = (id) => document.getElementById(id);
 const link = (step, text) => el("a", { href: pageUrl(step) }, text);
@@ -49,6 +50,7 @@ export function startDemo() {
   let scenes = [];
   let scene = null;
   let shown = null;
+  let run = { title: "", results: [], closingLine: "" }; // the prompts that were sent together
   let promptId = "custom";
 
   const provider = () => input("gw-provider").value;
@@ -66,30 +68,49 @@ export function startDemo() {
     ].filter(Boolean) : []));
     show(input("gw-new-demo"), list.length > 0);
     hook("history").replaceChildren(list.length
-      ? historyTable(list, gateway, (result) => showResult(result, { focus: true }))
+      ? historyTable(list, gateway, openResult)
       : emptyState("No prompts yet", "Run a scene, or send your own prompt."));
   };
 
-  function showResult(result, { closingLine = "", focus = false } = {}) {
+  function showResult(result, { focus = false } = {}) {
     shown = result;
     const card = hook("result-card");
     show(card, Boolean(result));
+    hook("result-body").replaceChildren();
+    show(hook("result-picks"), run.results.length > 1);
     if (!result) return;
-    card.replaceChildren(...resultView(result, { gateway, isConnected: Boolean(currentStatus().connected), lookAgain, closingLine }));
-    if (!focus) return;
+    hook("result-title").textContent = run.title ? `Result: ${run.title}` : "Result";
+    hook("result-picks").replaceChildren(...resultPicks(run.results, result, gateway, (picked) => {
+      showResult(picked);
+      hook("result-picks").querySelector("[aria-pressed=true]").focus();
+    }));
+    hook("result-body").replaceChildren(...resultView(result, { gateway, isConnected: Boolean(currentStatus().connected), lookAgain, closingLine: run.closingLine }));
+    if (focus) showCard(card);
+  }
+
+  function showCard(card) {
     card.focus({ preventScroll: true });
     card.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
   }
 
+  /** One prompt by itself: from the table, or sent by hand. */
+  function openResult(result) {
+    run = { title: "", results: [result], closingLine: "" };
+    hook("scene-progress").replaceChildren();
+    showResult(result, { focus: true });
+  }
+
   const keep = (list) => {
     list.forEach((result) => results.set(result.id, result));
+    run.results = run.results.map((result) => results.get(result.id) || result);
     drawHistory();
+    refreshStatus().catch(() => {}); // the line of steps counts the prompts
   };
 
   // ---- scenes
 
   const drawChips = () => {
-    hook("prompt-chips").replaceChildren(...(scene.prompts.length ? [el("p", { class: "small muted" }, "Or take one of this scene:")] : []),
+    hook("prompt-chips").replaceChildren(...(scene.prompts.length ? [el("p", { class: "small muted" }, "Take a prompt of this scene, or type your own.")] : []),
       ...scene.prompts.map((prompt) => el("button", { class: "gw-chip", type: "button", onclick: () => {
         textArea.value = prompt.text;
         input("gw-expect").value = prompt.expect;
@@ -104,15 +125,17 @@ export function startDemo() {
     show(hook("scene-panel"));
     hook("scene-title").textContent = scene.title;
     hook("scene-say").textContent = scene.say;
-    hook("scene-progress").replaceChildren();
     hook("scene-error").replaceChildren();
     const needsModeration = scene.requires === "moderation" && !currentStatus().web.moderation_on;
     hook("scene-notes").replaceChildren(...[
       scene.note && el("p", { class: "help" }, scene.note),
       needsModeration && callout("warn", "Content moderation is not known to be on", el("p", {}, "These prompts will probably go through. Turn it on with a new plan. ", link("configure", "Go to Configure"))),
     ].filter(Boolean));
-    show(input("gw-scene-run"), scene.prompts.length > 0);
-    input("gw-send").classList.toggle("btn--primary", !scene.prompts.length); // one main button
+    const isOwn = scene.prompts.length === 0;
+    show(input("gw-scene-run"), !isOwn);
+    hook("composer-box").classList.toggle("is-only", isOwn);
+    hook("composer-box").open = isOwn;
+    input("gw-send").classList.toggle("btn--primary", isOwn); // one main button
     drawChips();
     window.history.replaceState(null, "", `#${scene.id}`);
   };
@@ -125,22 +148,28 @@ export function startDemo() {
   const followScene = async (jobId) => {
     const button = input("gw-scene-run");
     const progress = createProgress("Scene");
+    const card = hook("result-card");
+    const title = scene.title;
     setBusy(button, true);
+    run = { title, results: [], closingLine: "" };
     showResult(null);
     hook("scene-error").replaceChildren();
-    hook("scene-progress").replaceChildren(progress.element);
+    hook("result-title").textContent = `Running: ${title}`;
+    hook("scene-progress").replaceChildren(livePath({ provider: providerLabel(provider()), gateway }), progress.element);
+    show(card);
+    showCard(card);
     try {
       const job = await progress.follow(jobId);
-      if (job.status !== "done") {
-        showError(hook("scene-error"), job.error);
-        return;
-      }
+      if (job.status !== "done") throw new GatewayError(job.error || { what: "The scene did not finish" }, 500);
       const list = job.result.results || [];
-      hook("scene-progress").replaceChildren(el("details", { class: "gw-more" }, el("summary", {}, "Show the steps of this run"), progress.element));
+      hook("scene-progress").replaceChildren();
+      run = { title, results: list, closingLine: job.result.closing_line };
       keep(list);
-      showResult(headlineResult(list), { closingLine: job.result.closing_line, focus: true });
+      showResult(headlineResult(list));
+      hook("result-body").append(el("details", { class: "gw-more" }, el("summary", {}, "Show the steps of this run"), progress.element));
     } catch (error) {
-      showError(hook("scene-error"), error);
+      hook("result-title").textContent = `Stopped: ${title}`;
+      hook("scene-progress").replaceChildren(errorBlock(error), progress.element);
     } finally {
       setBusy(button, false);
     }
@@ -174,7 +203,7 @@ export function startDemo() {
     try {
       const data = await post("prompt", { text: textArea.value, provider: provider(), expect: input("gw-expect").value, prompt_id: promptId });
       keep([data.result]);
-      showResult(data.result, { focus: true });
+      openResult(data.result);
       (data.warnings || []).forEach((warning) => toast(warning, "warning"));
     } catch (error) {
       showError(hook("send-error"), error);
@@ -186,7 +215,7 @@ export function startDemo() {
   const drawKeyHint = () => {
     const chosen = providers.find((item) => item.name === provider());
     hook("key-hint").textContent = chosen && chosen.key !== "saved"
-      ? `No ${chosen.label} key is saved in Settings, so AI Guard sends a placeholder. The gateway still reads the prompt. A prompt that goes through gets the answer that the key is wrong.`
+      ? `No ${chosen.label} key is saved in Settings, so AI Guard sends a placeholder. A gateway in the path can still read the prompt. A prompt that goes through gets the answer that the key is wrong.`
       : "";
   };
 
@@ -218,9 +247,9 @@ export function startDemo() {
       keep(data.results);
       showResult(results.get(shown.id) || shown);
       announce((results.get(shown.id) || shown).log_match ? "Gateway log found" : "No gateway log found yet");
-      if (data.correlate_error) hook("result-card").append(errorBlock(data.correlate_error, { tone: "warn" }));
+      if (data.correlate_error) hook("result-body").append(errorBlock(data.correlate_error, { tone: "warn" }));
     } catch (error) {
-      hook("result-card").append(errorBlock(error));
+      hook("result-body").append(errorBlock(error));
     } finally {
       setBusy(lookAgain, false);
     }
@@ -239,6 +268,7 @@ export function startDemo() {
       keep(data.status.results);
       showResult(null);
       hook("tls-result").replaceChildren();
+      hook("scene-progress").replaceChildren();
       drawNotices(data.status);
       if (scenes.length) selectScene(scenes[0]);
       input("gw-scene-title").scrollIntoView({ block: "center" });
@@ -255,12 +285,17 @@ export function startDemo() {
   textArea.addEventListener("input", () => { promptId = "custom"; });
 
   const status = currentStatus();
-  if (status.gateway) hook("demo-path").textContent = `Prompts go from this server through ${gateway} to the AI provider.`;
+  if (status.gateway) hook("demo-path").textContent = pathText(status.preflight, gateway);
   drawNotices(status);
-  keep(status.results || []);
+  (status.results || []).forEach((result) => results.set(result.id, result));
+  drawHistory();
   const { job } = status;
   const isRunning = Boolean(job) && job.kind === "scene" && job.status === "running";
-  if (!isRunning) showResult([...results.values()].pop() || null);
+  const last = [...results.values()].pop();
+  if (!isRunning && last) {
+    run.results = [last];
+    showResult(last);
+  }
 
   get("scenes").then((data) => {
     scenes = data.scenes;

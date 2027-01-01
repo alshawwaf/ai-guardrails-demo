@@ -5,6 +5,9 @@ import { afterEach, test } from "node:test";
 
 import { GatewayError, get, post } from "../../static/js/pages/gateway/api.js";
 import { followJob, jobInTheWay } from "../../static/js/pages/gateway/jobs.js";
+import { errorText, logText, sessionFacts } from "../../static/js/pages/gateway/logwords.js";
+import { approveLabel, planGroups, settingRows, stepSubject } from "../../static/js/pages/gateway/planwords.js";
+import { railSteps } from "../../static/js/pages/gateway/rail.js";
 import * as words from "../../static/js/pages/gateway/words.js";
 
 const realFetch = globalThis.fetch;
@@ -124,4 +127,79 @@ test("the policy is described with the options of the form", () => {
   const text = words.policySummary(options, { address: "192.0.2.5", gatewayPackage: "Standard" });
   assert.match(text, /this server \(192\.0\.2\.5\) to the policy package Standard/);
   assert.match(text, /does not install the policy/);
+});
+
+// ------------------------------------------------------------------ the line of steps
+
+const CONNECTED = { connected: true, connection: { server: "192.0.2.10", port: 443 }, gateway: { name: "HQ-GW" }, web: {}, rollbacks: [], results: [] };
+
+test("the steps after Connect say what is missing", () => {
+  const steps = railSteps({ connected: false, web: {} });
+  for (const id of ["preflight", "configure", "install"]) assert.deepEqual(steps[id], { state: "blocked", note: "Connect first" });
+  assert.equal(railSteps({ ...CONNECTED, gateway: null }).install.note, "Choose a gateway first");
+});
+
+test("installed is only said when the server says it", () => {
+  assert.equal(railSteps({ ...CONNECTED, demo_policy: { state: "installed" } }).install.note, "Installed on HQ-GW");
+  assert.equal(railSteps({ ...CONNECTED, demo_policy: { state: "unknown" } }).install.state, "");
+  const failed = { ...CONNECTED, demo_policy: { state: "not_installed" }, rollbacks: [{ id: "a", gateway: "HQ-GW", status: "published" }] };
+  assert.deepEqual(railSteps(failed).install, { state: "attention", note: "Published, not installed" });
+  const running = { ...CONNECTED, job: { kind: "rollback", status: "running", may_change: true } };
+  assert.deepEqual(railSteps(running).install, { state: "running", note: "Rolling back" });
+});
+
+test("checks from before a change are not shown as ready", () => {
+  const status = { ...CONNECTED, preflight: { ok: true, checks: [] } };
+  assert.equal(railSteps(status).preflight.state, "done");
+  assert.equal(railSteps({ ...status, web: { preflight_outdated: true } }).preflight.state, "");
+});
+
+// ------------------------------------------------------------------ a plan
+
+test("a step names its object and its settings", () => {
+  const step = { command: "add-threat-profile", display_payload: { name: "P", ips: true, "threat-emulation": false, "ai-agent-security-settings": { "project-id": "project-1" } } };
+  assert.deepEqual(stepSubject(step), { type: "Threat profile", name: "P" });
+  assert.deepEqual(settingRows(step.display_payload), [["IPS", "On"], ["Threat emulation", "Off"], ["Project ID", "project-1"]]);
+  assert.equal(stepSubject({ command: "publish", display_payload: {} }), null);
+});
+
+test("a plan is grouped by where each step happens", () => {
+  const plan = { server: "192.0.2.10", gateway: "GW", consent: { installs: true }, steps: [
+    { kind: "add", action: "add" }, { kind: "add", action: "add" }, { kind: "publish", action: "publish" }, { kind: "install", action: "install" }, { kind: "script", action: "script" }] };
+  assert.deepEqual(planGroups(plan).map((group) => [group.title, group.steps.length]), [
+    ["Written on the management server 192.0.2.10", 2], ["Then make the changes active", 2], ["Run on the gateway GW", 1]]);
+  assert.equal(approveLabel(plan), "Approve and install on GW");
+  assert.match(approveLabel({ ...plan, consent: { installs: false } }), /do not install/);
+});
+
+test("a failed installation says if the changes were published", () => {
+  assert.match(words.failedOutcome({ published: true }).text, /The gateway does not have them/);
+  assert.doesNotMatch(words.failedOutcome({}).text, /published/);
+  assert.equal(words.failedOutcome({ published: true, installed: true }).title, "Installed, then something failed");
+});
+
+test("prompts pass the gateway only when the checks have seen it", () => {
+  assert.match(words.pathText({ checks: [{ id: "client_path", status: "pass" }] }, "GW"), /through GW/);
+  assert.match(words.pathText({ checks: [{ id: "client_path", status: "warn" }] }, "GW"), /has not shown/);
+  assert.match(words.pathText(null, "GW"), /has not shown/);
+});
+
+test("times of the management server are shown as local times", () => {
+  assert.doesNotMatch(words.readableTimes("installed 2020-12-31T10:05+0000"), /T10:05|\+0000/);
+  assert.equal(words.readableTimes(null), "");
+});
+
+// ------------------------------------------------------------------ text to copy
+
+test("an error is copied with all its parts", () => {
+  const text = errorText({ what: "It failed", why: "Because", server_said: "No", fix: ["One", "Two"], state: "Nothing was changed.", code: "x.y" });
+  assert.equal(text, "It failed\nWhy: Because\nThe server said:\nNo\nWhat to do:\n1. One\n2. Two\nState: Nothing was changed.\nError code: x.y");
+});
+
+test("a log line is copied with its fields, without the empty ones", () => {
+  assert.equal(logText({ ts: "T", level: "info", component: "mgmt", msg: "login ok", fields: { ms: 15, domain: null, targets: ["GW"] } }), 'T  INFO  mgmt  login ok  ms=15 targets=["GW"]');
+});
+
+test("the facts of a session without a connection claim nothing", () => {
+  assert.deepEqual(sessionFacts({ connected: false }), [["Management server", "Not connected"]]);
 });

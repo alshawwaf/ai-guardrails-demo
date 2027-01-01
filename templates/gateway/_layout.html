@@ -13,13 +13,12 @@
       {% for id, title in gw_steps %}
       <li class="gw-rail__item">
         <a class="gw-rail__link" href="{{ url_for('gateway.' ~ id) }}" data-step-link="{{ id }}"{% if id == gw_step %} aria-current="step"{% endif %}>
-          <span class="gw-rail__no" aria-hidden="true">{{ loop.index }}</span>
-          <span>{{ title }}<span class="sr-only" data-step-state></span></span>
+          <span class="gw-rail__no" aria-hidden="true" data-no="{{ loop.index }}">{{ loop.index }}</span>
+          <span class="gw-rail__text"><span class="gw-rail__title">{{ title }}<span class="sr-only" data-step-state></span></span><span class="gw-rail__note" data-step-note></span></span>
         </a>
       </li>
       {% endfor %}
     </ol>
-    <p class="gw-rail__where small muted" data-gw="where">Not connected</p>
   </nav>
   <noscript><p class="card">Gateway Mode needs JavaScript. Turn it on in this browser, then reload the page.</p></noscript>
   <div data-gw="page-notices" class="stack stack--tight gw-notices"></div>

@@ -4,7 +4,8 @@ import { callout } from "../../components/status.js";
 import { emptyState } from "../../components/state.js";
 import { el, qs, qsa, setBusy } from "../../core/dom.js";
 import { GatewayError, post } from "./api.js";
-import { apiCalls, changeList, enableLink, needCard, showError } from "./blocks.js";
+import { enableLink, needCard, showError } from "./blocks.js";
+import { apiCalls, changeList, planWarnings } from "./planview.js";
 import { currentStatus, hook, pageUrl, refreshStatus, show } from "./state.js";
 import { isDemoPlan, keyWords, policySummary } from "./words.js";
 
@@ -100,7 +101,7 @@ export function startConfigure() {
 
   const showPlan = (plan) => {
     hasPlan = true;
-    hook("plan-notes").replaceChildren(...(plan.warnings || []).map((warning) => callout("warn", null, el("p", {}, warning))));
+    hook("plan-notes").replaceChildren(...planWarnings(plan));
     hook("plan-list").replaceChildren(changeList(plan), apiCalls(plan));
     show(review);
     enableLink(review, true);

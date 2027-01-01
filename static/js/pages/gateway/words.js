@@ -18,6 +18,9 @@ export function clockTime(value, now = new Date()) {
   return time.toDateString() === now.toDateString() ? clock : `${time.toLocaleDateString()} ${clock}`;
 }
 
+/** The engine writes times of the management server as 2026-12-31T10:05+0000. */
+export const readableTimes = (text) => String(text || "").replace(/\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?(?:Z|[+-]\d\d:?\d\d)/g, (time) => clockTime(time));
+
 /** "Access Control installed, Threat Prevention not installed" */
 export function installParts(status) {
   const names = { access: "Access Control", threat_prevention: "Threat Prevention" };
@@ -49,6 +52,13 @@ export function preflightVerdict(report) {
     tone: "ok", icon: "check", title: "Ready",
     text: warnings ? `Nothing blocks the demo. Read the ${plural(warnings, "warning")} below first.` : "Every check that the demo needs has passed.",
   };
+}
+
+/** The way of the prompts. That they pass the gateway is only said when Preflight has seen it. */
+export function pathText(report, gateway) {
+  return (findCheck(report, "client_path") || {}).status === "pass"
+    ? `Prompts go from this server through ${gateway} to the AI provider.`
+    : `Prompts go from this server to the AI provider. Preflight has not shown that they pass ${gateway}.`;
 }
 
 // ------------------------------------------------------------------ rollback points
@@ -109,6 +119,13 @@ export function applyOutcome(result, plan) {
     };
   }
   return { tone: "info", title: "Nothing had to be changed", text: result.message || "Everything in the plan was already in place." };
+}
+
+/** A failed apply job. What was done before it stopped decides what the title says. */
+export function failedOutcome(result) {
+  if (result.installed) return { tone: "warn", title: "Installed, then something failed", text: "The gateway has the new policy. Read what failed after that." };
+  if (result.published) return { tone: "bad", title: "The installation stopped", text: "The changes are published on the management server. The gateway does not have them." };
+  return { tone: "bad", title: "The installation stopped", text: "Read below what was changed before it stopped." };
 }
 
 /** What the test prompt after an installation showed. Only `confirmed` counts, not the verdict. */
@@ -196,6 +213,11 @@ export function changeKind(step) {
   if (step.kind === "script" && !["manual", "none"].includes(step.action)) id = "script";
   return { id, label: CHANGE_LABELS[id] || id };
 }
+
+const PLAN_NAMES = { "ai-agent-security": "Demo policy", "https-inspection": "HTTPS Inspection" };
+
+/** What a plan or a rollback point is about, in two words. */
+export const planName = (template) => PLAN_NAMES[template] || "Policy change";
 
 /** Is a plan for the demo policy (and not the HTTPS Inspection fix)? */
 export const isDemoPlan = (plan) => Boolean(plan) && plan.template === "ai-agent-security";

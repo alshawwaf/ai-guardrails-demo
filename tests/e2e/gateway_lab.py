@@ -113,6 +113,10 @@ def run_preflight(page, lab):
 
 def build_plan(page, lab):
     run_preflight(page, lab)
+    configure(page, lab)
+
+
+def configure(page, lab):
     page.goto(lab.app.url + "/gateway/configure")
     page.fill("#gw-lakera-key", lab.lakera.valid_key)
     page.fill("#gw-project-id", lab.lakera.project_id)
@@ -132,7 +136,20 @@ def install(page, lab):
     build_plan(page, lab)
     page.click("#gw-plan-review")
     approve(page)
-    page.wait_for_selector("[data-gw=inst-result] .callout", timeout=60000)
+    page.wait_for_selector("[data-gw=inst-result] .verdict", timeout=60000)
+
+
+def use_profile_elsewhere(lab):
+    """Another administrator puts the demo profile in a rule of their own: a rollback cannot delete it."""
+    from aiguard.mgmt import MgmtClient
+
+    client = MgmtClient("127.0.0.1", lab.mgmt.port, ca_file=lab.pki.ca_pem_path, timeout=5)
+    client.task_poll = 0.01
+    client.login(api_key="not-a-real-key-" + secrets.token_hex(8))
+    client.call("add-threat-rule", {"layer": "Standard Threat Prevention", "position": "bottom", "name": "Rule of a colleague",
+                                    "action": "AIGuard-Demo"})
+    client.publish()
+    client.logout()
 
 
 def main(argv=None):

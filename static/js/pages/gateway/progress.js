@@ -4,6 +4,7 @@ import { callout } from "../../components/status.js";
 import { announce, el } from "../../core/dom.js";
 import { stepList } from "./blocks.js";
 import { followJob } from "./jobs.js";
+import { refreshStatus } from "./state.js";
 
 const clock = (ms) => {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -34,5 +35,9 @@ export function createProgress(label) {
       el("p", {}, "Work that the server has started does not stop when this page loses its connection. These are the last steps the page knows about.")));
   };
 
-  return { element, draw, follow: (jobId) => followJob(jobId, { onUpdate: draw, onConnection }) };
+  const follow = (jobId) => {
+    refreshStatus().catch(() => {}); // the line of steps shows what is running
+    return followJob(jobId, { onUpdate: draw, onConnection });
+  };
+  return { element, draw, follow };
 }

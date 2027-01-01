@@ -5,6 +5,7 @@ import { el, setBusy, uniqueId } from "../../core/dom.js";
 import { actionButton } from "./actions.js";
 import { post } from "./api.js";
 import { errorBlock, factList, fixSteps, quote } from "./blocks.js";
+import { readableTimes } from "./words.js";
 
 const serverSaid = (check) => check.server_said || (check.evidence || {}).server_said || null;
 const evidence = (check) => factList(Object.entries(check.evidence || {}).filter(([name]) => name !== "server_said").map(([name, value]) => [name.replace(/[_-]/g, " "), String(value)]));
@@ -54,7 +55,7 @@ function packageForm(check, { packageName, onPackage }) {
 /** The last policy installation on the gateway: a partial one leaves an older policy there. */
 export function installCheck(check) {
   const tone = { fail: "bad", warn: "warn", pass: "ok" }[check.status] || "info";
-  return callout(tone, check.title, el("p", {}, check.detail), quote(serverSaid(check), "Messages of the installation"),
+  return callout(tone, check.title, el("p", {}, readableTimes(check.detail)), quote(serverSaid(check), "Messages of the installation"),
     check.status !== "pass" && fixSteps(check.fix), details(check));
 }
 
@@ -67,9 +68,10 @@ export function checkCard(check, tone, tools) {
   const output = el("div", {});
   const action = check.web_action && actionButton(check.web_action, output, tools.onRunAgain);
   const asksForCa = (check.web_action || {}).id === "outbound_ca";
+  if (action && tone === "bad") action.classList.add("btn--primary");
   return el("section", { class: `card stack gw-check tone-${tone}`, dataset: { check: check.id } },
     el("div", { class: "cluster" }, pill(tone === "bad" ? "Blocks the demo" : "Warning", { tone, icon: tone === "bad" ? "blocked" : "alert" }), el("h2", { class: "gw-check__title" }, check.title)),
-    el("p", {}, check.detail),
+    el("p", {}, readableTimes(check.detail)),
     quote(serverSaid(check)),
     fixSteps(check.fix),
     el("div", { class: "cluster" }, action, el("button", { class: "btn", type: "button", onclick: tools.onRunAgain }, "Check again")),

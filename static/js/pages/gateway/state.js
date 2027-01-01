@@ -21,7 +21,11 @@ export const hook = (name) => qs(`[data-gw="${name}"]`, root);
 /** Show or hide an element. */
 export const show = (node, visible = true) => { node.hidden = !visible; };
 
+let asked = 0;
+let answered = 0;
+
 export function setStatus(next) {
+  answered = ++asked;
   status = next;
   listeners.forEach((listener) => listener(status));
   return status;
@@ -33,7 +37,12 @@ export function onStatus(listener) {
   if (status) listener(status);
 }
 
-export const refreshStatus = async () => setStatus(await get("status"));
+/** Two requests can answer in the wrong order: an older answer never replaces a newer one. */
+export async function refreshStatus() {
+  const mine = ++asked;
+  const next = await get("status");
+  return mine < answered ? status : setStatus(next);
+}
 
 /** Address of a step: pageUrl("preflight", "run=1") */
 export function pageUrl(step, query = "") {

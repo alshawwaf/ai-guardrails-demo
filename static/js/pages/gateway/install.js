@@ -1,14 +1,16 @@
 // Step 4: what will change, the approval, the installation with its result, and the rollback points.
 
-import { callout } from "../../components/status.js";
+import { callout, messagePanel } from "../../components/status.js";
 import { el } from "../../core/dom.js";
 import { approvalForm } from "./approval.js";
-import { apiCalls, changeList, errorBlock, factList, needCard, stepList } from "./blocks.js";
+import { errorBlock, factList, needCard, stepList } from "./blocks.js";
 import { applyPlan, followChange, jobOfPlan, runningChange } from "./change.js";
+import { apiCalls, changeList, planWarnings, targetStrip } from "./planview.js";
+import { approveLabel } from "./planwords.js";
 import { createProgress } from "./progress.js";
 import { resumeRollback, rollbackList } from "./rollback.js";
 import { currentStatus, hook, onStatus, pageUrl, show } from "./state.js";
-import { applyOutcome, blockingChecks, clockTime, enforcementOutcome, installParts, isDemoPlan } from "./words.js";
+import { applyOutcome, blockingChecks, clockTime, enforcementOutcome, failedOutcome, installParts, isDemoPlan } from "./words.js";
 
 const link = (step, text) => el("p", {}, el("a", { href: pageUrl(step) }, text));
 
@@ -28,29 +30,28 @@ function otherWarnings(result, notices) {
   return (result.warnings || []).filter((warning) => !said.some((text) => String(warning).startsWith(text)));
 }
 
+const PANEL_ICONS = { ok: "check", warn: "alert", bad: "error", info: "info" };
+
 /** What a finished installation did, from the result of the job. */
 function resultParts(result, error, plan) {
-  const parts = [];
-  if (error) {
-    parts.push(errorBlock(error));
-  } else {
-    const { tone, title, text } = applyOutcome(result, plan);
-    parts.push(callout(tone, title, el("p", {}, text)));
-  }
-  parts.push(factList([
+  const outcome = error ? failedOutcome(result) : applyOutcome(result, plan);
+  const parts = [messagePanel({ ...outcome, icon: outcome.icon || PANEL_ICONS[outcome.tone] })];
+  if (error) parts.push(errorBlock(error));
+  const facts = factList([
     ["Policy on the gateway", installParts(result.install_status)],
     ["Rollback point", result.rollback_id],
     ["Approved by", [result.approver, result.approved_by].filter(Boolean).join(", signed in as ")],
     ["Approved at", clockTime(result.approved_at)],
-  ]) || "");
+  ]);
+  const proof = enforcementNote(result.enforcement);
+  parts.push(facts && proof ? el("div", { class: "gw-columns gw-columns--even" }, proof, facts) : proof || facts || "");
   const notices = [...(result.notices || []), ...(!error && result.error ? [result.error] : [])];
   parts.push(...notices.map((notice) => errorBlock(notice, { tone: "warn" })));
   parts.push(...otherWarnings(result, notices).map((warning) => callout("warn", null, el("p", {}, warning))));
-  parts.push(enforcementNote(result.enforcement) || "");
   return parts;
 }
 
-const demoLink = () => el("div", {}, el("a", { class: "btn btn--primary btn--lg", href: pageUrl("demo") }, "Start the demo"));
+const demoLink = () => el("div", { class: "gw-next gw-next--start" }, el("a", { class: "btn btn--primary btn--lg", href: pageUrl("demo") }, "Start the demo"));
 
 // ------------------------------------------------------------------ the page
 
@@ -84,7 +85,7 @@ export function startInstall() {
   };
 
   const drawChanges = (plan) => {
-    hook("inst-plan").replaceChildren(changeList(plan), ...(plan.warnings || []).map((warning) => callout("warn", null, el("p", {}, warning))), apiCalls(plan));
+    hook("inst-plan").replaceChildren(...planWarnings(plan), changeList(plan), apiCalls(plan));
   };
 
   const startChange = (progress) => {
@@ -105,7 +106,7 @@ export function startInstall() {
   const drawApproval = (plan) => {
     const errors = el("div", {});
     const progress = createProgress("Installation");
-    const form = approvalForm(plan, { label: "Approve and install", onApprove: async (approval) => {
+    const form = approvalForm(plan, { label: approveLabel(plan), onApprove: async (approval) => {
       errors.replaceChildren();
       const end = await applyPlan(plan, approval, progress, () => startChange(progress));
       if (end.started) {
@@ -120,6 +121,7 @@ export function startInstall() {
     } });
     const blockers = blockingChecks(currentStatus().preflight);
     hook("inst-approval").replaceChildren(
+      targetStrip(plan),
       blockers.length ? callout("warn", "The demo is still blocked", el("ul", {}, blockers.map((check) => el("li", {}, `${check.title}: ${check.detail}`))), link("preflight", "Fix it on Preflight")) : "",
       form.element, errors);
   };
@@ -152,8 +154,8 @@ export function startInstall() {
       const failed = job.status === "failed";
       const parts = resultParts(result, failed ? job.error || { what: "The change did not complete" } : null, plan);
       if (result.installed) parts.push(demoLink());
-      else if (latest.web.plan_applied) parts.push(link("configure", "Build a new plan on Configure to try again"));
-      showProgress(failed ? "The installation stopped" : "Result", parts, el("details", { class: "gw-more" }, el("summary", {}, "Show the steps"), stepList(job.steps)));
+      else if (latest.web.plan_applied) parts.push(el("div", {}, el("a", { class: "btn", href: pageUrl("configure") }, "Build a new plan to try again")));
+      showProgress("Result", parts, el("details", { class: "gw-more", open: failed }, el("summary", {}, failed ? "Where it stopped" : "Show the steps"), stepList(job.steps)));
     } else if (isOwn) {
       showProgress("Result", [...resultParts(last, last.error, plan), last.installed ? demoLink() : ""], "");
     } else if (plan && latest.web.plan_applied) {

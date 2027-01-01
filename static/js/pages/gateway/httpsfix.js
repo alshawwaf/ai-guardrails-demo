@@ -5,8 +5,9 @@ import { loadingState } from "../../components/state.js";
 import { el, prefersReducedMotion } from "../../core/dom.js";
 import { errorDetail, post } from "./api.js";
 import { approvalForm } from "./approval.js";
-import { apiCalls, changeList, errorBlock } from "./blocks.js";
+import { errorBlock } from "./blocks.js";
 import { applyPlan, followChange } from "./change.js";
+import { apiCalls, changeList, planWarnings, targetStrip } from "./planview.js";
 import { createProgress } from "./progress.js";
 import { hook, pageUrl, show } from "./state.js";
 import { applyOutcome } from "./words.js";
@@ -49,7 +50,7 @@ export function initHttpsFix({ onDone }) {
   const showPlan = (plan) => {
     const errors = el("div", {});
     const progress = createProgress("HTTPS Inspection");
-    const form = approvalForm(plan, { label: "Approve and turn on", onApprove: async (approval) => {
+    const form = approvalForm(plan, { label: `Approve and turn on for ${plan.gateway}`, onApprove: async (approval) => {
       errors.replaceChildren();
       const end = await applyPlan(plan, approval, progress, () => startChange(progress));
       if (end.started) {
@@ -59,8 +60,9 @@ export function initHttpsFix({ onDone }) {
         form.unlock();
       }
     } });
-    body.replaceChildren(changeList(plan), ...(plan.warnings || []).map((warning) => callout("warn", null, el("p", {}, warning))),
-      apiCalls(plan), el("h3", {}, "Your approval"), form.element, errors);
+    body.replaceChildren(targetStrip(plan), el("div", { class: "gw-columns gw-columns--even" },
+      el("div", { class: "stack" }, changeList(plan), ...planWarnings(plan), apiCalls(plan)),
+      el("div", { class: "stack gw-approve" }, el("h3", {}, "Your approval"), form.element, errors)));
   };
 
   async function build() {

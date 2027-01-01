@@ -15,58 +15,63 @@
 <div data-gw="demo-notice" class="stack gw-notices"></div>
 
 <div class="split">
-  <nav aria-label="Scenes">
+  <nav class="card card--tight gw-scene-nav" aria-labelledby="gw-scenes-title">
+    <h2 id="gw-scenes-title" class="gw-scene-nav__title">Scenes</h2>
     <ol class="gw-scenes" data-gw="scene-list"></ol>
   </nav>
 
   <div class="stack stack--loose">
     <section class="card stack" data-gw="scene-panel" hidden aria-labelledby="gw-scene-title">
-      <div class="card__head gw-flat">
-        <h2 id="gw-scene-title" data-gw="scene-title"></h2>
-        <button type="button" class="btn btn--primary btn--lg" id="gw-scene-run">Run this scene</button>
-      </div>
+      <h2 id="gw-scene-title" data-gw="scene-title"></h2>
       <p class="gw-say" data-gw="scene-say"></p>
       <div data-gw="scene-notes" class="stack stack--tight"></div>
-      <div data-gw="scene-progress"></div>
+
+      <details class="gw-more gw-composer" data-gw="composer-box">
+        <summary data-gw="composer-summary">Send one prompt by hand</summary>
+        <form class="stack" data-gw="composer" id="gw-composer" novalidate>
+          <div data-gw="prompt-chips" class="stack stack--tight"></div>
+          <div class="field">
+            <label class="field__label" for="gw-prompt-text">Prompt</label>
+            <textarea id="gw-prompt-text" class="textarea" rows="3" maxlength="20000"></textarea>
+          </div>
+          <div class="gw-row gw-row--end">
+            <div class="field">
+              <label class="field__label" for="gw-expect">You expect</label>
+              <select id="gw-expect" class="select">
+                <option value="block">It is blocked</option>
+                <option value="allow">It goes through</option>
+              </select>
+            </div>
+            <button type="submit" class="btn" id="gw-send" disabled>Send the prompt</button>
+          </div>
+          <div data-gw="send-error"></div>
+        </form>
+      </details>
+
+      <div class="gw-run">
+        <div class="field">
+          <label class="field__label" for="gw-provider">Send to</label>
+          <select id="gw-provider" class="select" aria-describedby="gw-key-hint"></select>
+        </div>
+        <button type="button" class="btn" id="gw-tls-check" disabled title="Opens a connection to the provider. No prompt is sent.">Can the gateway read this?</button>
+        <button type="button" class="btn btn--primary btn--lg gw-run__go" id="gw-scene-run">Run this scene</button>
+      </div>
+      <p class="small muted" id="gw-key-hint" data-gw="key-hint"></p>
+      <div data-gw="tls-result" aria-live="polite"></div>
       <div data-gw="scene-error"></div>
     </section>
 
-    <section class="stack" data-gw="result-card" hidden aria-label="Result" tabindex="-1"></section>
-
-    <section class="card stack" aria-labelledby="gw-composer-title">
-      <h2 id="gw-composer-title">Send your own prompt</h2>
-      <form class="stack" data-gw="composer" novalidate>
-        <div class="field">
-          <label class="field__label" for="gw-prompt-text">Prompt</label>
-          <textarea id="gw-prompt-text" class="textarea" rows="3" maxlength="20000"></textarea>
-        </div>
-        <div data-gw="prompt-chips" class="stack stack--tight"></div>
-        <div class="gw-row gw-row--end">
-          <div class="field gw-grow">
-            <label class="field__label" for="gw-provider">Send to</label>
-            <select id="gw-provider" class="select" aria-describedby="gw-key-hint"></select>
-          </div>
-          <div class="field">
-            <label class="field__label" for="gw-expect">You expect</label>
-            <select id="gw-expect" class="select">
-              <option value="block">It is blocked</option>
-              <option value="allow">It goes through</option>
-            </select>
-          </div>
-          <button type="submit" class="btn" id="gw-send" disabled>Send the prompt</button>
-        </div>
-        <p class="small muted" id="gw-key-hint" data-gw="key-hint"></p>
-        <div data-gw="send-error"></div>
-      </form>
-      <div class="cluster">
-        <button type="button" class="btn btn--sm" id="gw-tls-check" disabled>Check if the gateway can read this traffic</button>
-        <span class="small muted">Opens a connection to the provider. No prompt is sent.</span>
+    <section class="card stack" data-gw="result-card" hidden aria-labelledby="gw-result-title" tabindex="-1">
+      <div class="card__head gw-flat">
+        <h2 id="gw-result-title" data-gw="result-title">Result</h2>
+        <div class="gw-picks" role="group" aria-label="Prompts of this run" data-gw="result-picks" hidden></div>
       </div>
-      <div data-gw="tls-result" aria-live="polite"></div>
+      <div data-gw="scene-progress" class="stack"></div>
+      <div data-gw="result-body" class="stack"></div>
     </section>
 
-    <section class="card stack" aria-labelledby="gw-history-title">
-      <div class="card__head gw-flat">
+    <section class="card card--flush" aria-labelledby="gw-history-title">
+      <div class="card__head">
         <h2 id="gw-history-title">Prompts of this demo</h2>
         <a class="btn btn--sm" href="{{ url_for('gateway.diagnostics') }}">Logs and report</a>
       </div>

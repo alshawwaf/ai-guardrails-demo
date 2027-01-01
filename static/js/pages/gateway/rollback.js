@@ -2,13 +2,15 @@
 // and what is left afterwards.
 
 import { openDialog } from "../../components/dialog.js";
-import { callout, pill } from "../../components/status.js";
+import { callout, messagePanel, pill } from "../../components/status.js";
 import { el, setBusy } from "../../core/dom.js";
-import { errorBlock, factList, textList } from "./blocks.js";
+import { plural } from "../../core/format.js";
+import { errorBlock, factList, stepList, textList } from "./blocks.js";
 import { followChange, rollBack } from "./change.js";
+import { targetStrip } from "./planview.js";
 import { createProgress } from "./progress.js";
 import { currentStatus, pageUrl } from "./state.js";
-import { clockTime, rollbackOutcome, rollbackState } from "./words.js";
+import { clockTime, planName, rollbackOutcome, rollbackState } from "./words.js";
 
 const findPoint = (id) => ((currentStatus() || {}).rollbacks || []).find((point) => point.id === id) || null;
 
@@ -28,8 +30,8 @@ function outcome(rollbackId, { job, error }) {
   if (job.status === "failed") {
     parts.push(errorBlock(job.error));
   } else {
-    const { tone, title, text } = rollbackOutcome(result);
-    parts.push(callout(tone, title, el("p", {}, text)));
+    const end = rollbackOutcome(result);
+    parts.push(messagePanel({ ...end, icon: { ok: "check", warn: "alert" }[end.tone] || "error" }));
   }
   (result.warnings || []).forEach((warning) => parts.push(callout("warn", null, el("p", {}, warning))));
   const byHand = (job.steps || []).filter((step) => step.status === "manual");
@@ -37,6 +39,7 @@ function outcome(rollbackId, { job, error }) {
   if (left && rollbackState(left.status).canRollBack && (left.undo || []).length) {
     parts.push(el("div", { class: "stack stack--tight" }, el("h3", {}, "Still to undo"), undoList(left.undo)));
   }
+  parts.push(stepList(job.steps));
   return parts;
 }
 
@@ -46,7 +49,7 @@ export async function resumeRollback(container, job) {
   const progress = createProgress(`Rollback ${rollbackId}`);
   container.replaceChildren(progress.element);
   const end = await followChange(job.id, progress);
-  container.replaceChildren(...outcome(rollbackId, end), progress.element);
+  container.replaceChildren(...outcome(rollbackId, end));
 }
 
 // ------------------------------------------------------------------ the question before
@@ -63,6 +66,7 @@ function questionBody(point, choice) {
     const consent = install && !install.checked ? point.consent_without_install : point.consent;
     consentText.replaceChildren(textList(consent.text));
     consentLabel.textContent = consent.checkbox;
+    choice.label(install && install.checked ? `Roll back and install on ${point.gateway}` : "Roll back, install nothing");
     agree.checked = false;
     choice.change({ install: Boolean(install && install.checked), agreed: false });
   };
@@ -71,7 +75,8 @@ function questionBody(point, choice) {
   drawConsent();
 
   return el("div", { class: "stack" },
-    factList([["Gateway", point.gateway], ["Policy package", point.package], ["Saved", clockTime(point.created_at)], ["State", state.label]]),
+    targetStrip({ ...currentStatus().connection, ...point }),
+    factList([["Undoes", planName(point.template)], ["Saved", clockTime(point.created_at)], ["State", state.label]]),
     state.text && callout("warn", null, el("p", {}, state.text)),
     el("div", { class: "stack stack--tight" }, el("h3", {}, "What is undone, in this order"), undoList(point.undo)),
     install && el("label", { class: "check" }, install, `Install the policy on ${point.gateway} afterwards`),
@@ -94,8 +99,8 @@ export function openRollback(rollbackId) {
   let choice = { install: true, agreed: false };
   const errors = el("div", {});
   const close = el("button", { class: "btn", type: "button", "data-dialog-close": true }, "Cancel");
-  const start = el("button", { class: "btn btn--danger-solid", type: "button", disabled: true }, "Roll back");
-  const body = questionBody(point, { change: (next) => { choice = next; start.disabled = !next.agreed; } });
+  const start = el("button", { class: "btn btn--danger-solid", type: "button", disabled: true });
+  const body = questionBody(point, { change: (next) => { choice = next; start.disabled = !next.agreed; }, label: (text) => { start.textContent = text; } });
   const content = el("div", { class: "stack" }, body, errors);
 
   start.addEventListener("click", async () => {
@@ -108,26 +113,36 @@ export function openRollback(rollbackId) {
       content.replaceChildren(progress.element);
     });
     if (end.started) {
-      content.replaceChildren(...outcome(point.id, end), progress.element);
+      content.replaceChildren(...outcome(point.id, end));
     } else {
       errors.replaceChildren(errorBlock(end.error, { actions: false }));
       setBusy(start, false);
     }
   });
-  openDialog({ title: `Roll back ${point.id}`, body: content, actions: [close, start] });
+  openDialog({ title: `Roll back ${point.id} on ${point.gateway}`, body: content, actions: [close, start] });
 }
 
 // ------------------------------------------------------------------ the list
 
-/** The rollback points of this management server, the newest first. */
+function pointItem(point, disabled) {
+  const state = rollbackState(point.status);
+  return el("li", { class: `gw-point tone-${state.tone}`, dataset: { rollback: point.id, status: point.status } },
+    el("div", { class: "gw-point__head" },
+      el("h3", {}, planName(point.template)), pill(state.label, { tone: state.tone }),
+      el("p", { class: "small muted" }, el("span", { class: "mono" }, point.id), ` · ${[point.gateway, point.package, clockTime(point.created_at)].filter(Boolean).join(" · ")}`)),
+    state.text && el("p", {}, state.text),
+    state.canRollBack && el("div", { class: "gw-point__undo" }, el("p", { class: "small muted" }, "A rollback would do this:"), undoList(point.undo)),
+    state.canRollBack && el("div", {}, el("button", { class: "btn btn--danger", type: "button", disabled, onclick: () => openRollback(point.id) }, `Roll back ${point.id}`)));
+}
+
+const pointList = (points, disabled) => el("ul", { class: "gw-points" }, points.map((point) => pointItem(point, disabled)));
+
+/** The rollback points of this management server, the newest first. Finished ones are folded away. */
 export function rollbackList(points, { disabled = false } = {}) {
-  return el("ul", { class: "gw-points" }, [...points].reverse().map((point) => {
-    const state = rollbackState(point.status);
-    return el("li", { class: "gw-point", dataset: { rollback: point.id, status: point.status } },
-      el("div", { class: "gw-point__body" },
-        el("p", { class: "cluster" }, el("strong", { class: "mono" }, point.id), pill(state.label, { tone: state.tone })),
-        el("p", { class: "small muted" }, [clockTime(point.created_at), point.gateway, point.summary].filter(Boolean).join(" · ")),
-        state.text && el("p", { class: "small" }, state.text)),
-      state.canRollBack && el("button", { class: "btn btn--danger btn--sm", type: "button", disabled, onclick: () => openRollback(point.id) }, `Roll back ${point.id}`));
-  }));
+  const newest = [...points].reverse();
+  const open = newest.filter((point) => rollbackState(point.status).canRollBack);
+  const finished = newest.filter((point) => !rollbackState(point.status).canRollBack);
+  return el("div", { class: "stack" },
+    open.length ? pointList(open, disabled) : el("p", {}, "Nothing is left to roll back."),
+    finished.length > 0 && el("details", { class: "gw-more" }, el("summary", {}, `Show ${plural(finished.length, "finished rollback point")}`), pointList(finished, disabled)));
 }
