@@ -85,6 +85,21 @@ def test_every_run_has_the_verdict_of_the_server(open_page, app, saved):
     assert link.get_attribute("href") == "/runs/" + runs[0]["id"]
 
 
+def test_every_kind_of_run_opens_from_logs_as_a_page(open_page, app, saved):
+    page = open_page("/logs?per_page=100")
+    runs = page.context.request.get(app.url + "/api/logs?per_page=100").json()["logs"]
+    one_of_each = {(run["kind"], run["verdict"]): run for run in runs}
+    assert {kind for kind, _ in one_of_each} == {"playground", "gateway", "benchmark"}
+    for run in one_of_each.values():
+        page.goto(app.url + "/logs?per_page=100")
+        prompts(page)
+        link = page.locator("a.logs-prompt[href='/runs/%s']" % run["id"])
+        verdict = page.locator(ROWS, has=link).locator(".pill").first.inner_text()
+        link.click()
+        page.wait_for_url("**/runs/" + run["id"])
+        expect(page.locator("#run .verdict__word").first).to_have_text(verdict)
+
+
 def test_filters_are_in_the_address_and_survive_a_reload(open_page, saved):
     page = open_page("/logs")
     page.click("[data-result=blocked]")

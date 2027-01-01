@@ -132,6 +132,16 @@ def test_latest_runs_have_the_verdict_of_the_server(open_page, app, saved):
         "/runs/" + run["id"] for run in runs]
 
 
+def test_a_latest_run_opens_as_a_page(open_page, saved):
+    page = open_page("/dashboard?range=24h")
+    page.wait_for_selector(NUMBERS)
+    link = page.locator(".dash-run a").first
+    address = link.get_attribute("href")
+    link.click()
+    page.wait_for_url("**" + address)
+    expect(page.locator("#run .verdict").first).to_be_visible()
+
+
 def test_benchmark_runs_are_named_but_not_counted(open_page, app, saved):
     page = open_page("/dashboard?range=24h")
     page.wait_for_selector(NUMBERS)
