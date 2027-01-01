@@ -7,6 +7,7 @@ value generated here; the tests assert that none of them appears in any response
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -2112,3 +2113,43 @@ def test_web_wording_says_server_and_keeps_quoted_names():
     assert out["what"] == "This server cannot reach the gateway"
     assert out["describe"] == "Create the host for this server"
     assert out["why"] == "The user 'aiguard' and AI Guard itself"
+
+
+def _engine_texts():
+    """(file, line, text) of every sentence in the engine: string literals except
+    docstrings and the ``cli`` command of an action. The console does not show the texts of
+    the CLI and of the report."""
+    for path in sorted((REPO / "aiguard").glob("*.py")):
+        if path.name in ("cli.py", "__main__.py", "report.py"):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        skip = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Expr):
+                skip.add(id(node.value))
+            elif isinstance(node, ast.Dict):
+                skip.update(id(part) for key, value in zip(node.keys, node.values)
+                            if isinstance(key, ast.Constant) and key.value == "cli"
+                            for part in ast.walk(value))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                    and " " in node.value and id(node) not in skip):
+                yield path.name, node.lineno, node.value
+
+
+def test_no_engine_text_reaches_the_web_with_cli_wording():
+    from gateway_mode.webtext import web_fix
+
+    cli = re.compile(r"(?<![\w-])--[a-z]|\bCLI\b|[Ww]eb console:|in the web console|"
+                     r"\b[Tt]his computer\b|(aiguard|AI Guard) (rollback|trust-ca|fix|setup|"
+                     r"status|plan|demo|preflight|report)\b")
+    texts = [(name, line, text.replace("rollback %s", "rollback 1a2b3c"))
+             for name, line, text in _engine_texts()]
+    assert len(texts) > 500
+    left = []
+    for name, line, text in texts:
+        shown = web_fix([text])[0]
+        # web_fix drops a step that only makes sense on the command line when others are left
+        if cli.search(shown) and not text.startswith("CLI:"):
+            left.append("%s:%d %s" % (name, line, shown))
+    assert left == []

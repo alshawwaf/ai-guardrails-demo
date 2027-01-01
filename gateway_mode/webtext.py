@@ -34,6 +34,8 @@ _OUTBOUND = '"Export outbound CA" on Preflight (or paste the outbound CA there)'
 
 Replacement = Union[str, Callable[["re.Match[str]"], str]]
 
+# tests/test_gateway_web.py checks every text of the engine against these rules. The short rules
+# at the end of a group (a bare option or command) catch a text that was reworded.
 _RULE_SOURCE: Sequence[Tuple[str, Replacement]] = (
     # ---- "CLI: ...; web console: ..." -> the web half only
     (r"^CLI:[^;]*;\s*[Ww]eb\s+console:\s*", ""),
@@ -145,9 +147,10 @@ _RULE_SOURCE: Sequence[Tuple[str, Replacement]] = (
      "Connect first (Connect page)"),
     (r"Pass --server <address> \(web console: the Server field\)",
      "Enter the management server address on Connect"),
-    (r"Build the plan first \(aiguard plan, or Configure in the web console\), review it, then "
-     r"approve its id",
-     "Build the plan on Configure, review it, then approve it on Approve and install"),
+    (r"Build the plan (first|again) \(aiguard plan, or Configure in the web console\), review "
+     r"it, then approve its id",
+     lambda m: "Build the plan %son Configure, review it, then approve it on Approve and install"
+     % ("again " if m.group(1) == "again" else "")),
     (r"Send your own prompt \(aiguard demo --prompt TEXT, or the prompt box in the web "
      r"console\)", "Type your own prompt in the box on Run the demo"),
     (r"\(aiguard setup lists them\)", "(Connect lists them)"),
