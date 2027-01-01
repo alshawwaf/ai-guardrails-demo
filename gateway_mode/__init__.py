@@ -8,7 +8,7 @@ Engine sessions are kept in memory per signed-in user and browser (see store.py)
 run the app with a single worker process when Gateway Mode is used. Run logs and the
 rollback state go to ``AIGUARD_HOME`` when set, else ``<app root>/logs/aiguard``.
 
-Sign-out (app.py ``end_gateway_session``) relies on this stable contract: the context is
+The app's sign-out (``end_gateway_session``) relies on this stable contract: the context is
 ``app.extensions["gateway_mode"]``; an engine session is keyed by ``owner = (str(user id),
 session["gw_sid"])``; ``ctx.jobs.is_busy(owner)`` says whether a job of that owner runs and
 ``ctx.store.drop(owner, reason=...)`` closes its session (idempotent: False when there is

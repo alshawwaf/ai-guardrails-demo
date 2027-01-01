@@ -21,8 +21,13 @@ _CORE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "core")
 if _CORE not in sys.path:
     sys.path.insert(0, _CORE)
 
-from fakes import (FakeLakeraServer, FakeMgmtServer, FakeProviderServer,  # noqa: E402
-                   make_gateway, make_test_pki)
+from fakes import (  # noqa: E402
+    FakeLakeraServer,
+    FakeMgmtServer,
+    FakeProviderServer,
+    make_gateway,
+    make_test_pki,
+)
 
 PAGES = ("connect", "preflight", "configure", "install", "demo", "diagnostics")
 PROVIDER_RULES = [
@@ -336,6 +341,7 @@ class _StubSession(object):
     def __init__(self):
         self.log = _StubLog()
         self.closed = 0
+        self.busy = None
 
     def close(self):
         self.closed += 1
@@ -751,7 +757,13 @@ def _approve(c, plan_id):
 def test_web_wording_replaces_cli_commands():
     from aiguard import preflight as pf
     from aiguard import tlsutil
-    from gateway_mode.webtext import check_action, web_actions, web_fix, web_text, webify
+    from gateway_mode.webtext import (
+        check_action,
+        web_actions,
+        web_fix,
+        web_text,
+        webify,
+    )
 
     cli = re.compile(r"aiguard (rollback|trust-ca|fix|setup|status|plan|demo)\b|--ca-file|"
                      r"--server-name|--package|--scope|--gateway|--profile-name|--rule-name")
@@ -813,9 +825,9 @@ def test_web_wording_replaces_cli_commands():
 
 def test_connect_is_rate_limited_per_user_and_client(logged_in_client, clean_store,
                                                      engine_factory):
-    from gateway_mode import routes
+    from gateway_mode import limits
 
-    limit = routes.RATE_LIMITS["connect"]
+    limit = limits.RATE_LIMITS["connect"]
     body = {"server": "127.0.0.1", "port": 9, "api_key": fake_key("k-")}
     for i in range(limit):
         resp = logged_in_client.post("/gateway/api/connect", json=body)
@@ -832,9 +844,9 @@ def test_connect_is_rate_limited_per_user_and_client(logged_in_client, clean_sto
 
 
 def test_local_rate_window():
-    from gateway_mode.routes import _LocalWindow
+    from gateway_mode.limits import LocalWindow
 
-    w = _LocalWindow()
+    w = LocalWindow()
     assert [w.hit("connect", "u|1", 2)[0] for _ in range(3)] == [True, True, False]
     ok, retry = w.hit("connect", "u|1", 2)
     assert ok is False and 1 <= retry <= 61
@@ -843,9 +855,9 @@ def test_local_rate_window():
 
 def test_apply_is_rate_limited(logged_in_client, clean_store, engine_factory, mgmt, pki,
                                lakera_srv, monkeypatch):
-    from gateway_mode import routes
+    from gateway_mode import limits
 
-    monkeypatch.setitem(routes.RATE_LIMITS, "apply", 1)
+    monkeypatch.setitem(limits.RATE_LIMITS, "apply", 1)
     srv = mgmt()
     c = Recorder(logged_in_client)
     plan = _ready_plan(c, srv, pki, lakera_srv)
@@ -874,11 +886,11 @@ def test_store_caps_sessions_per_user_and_bounds_history(monkeypatch, tmp_path):
     assert entries[0].closed and entries[0].session.closed == 1
     assert not entries[1].closed and not entries[2].closed and st.count() == 2
     # an entry in the middle of an engine operation is never evicted
-    entries[1].session._busy = "connect"
+    entries[1].session.busy = "connect"
     now[0] += 1
     e4 = st.create(("admin", "browser-%016d" % 4))
     assert not entries[1].closed and entries[2].closed and st.count() == 2
-    entries[1].session._busy = None
+    entries[1].session.busy = None
     assert st.create(("other", "browser-%016d" % 9)) is not None and st.count() == 3
     for i in range(10):
         st.remember_error(("x", "browser-%016d" % i), {"what": "e"})
@@ -898,10 +910,10 @@ def test_store_late_close_and_closed_entries(monkeypatch, tmp_path, pki):
     second = st.save_ca(entry, pem, "outbound")
     assert first.exists() and second.exists()        # the replaced file waits for close
     # closed while a login is still running: closed now, and again once it ends
-    entry.session._busy = "connect"
+    entry.session.busy = "connect"
     assert st.drop(key) is True
     assert entry.session.closed == 1 and first.exists()
-    entry.session._busy = None
+    entry.session.busy = None
     deadline = time.monotonic() + 5
     while entry.session.closed < 2 and time.monotonic() < deadline:
         time.sleep(0.01)
@@ -1011,7 +1023,7 @@ def test_shutdown_waits_for_jobs_and_closes_sessions(monkeypatch, tmp_path):
     ctx = GatewayContext(home=tmp_path / "h", ca_dir=tmp_path / "ca")
     idle = ctx.store.create(("admin", "browser-0000000000000001"))
     stuck = ctx.store.create(("admin", "browser-0000000000000002"))
-    stuck.session._busy = "apply"
+    stuck.session.busy = "apply"
     gate = threading.Event()
     finished = []
     ctx.jobs.start("apply", idle.key, lambda j: (time.sleep(0.2), finished.append(1), {})[2])
@@ -1024,7 +1036,7 @@ def test_shutdown_waits_for_jobs_and_closes_sessions(monkeypatch, tmp_path):
     assert stuck.session.closed >= 1 and stuck.session.discarded == 1
     ctx.shutdown()                                # runs once
     gate.set()
-    stuck.session._busy = None
+    stuck.session.busy = None
 
 
 def test_sigterm_handler_raises_system_exit():
@@ -1439,11 +1451,11 @@ def test_web_wording_covers_the_new_core_fix_texts():
 
 
 def test_web_connection_keeps_the_engines_system_data_flag():
-    from gateway_mode.routes import _web_connection
+    from gateway_mode.status import web_connection
 
-    assert _web_connection({"domain": None, "system_data": True})["system_data"] is True
-    assert _web_connection({"domain": "System Data"}) == {"domain": None, "system_data": True}
-    assert _web_connection({"domain": "Lab", "system_data": False})["system_data"] is False
+    assert web_connection({"domain": None, "system_data": True})["system_data"] is True
+    assert web_connection({"domain": "System Data"}) == {"domain": None, "system_data": True}
+    assert web_connection({"domain": "Lab", "system_data": False})["system_data"] is False
 
 
 def test_signout_contract_used_by_the_app():
@@ -1460,28 +1472,6 @@ def test_signout_contract_used_by_the_app():
     assert list(params)[:2] == ["self", "key"] and "reason" in params
     reg = JobRegistry()
     assert reg.is_busy(("admin", "x" * 24)) is False
-
-
-def test_store_prefers_the_engines_public_busy_property():
-    from gateway_mode.store import session_busy
-
-    class Engine(object):
-        _busy = "stale private value"
-
-        @property
-        def busy(self):
-            return "apply"
-
-    assert session_busy(Engine()) == "apply"
-
-    class Idle(Engine):
-        _busy = None
-
-        @property
-        def busy(self):
-            return None
-
-    assert session_busy(Idle()) is None
 
 
 def test_outbound_ca_upload_is_undone_when_the_engine_refuses_it(monkeypatch, tmp_path, pki):

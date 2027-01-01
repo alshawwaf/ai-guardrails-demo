@@ -83,15 +83,9 @@ class SessionClosed(RuntimeError):
 
 
 def session_busy(sess: Any) -> Optional[str]:
-    """Name of the engine operation running in ``sess`` right now, or None (the engine's
-    public ``Session.busy``; ``_busy`` for an engine without it)."""
-    try:
-        value = getattr(sess, "busy", None)
-        if value is None or callable(value):
-            value = getattr(sess, "_busy", None)
-        return str(value) if value else None
-    except Exception:  # noqa: BLE001 - a broken probe counts as busy
-        return "unknown"
+    """Name of the engine operation running in ``sess`` right now, or None."""
+    value = getattr(sess, "busy", None)
+    return str(value) if value else None
 
 
 def normalize_ca_pem(text: Any) -> str:
