@@ -3,22 +3,6 @@
 import { splitDetail } from "../../domain/messages.js";
 import { findModel } from "../../domain/providers.js";
 
-const LOOK = {
-  ready: { text: "Works", tone: "ok", icon: "check" },
-  attention: { text: "Detect mode", tone: "warn", icon: "alert" },
-  not_tested: { text: "Not tested", tone: "neutral", icon: "help" },
-  missing: { text: "Missing", tone: "warn", icon: "off" },
-  failed: { text: "Does not work", tone: "bad", icon: "error" },
-  unknown: { text: "Not known yet", tone: "neutral", icon: "help" },
-};
-
-/** The pill of a check of /api/readiness: {text, tone, icon}. */
-export function lookOf(check) {
-  if (check.id === "project_mode" && check.state === "ready") return { ...LOOK.ready, text: "Enforce mode" };
-  if (check.state === "ready" && check.answered === false) return { ...LOOK.ready, text: "Installed" };
-  return LOOK[check.state] ?? LOOK.unknown;
-}
-
 /** A message of the server as {reason, detail}. This page is Settings, so it sends nobody there. */
 export const splitMessage = (message) => splitDetail(String(message ?? "").replace(/\s*Check (?:the key|it) in Settings\.\s*$/, ""));
 

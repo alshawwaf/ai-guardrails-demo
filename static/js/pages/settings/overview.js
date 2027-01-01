@@ -3,7 +3,8 @@
 import { icon } from "../../components/icons.js";
 import { pill } from "../../components/status.js";
 import { el, qs, setBusy } from "../../core/dom.js";
-import { isAboutProject, lookOf, otherModel, splitMessage, summary, testsOnTop } from "./words.js";
+import { lookOf } from "../../domain/readiness.js";
+import { isAboutProject, otherModel, splitMessage, summary, testsOnTop } from "./words.js";
 
 const PARTS = ["guard", "project_mode", "model"];
 

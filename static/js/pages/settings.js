@@ -12,7 +12,8 @@ import { readPref, writePref } from "../core/store.js";
 import { createConnection } from "./settings/connection.js";
 import { createDefaultModel } from "./settings/default-model.js";
 import { createOverview } from "./settings/overview.js";
-import { lookOf, splitMessage } from "./settings/words.js";
+import { lookOf } from "../domain/readiness.js";
+import { splitMessage } from "./settings/words.js";
 
 const DEFAULT_MODEL = "default-model";
 // "Save and test": the test to run once the saved page is back.

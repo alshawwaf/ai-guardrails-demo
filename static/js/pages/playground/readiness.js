@@ -7,22 +7,10 @@ import { icon } from "../../components/icons.js";
 import { pill } from "../../components/status.js";
 import { toast } from "../../components/toast.js";
 import { splitDetail } from "../../domain/messages.js";
+import { lookOf } from "../../domain/readiness.js";
 import { loadReadiness, testService } from "./calls.js";
 
-const LOOK = {
-  ready: ["Works", { tone: "ok", icon: "check" }],
-  attention: ["Detect mode", { tone: "warn", icon: "alert" }],
-  not_tested: ["Not tested", { icon: "help" }],
-  missing: ["Missing", { tone: "warn", icon: "off" }],
-  failed: ["Does not work", { tone: "bad", icon: "error" }],
-  unknown: ["Not known yet", { icon: "help" }],
-};
 const NAME = { guard: "AI Guardrails", project_mode: "Policy", model: "Model" };
-
-function lookOf(check) {
-  if (check.id === "project_mode" && check.state === "ready") return ["Enforce mode", { tone: "ok", icon: "check" }];
-  return LOOK[check.state] ?? ["Unknown", { tone: "warn", icon: "help" }];
-}
 
 /** A line must not break inside the name of a model: "gpt-" at its end reads like another one. */
 const wholeNames = (text) => text.split(/(\S+-\S+)/).map((part, index) => (index % 2 && part.length < 30 ? el("span", { class: "ready__whole" }, part) : part));
@@ -86,10 +74,10 @@ export function createReadiness(root, { onChange }) {
   };
 
   const item = (check) => {
-    const [label, look] = lookOf(check);
+    const look = lookOf(check);
     const name = check.id === "model" ? check.name.replace(/^Model: /, "") : NAME[check.id] ?? check.name;
     return el("li", { class: "ready__item", dataset: { check: check.id, state: check.state } },
-      el("div", { class: "ready__head" }, el("span", { class: "ready__name" }, name), pill(label, look)),
+      el("div", { class: "ready__head" }, el("span", { class: "ready__name" }, name), pill(look.text, look)),
       el("p", { class: "ready__text" }, wholeNames(splitDetail(check.message).reason), !check.action?.href && check.action?.kind === "portal" && ` ${check.action.text}.`),
       el("div", { class: "ready__actions" }, actions(check)));
   };

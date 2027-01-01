@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { lookOf, modelHelp, nextStep, otherModel, splitMessage, summary, testText, testsOnTop } from "../../static/js/pages/settings/words.js";
+import { modelHelp, nextStep, otherModel, splitMessage, summary, testText, testsOnTop } from "../../static/js/pages/settings/words.js";
+import { lookOf } from "../../static/js/domain/readiness.js";
 
 const model = (provider, state) => ({ id: "model", provider, service: provider === "azure" ? "azure-openai" : provider, state });
 const readiness = (guard, policy, main, others = []) => ({
