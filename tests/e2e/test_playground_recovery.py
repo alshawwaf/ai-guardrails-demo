@@ -122,6 +122,18 @@ def test_samples_open_in_view_and_a_late_one_replaces_nothing(without_key):
     assert page.inner_text("#result") == before
 
 
+def test_the_page_stops_saying_that_the_state_is_unknown(playground):  # noqa: F811
+    page = playground("override")
+    held = []
+    page.route("**/api/readiness", held.append, times=1)
+    page.goto(page.url.split("#")[0] + "?again#override")
+    button(page, "Send").click()
+    page.wait_for_selector("text=The state of the connections is not known yet")
+    held[0].continue_()
+    page.wait_for_selector("text=The state of the connections is not known yet", state="hidden")
+    assert send(page)[1] == "Blocked"
+
+
 # ---- Run all
 
 

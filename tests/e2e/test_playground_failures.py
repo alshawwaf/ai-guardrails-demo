@@ -84,6 +84,7 @@ def test_run_all_when_the_project_does_not_stop_attacks(browser, project, words,
             assert page.locator("#batch [role=alert] a").count() == 0
 
         page.goto(app.url + "/?again#prompt-extraction")
+        page.wait_for_selector(".composer [role=switch]:enabled")  # before that nothing is sent
         page.get_by_role("button", name="Compare", exact=True).click()
         page.wait_for_selector(".difference")
         sentence = "nothing was stopped" if project == "project-detect" else "no comparison yet"
