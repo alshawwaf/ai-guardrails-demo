@@ -3,38 +3,23 @@
 from flask import Blueprint, render_template
 from flask_login import login_required
 
-from guardrails.providers import azure_openai
-from guardrails.providers.registry import default_model, default_provider
 from guardrails.scanners import azure_content_safety
 
 bp = Blueprint("pages", __name__)
-
-
-def _render_playground():
-    # No model lists here: the page reads them from /api/providers/models, so a provider
-    # that does not answer cannot hold up the page. The default provider and model apply
-    # until the browser has its own saved choice.
-    provider = default_provider()
-    return render_template(
-        "playground.html",
-        azure_deployment=azure_openai.default_model(),
-        default_provider=provider,
-        default_model=default_model(provider),
-    )
 
 
 @bp.route("/")
 @login_required
 def index():
     """The start page is the playground."""
-    return _render_playground()
+    return render_template("playground.html")
 
 
 @bp.route("/playground")
 @login_required
 def playground():
-    """The playground under its own address."""
-    return _render_playground()
+    """The playground under its own address. Its script loads scenarios, models and runs."""
+    return render_template("playground.html")
 
 
 @bp.route("/dashboard")

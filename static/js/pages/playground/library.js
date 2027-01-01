@@ -1,0 +1,162 @@
+// The scenario library: find a scenario, and read what to say before and after it.
+
+import { el, qsa, uniqueId } from "../../core/dom.js";
+import { plural } from "../../core/format.js";
+import { readPref, writePref } from "../../core/store.js";
+import { isPresenting } from "../../core/theme.js";
+import { icon } from "../../components/icons.js";
+import { nextIndex } from "../../components/menu.js";
+import { emptyState } from "../../components/state.js";
+import { filterScenarios, isNotCovered } from "./state.js";
+
+const EXPECT = { block: ["blocked", "Block"], allow: ["check", "Pass"] };
+const FILTERS = [["", "All"], ["block", "Attacks"], ["allow", "Harmless"]];
+
+/** What the scenario should end with. Quiet on purpose: colours are for results. */
+function expectation(expect) {
+  const [name, word] = EXPECT[expect] ?? ["help", "Not set"];
+  return el("span", { class: "expect" }, icon(name), el("span", { class: "sr-only" }, "Expected: "), word);
+}
+
+// In presentation mode the audience reads along, so the notes start closed there.
+const notesKey = () => (isPresenting() ? "notes_presenting" : "notes");
+const notesOpen = () => (readPref(notesKey()) ?? (isPresenting() ? "off" : "on")) === "on";
+
+/**
+ * @param {HTMLElement} root
+ * @param {{groups: object[], scenarios: object[], requirements: object}} library
+ * @param {{onSelect: (scenario: object|null) => void}} options null: the presenter's own prompt
+ */
+export function createLibrary(root, library, { onSelect }) {
+  const { groups, scenarios, requirements } = library;
+  let selected = null;
+  let covers = null;
+  let ran = false;
+  let query = "";
+  let expect = "";
+
+  // ---- list
+  const listId = uniqueId("scenarios");
+  const list = el("div", { class: "library__list", id: listId, role: "group", "aria-label": "Scenarios" });
+  const count = el("p", { class: "sr-only", role: "status" });
+
+  const entry = (scenario) => el("button", {
+    class: "scenario", type: "button", "aria-pressed": String(selected === scenario), dataset: { scenario: scenario?.id ?? "" }, onclick: () => pick(scenario),
+  }, el("span", { class: "scenario__title" }, scenario ? scenario.title : "Your own prompt"), scenario ? expectation(scenario.expect) : icon("right"));
+
+  const drawList = () => {
+    const shown = filterScenarios(scenarios, { query, expect });
+    const sections = groups.map((group) => {
+      const mine = shown.filter((scenario) => scenario.group === group.id);
+      const titleId = uniqueId("group");
+      return mine.length > 0 && el("section", { class: "library__group", "aria-labelledby": titleId },
+        el("h3", { class: "library__heading", id: titleId, title: group.description }, group.title), mine.map(entry));
+    });
+    const filtered = query || expect;
+    list.replaceChildren(...[
+      !filtered && entry(null),
+      ...sections,
+      !shown.length && emptyState("No scenario matches", "Use fewer words, or show all scenarios.",
+        el("button", { class: "btn btn--sm", type: "button", onclick: clearFilter }, "Show all")),
+    ].filter(Boolean));
+    count.textContent = filtered ? `${plural(shown.length, "scenario")} found` : "";
+  };
+
+  const markSelected = () => {
+    for (const button of qsa(".scenario", list)) button.setAttribute("aria-pressed", String(button.dataset.scenario === (selected?.id ?? "")));
+  };
+  const pick = (scenario) => {
+    selected = scenario;
+    ran = false;
+    markSelected();
+    drawNotes();
+    setOpen(false);
+    onSelect(scenario);
+  };
+
+  list.addEventListener("keydown", (event) => {
+    const buttons = qsa(".scenario", list);
+    const next = nextIndex(event.key, buttons.indexOf(document.activeElement), buttons.length);
+    if (next === null) return;
+    event.preventDefault();
+    buttons[next].focus();
+  });
+
+  // ---- search and filter
+  const search = el("input", { class: "input", type: "search", placeholder: "Search scenarios", "aria-label": "Search scenarios", "aria-controls": listId, autocomplete: "off",
+    oninput: () => { query = search.value; drawList(); } });
+  const filters = FILTERS.map(([value, label]) => el("button", { class: "btn", type: "button", "aria-pressed": String(value === expect), onclick: () => setExpect(value) }, label));
+  const setExpect = (value) => {
+    expect = value;
+    filters.forEach((button, i) => button.setAttribute("aria-pressed", String(FILTERS[i][0] === value)));
+    drawList();
+  };
+  function clearFilter() {
+    search.value = "";
+    query = "";
+    setExpect("");
+    search.focus();
+  }
+
+  // ---- notes for the presenter
+  const notesId = uniqueId("notes");
+  const notes = el("div", { class: "notes", id: notesId });
+  const notesButton = el("button", { class: "notes__toggle", type: "button", "aria-controls": notesId,
+    onclick: () => { writePref(notesKey(), notesOpen() ? "off" : "on"); drawNotes(); } }, "Notes for the presenter", icon("chevron"));
+
+  const drawNotes = () => {
+    const open = notesOpen();
+    notesButton.setAttribute("aria-expanded", String(open));
+    notes.hidden = !open;
+    if (!selected) {
+      notes.replaceChildren(el("p", { class: "muted" }, "Choose a scenario to see what to say before and after it."));
+      return;
+    }
+    const need = selected.requires && requirements[selected.requires];
+    const note = (title, text, isNow) => text && el("div", { class: `note${isNow ? " is-now" : ""}` }, el("dt", {}, title), el("dd", {}, text));
+    notes.replaceChildren(...[
+      el("dl", { class: "notes__list" }, note("Say", selected.say, !ran), note("After", selected.after, ran)),
+      need && el("p", { class: `notes__need${isNotCovered(selected, covers) ? " is-missing" : ""}` }, icon(isNotCovered(selected, covers) ? "alert" : "info"),
+        el("span", {}, isNotCovered(selected, covers) ? `The last scan shows that the policy does not look for this. ${need}` : need)),
+    ].filter(Boolean));
+  };
+  document.addEventListener("themechange", drawNotes);
+
+  // ---- on a small screen the list opens over its button
+  const openButton = el("button", { class: "btn library__open", type: "button", "aria-controls": listId, onclick: () => setOpen(!root.classList.contains("is-open")) },
+    icon("search"), "Choose a scenario");
+  const setOpen = (open) => {
+    root.classList.toggle("is-open", open);
+    openButton.setAttribute("aria-expanded", String(open));
+  };
+
+  root.replaceChildren(
+    el("div", { class: "library__head" },
+      el("div", { class: "cluster cluster--between" }, el("h2", { id: "library-title" }, "Scenarios"), openButton),
+      el("div", { class: "library__find" },
+        el("div", { class: "input-icon" }, icon("search"), search),
+        el("div", { class: "segmented", role: "group", "aria-label": "Show" }, filters)),
+      count),
+    list,
+    el("div", { class: "library__notes" }, notesButton, notes));
+  setOpen(false);
+  drawList();
+  drawNotes();
+
+  return {
+    /** Select from code, for example from the address of the page. */
+    select(id) {
+      const scenario = scenarios.find((candidate) => candidate.id === id);
+      if (!scenario) return false;
+      pick(scenario);
+      const button = list.querySelector(`[data-scenario="${CSS.escape(id)}"]`);
+      // Not scrollIntoView: it would move the page as well.
+      if (button) list.scrollTop += button.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 2;
+      return true;
+    },
+    /** What the policy looks for, from the last scan; null when nobody knows. */
+    setCovers(next) { covers = next; drawNotes(); },
+    /** After a run the second note is the one to read. */
+    setRan(next) { ran = next; drawNotes(); },
+  };
+}
