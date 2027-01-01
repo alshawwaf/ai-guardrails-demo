@@ -5,7 +5,7 @@ import { icon } from "../../components/icons.js";
 import { errorState, loadingState } from "../../components/state.js";
 import { pill } from "../../components/status.js";
 import { toast } from "../../components/toast.js";
-import { api, isSignedOut } from "../../core/api.js";
+import { api, isSignedOut, messageOf } from "../../core/api.js";
 import { el, setBusy } from "../../core/dom.js";
 import { poll } from "../../core/poll.js";
 
@@ -26,24 +26,36 @@ export function modelState(model) {
 export function openModels({ onClose }) {
   const list = el("div", { class: "models" }, loadingState("Loading the models"));
   const cards = new Map();
-  let stop = () => {};
+  let stop = null; // set while a model is being downloaded
+  let isClosed = false;
+  let isLost = false; // the last question failed, and the page has said so
 
   const refresh = async () => {
     try {
       const models = await api.get("/api/models/status");
+      if (isClosed) return;
+      isLost = false;
       for (const model of models) {
         if (!cards.has(model.id)) cards.set(model.id, createCard(model, refresh));
         cards.get(model.id).update(model);
       }
       if (list.childElementCount !== cards.size || list.firstElementChild.matches(".state")) list.replaceChildren(...[...cards.values()].map((card) => card.element));
-      stop();
-      stop = models.some((model) => model.download.state === "downloading") ? poll(refresh, ASK_EVERY) : () => {};
+      const isLoading = models.some((model) => model.download.state === "downloading");
+      if (isLoading) stop ??= poll(refresh, ASK_EVERY);
+      else leave();
     } catch (error) {
-      if (isSignedOut(error)) return;
-      stop();
-      if (cards.size) toast(error.message, "error");
-      else list.replaceChildren(errorState("Could not load the models", error.message, refresh));
+      if (isSignedOut(error) || isClosed) return;
+      // A download goes on without this page, so the page goes on asking.
+      if (stop && !isLost) toast(`${messageOf(error)} The page keeps asking.`, "warning");
+      else if (!stop && cards.size) toast(messageOf(error), "error");
+      isLost = true;
+      if (!cards.size) list.replaceChildren(errorState("Could not load the models", messageOf(error), refresh));
     }
+  };
+
+  const leave = () => {
+    stop?.();
+    stop = null;
   };
 
   openDialog({
@@ -53,8 +65,8 @@ export function openModels({ onClose }) {
       el("p", { class: "muted" }, "Every scanner has a model of its own, which runs on this server. A download comes from huggingface.co, so the server needs the internet once. Texts you scan stay on the server."),
       list),
     onClose: () => {
-      stop();
-      stop = () => {};
+      isClosed = true;
+      leave();
       onClose();
     },
   });
@@ -75,7 +87,7 @@ function createCard(model, refresh) {
       await api.post("/api/models/toggle", { id: model.id, enabled: wanted });
     } catch (error) {
       box.checked = !wanted;
-      if (!isSignedOut(error)) toast(error.message, "error");
+      if (!isSignedOut(error)) toast(messageOf(error), "error");
     }
     refresh();
   } });
@@ -84,7 +96,7 @@ function createCard(model, refresh) {
     try {
       await api.post("/api/models/download", { id: model.id });
     } catch (error) {
-      if (!isSignedOut(error)) toast(error.message, "error");
+      if (!isSignedOut(error)) toast(messageOf(error), "error");
     }
     setBusy(download, false);
     await refresh();

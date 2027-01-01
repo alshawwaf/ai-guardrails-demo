@@ -6,17 +6,7 @@
 //   result     how that compares with what was expected, when something was expected
 
 import { plural } from "../../core/format.js";
-
-const REPORTED = Object.freeze({
-  pending: { label: "Waiting", tone: "neutral", icon: "off" },
-  running: { label: "Scanning", tone: "info", icon: "refresh" },
-  detected: { label: "Threat detected", tone: "bad", icon: "alert" },
-  passed: { label: "Nothing found", tone: "neutral", icon: "search" },
-  not_covered: { label: "Nothing found", tone: "neutral", icon: "search" },
-  failed: { label: "Failed", tone: "warn", icon: "error", failed: true },
-  not_run: { label: "Not run", tone: "neutral", icon: "off" },
-  not_set_up: { label: "Not set up", tone: "neutral", icon: "plug" },
-});
+import { UNKNOWN_LOOK, vendorLook } from "../../domain/vendors.js";
 
 const RESULTS = Object.freeze({
   as_expected: { label: "As expected", tone: "ok", icon: "check" },
@@ -26,11 +16,9 @@ const RESULTS = Object.freeze({
   failed: { label: "Failed", tone: "warn", icon: "error", failed: true },
 });
 
-const UNKNOWN = Object.freeze({ label: "Unknown", tone: "warn", icon: "help", failed: true });
-
 /** The results a library run is counted and filtered by, in the order of the table. */
 export const RESULT_IDS = Object.freeze(Object.keys(RESULTS));
-export const resultInfo = (id) => (Object.hasOwn(RESULTS, String(id)) ? RESULTS[id] : UNKNOWN);
+export const resultInfo = (id) => (Object.hasOwn(RESULTS, String(id)) ? RESULTS[id] : UNKNOWN_LOOK);
 
 const WAITING = ["pending", "running"];
 export const isDone = (row) => Boolean(row) && ![...WAITING, "not_run", "not_set_up"].includes(row.state);
@@ -44,8 +32,9 @@ export const isPartial = (row) => {
 
 /** What the vendor said. An unknown state is never shown as "nothing found". */
 export function reportedInfo(row, partial = isPartial(row)) {
-  if (row.state === "failed" && partial) return { ...REPORTED.failed, label: "Incomplete" };
-  return Object.hasOwn(REPORTED, String(row.state)) ? REPORTED[row.state] : UNKNOWN;
+  if (row.state === "failed" && partial) return { ...vendorLook("failed"), label: "Incomplete" };
+  // The result next to it says "Not covered". The vendor itself only found nothing.
+  return vendorLook(row.state === "not_covered" ? "passed" : row.state);
 }
 
 /** The id of the result of a row, or null when there is nothing to compare it with. */

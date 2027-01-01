@@ -112,6 +112,10 @@ export function rollbackState({ status, install_status: parts }) {
   return POINT_STATES[status] || { label: status ? `Unknown state (${status})` : "Unknown state", tone: "warn", canRollBack: true };
 }
 
+/** The newest rollback that stopped half way, or null. Its job did not fail, so there is no error to show. */
+export const halfRollback = (status) =>
+  (status.rollbacks || []).filter((point) => ["rollback-partial", "rollback-incomplete"].includes(point.status)).pop() ?? null;
+
 /** How a finished rollback job is announced. */
 export function rollbackOutcome(result) {
   const text = result.message || "";

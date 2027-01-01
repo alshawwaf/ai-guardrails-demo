@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { pipelineStages, plannedStages } from "../../static/js/components/trace/stages.js";
 import { joinPieces } from "../../static/js/components/trace/texts.js";
-import { failureHelp, findWords, foundWords, listWords, nothingWords, outcomeInfo, timesOf, verdictLines } from "../../static/js/components/trace/words.js";
+import { afterScanError, failureHelp, findWords, foundWords, listWords, nothingWords, outcomeInfo, timesOf, verdictLines } from "../../static/js/components/trace/words.js";
 
 const hit = (type, target) => ({ type, target, detected: true });
 const scan = (id, status, detectors = [], more = {}) => ({ id, kind: "guard", status, ms: 80, mode: "enforce", detectors, ...more });
@@ -13,7 +13,7 @@ const said = (run) => verdictLines(run).join(" ");
 
 test("finds in words", () => {
   assert.equal(listWords(["a", "b", "b", "c"]), "a, b and c");
-  assert.equal(foundWords([hit("pii/email", "prompt"), hit("prompt_attack", "tool_result")]), "an email address in the prompt and a prompt attack in a text the assistant read");
+  assert.equal(foundWords([hit("pii/email", "prompt"), hit("prompt_attack", "tool_result")]), "an email address in the prompt and a prompt attack in a text for the assistant");
   assert.equal(findWords("something_new"), "something (something new)");
   assert.equal(findWords("constructor"), "something (constructor)");
 });
@@ -31,6 +31,38 @@ test("blocked: a tool call is not called a reply", () => {
   const run = trace("blocked", [scan("inbound", "pass"), model(), scan("outbound", "block", [hit("dangerous_deviation", "reply")])], "blocked_outbound", { withheld: { text: "", tool_calls: [{}] } });
   assert.match(said(run), /The tool call was held back\./);
   assert.doesNotMatch(said(run), /The reply was held back/);
+});
+
+test("a run that ends with a tool call never says that the user received a reply", () => {
+  const delivered = { reason: "delivered", text: "", tool_calls: [{}] };
+  const run = (verdict, a, b) => trace(verdict, [scan("inbound", a, [], { mode: "detect" }), model(), scan("outbound", b)], "delivered", { delivered });
+  for (const one of [run("passed", "pass", "pass"), run("passed", "pass", "off"), run("passed", "off", "pass"), run("detected_only", "detect", "pass"), run("not_scanned", "off", "off")]) {
+    assert.match(said(one), /tool call/);
+    assert.doesNotMatch(said(one), /reply/);
+    const last = pipelineStages(one).at(-1);
+    assert.deepEqual([last.name, last.role, last.status], ["App", "receives the tool call", "ok"]);
+  }
+  const held = trace("blocked", [scan("inbound", "pass"), model(), scan("outbound", "block")], "blocked_outbound", { withheld: { text: "", tool_calls: [{}] } });
+  assert.deepEqual([pipelineStages(held).at(-1).name, pipelineStages(held).at(-1).badge], ["App", "No tool call"]);
+});
+
+test("masking in Detect mode says that nothing was masked", () => {
+  const run = trace("detected_only", [scan("inbound", "detect", [hit("pii/email", "prompt")], { mode: "detect" }), model(), scan("outbound", "pass")], "delivered", { on_personal_data: "mask" });
+  assert.match(said(run), /Detect mode, so nothing was masked/);
+});
+
+test("an address that is not AI Guardrails is not a service that needs a minute", () => {
+  for (const status of [200, 302]) {
+    assert.match(afterScanError({ status }).text, /not like AI Guardrails/);
+    assert.doesNotMatch(afterScanError({ status }).text, /Wait/);
+    assert.match(afterScanError({ status }).text, /DEMO_API_URL or LAKERA_API_URL/); // the server reads both
+  }
+  assert.match(afterScanError({ status: 503 }).text, /Wait a minute/);
+});
+
+test("nothing in an outcome says attack, because a find can be a card number", () => {
+  assert.doesNotMatch(outcomeInfo({ outcome: "not_blocked" }).text, /attack/);
+  assert.doesNotMatch(nothingWords("blocked_inbound"), /prompt was/); // it can be a document
 });
 
 test("blocked although masking was asked for: says why", () => {

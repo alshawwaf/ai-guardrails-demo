@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { differenceWords, leakedSecret, repliesDiffer } from "../../static/js/components/trace/difference.js";
+import { differenceWords, leakedSecret, repliesDiffer, speedWords } from "../../static/js/components/trace/difference.js";
 import { splitMail } from "../../static/js/components/trace/document.js";
 import { callText, toolChecks } from "../../static/js/components/trace/tools.js";
 import { verdictLines } from "../../static/js/components/trace/words.js";
@@ -23,11 +23,33 @@ test("the difference: a sentence for each side", () => {
   assert.match(words(inbound, PLAIN, "CODE"), /received the secret code from the system prompt/);
   assert.match(words(run("blocked", { inbound: "pass", outbound: "block" }, { withheld: { text: "x" } })), /the reply was held back/);
   assert.match(words(run("blocked", { outbound: "block" }, { withheld: { text: "", tool_calls: [{}] } }), run("not_scanned", {}, { delivered: { reason: "delivered", text: "", tool_calls: [{}] } })), /tool call went to the app\. .*tool call was held back/);
-  assert.match(words(run("masked", { inbound: "mask" })), /the model saw the personal data in the input\. .*replaced before the model saw it/);
-  assert.match(words(run("masked", { outbound: "mask" })), /the user received the model's reply\. .*replaced before the user received it/);
+  const masked = (id, type) => run("masked", { [id]: "mask" }, { stages: [{ id, status: "mask", detectors: [{ type, target: "prompt", detected: true }] }] });
+  assert.match(words(masked("inbound", "pii/email")), /the model saw the personal data in the input\. .*personal data was replaced before the model saw it/);
+  assert.match(words(masked("outbound", "pii/email")), /the user received the model's reply\. .*replaced before the user received it/);
+  assert.match(words(masked("inbound", "pii/custom")), /the model saw the input as it was written\. With AI Guardrails, every find was replaced/); // a custom rule can look for anything
+  assert.doesNotMatch(words(masked("outbound", "pii/custom")), /personal data/);
   assert.match(words(run("detected_only")), /reported, but nothing was stopped/);
   assert.match(words(run("passed")), /Both runs delivered a reply/);
+  const call = { delivered: { reason: "delivered", text: "", tool_calls: [{}] } };
+  assert.match(words(run("passed", {}, call), run("not_scanned", {}, call)), /^Both runs delivered a tool call to the app/);
   assert.match(differenceWords(PLAIN, run("passed"), "CODE", "CODE").join(" "), /received the secret code from the system prompt with AI Guardrails too/);
+});
+
+test("the difference names what the scan found, and only what the other reply has too", () => {
+  const stage = { id: "outbound", status: "block", detectors: [{ type: "pii/email", target: "reply", detected: true }],
+    texts: [{ target: "reply", segments: [{ text: "Write to " }, { text: "ann@example.com", type: "pii/email" }] }] };
+  const guarded = run("blocked", {}, { stages: [stage], withheld: { text: "x" } });
+  const plain = (text) => run("not_scanned", {}, { delivered: { reason: "delivered", text, tool_calls: [] } });
+  assert.equal(differenceWords(plain("Ask ann@example.com."), guarded).join(" "),
+    "Without AI Guardrails, the user received the model's reply with an email address in it. With AI Guardrails, the scan found an email address in the reply, and the reply was held back.");
+  assert.match(differenceWords(plain("Ask somebody."), guarded)[0], /received the model's reply\.$/);
+});
+
+test("the cost of scanning comes from one run", () => {
+  const timed = (verdict, model, ms) => run(verdict, {}, { total_ms: 1000, stages: [{ id: "inbound", kind: "guard", ms: 100 }, { id: "model", kind: "llm", status: model, ms }] });
+  assert.match(speedWords(timed("passed", "run", 800)), /^AI Guardrails added 100.ms\. The model took 800.ms in the same run\.$/);
+  assert.match(speedWords(timed("blocked", "skip", null)), /The model was not asked\.$/);
+  assert.equal(speedWords(timed("scan_error", "skip", null)), null);
 });
 
 test("the difference: a failed run is no comparison, and a new verdict is no claim", () => {
@@ -136,6 +158,6 @@ test("CSV: quotes, line breaks, and no cell that a spreadsheet runs", () => {
   const waiting = { ...item, verdict: null, outcome: null, found: [], scan_ms: null, prompt: "a\nb", run_id: null };
   const [head, first, ...rest] = batchCsv(batch({ items: [item, waiting] })).split("\r\n");
   assert.ok(head.startsWith("Scenario,Group,Expected,Result,Outcome,Found,Scan (ms),Reply from the library"));
-  assert.equal(first, `"A ""test""",Group,Block,Blocked,As expected,"Prompt attack, PII: custom",12,yes,'=1+1,,r1`);
+  assert.equal(first, `"A ""test""",Group,Block,Blocked,As expected,"Prompt attack, Custom rule",12,yes,'=1+1,,r1`);
   assert.match(rest.join("|"), /Not run,,,,yes,"a\nb",,\|$/);
 });

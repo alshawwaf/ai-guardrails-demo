@@ -7,7 +7,7 @@ import re
 
 import gateway_lab
 import pytest
-from browser import signed_in_state
+from browser import eventually, signed_in_state
 
 LOST = ["ERR_FAILED", "Failed to load resource"]
 RESULT = "[data-gw=inst-result]"
@@ -273,6 +273,13 @@ def test_a_partial_rollback_says_what_is_left_and_can_be_finished(gateway_page, 
     see(page, "Partly rolled back", "[data-gw=rb-list]")
     see(page, "Partly rolled back", "[data-step-link=install]")
 
+    go(page, lab, "diagnostics")
+    see(page, "Partly rolled back", "[data-gw=diag-error]")
+    see(page, "Partly rolled back", "[data-step-link=diagnostics]")
+    assert page.locator("text=No errors in this session").count() == 0
+    page.click("[data-gw=diag-error] a")
+    page.wait_for_load_state("networkidle")
+
     gateway_lab.stop_using_profile_elsewhere(lab)
     page.click("[data-gw=rb-list] button")
     page.locator("dialog .gw-consent input").check()
@@ -365,6 +372,73 @@ def test_the_log_can_be_opened_and_copied(gateway_page, lab):
     line.locator("summary").click()
     see(page, "mgmt.task_failed", ".gw-log__details dd")
     see(page, "Published, not installed", "[data-gw=diag-session]")
+
+
+def test_an_error_in_the_log_is_not_called_no_errors(gateway_page, lab):
+    page = gateway_page()
+    gateway_lab.connect(page, lab)
+
+    def add_error(route):
+        data = route.fetch().json()
+        data["counts"] = {**(data.get("counts") or {}), "ERROR": 1}
+        route.fulfill(json=data)
+
+    page.route("**/gateway/api/log?*", add_error)
+    go(page, lab, "diagnostics")
+    see(page, "The log of this session has 1 line marked as an error", "[data-gw=diag-error]")
+
+
+def test_following_the_log_leaves_what_is_being_read(gateway_page, lab):
+    page = gateway_page()
+    gateway_lab.install(page, lab)
+    lines = [0]
+
+    def one_more(route):
+        data = route.fetch().json()
+        data["records"] += [{"ts": "2026-01-02T03:04:05", "level": "INFO", "component": "web", "msg": "Made up line", "line": 9000 + number}
+                            for number in range(lines[0])]
+        lines[0] += 1
+        route.fulfill(json=data)
+
+    page.route("**/gateway/api/log?*", one_more)
+    page.watch.expected = LOST
+    go(page, lab, "diagnostics")
+    entry = page.locator(".gw-log__entry").first
+    entry.locator("summary").click()
+    page.evaluate("document.querySelector('[data-gw=log-view]').scrollTop = 0")
+    refresh = page.locator("#gw-log-refresh")
+    for count in (1, 2):
+        page.wait_for_selector("#gw-log-refresh:not([aria-busy])")
+        refresh.click()
+        eventually(page, "[...document.querySelectorAll('.gw-log__line')].filter((n) => n.textContent.includes('Made up line')).length === %d" % count)
+    assert entry.get_attribute("open") is not None
+    assert page.evaluate("document.querySelector('[data-gw=log-view]').scrollTop") == 0
+
+    page.unroute("**/gateway/api/log?*")
+    page.route("**/gateway/api/log?*", lambda route: route.abort())
+    page.wait_for_selector("#gw-log-refresh:not([aria-busy])")
+    refresh.click()
+    see(page, "The page lost its connection to the console")
+    assert entry.is_visible() and entry.get_attribute("open") is not None
+
+
+def test_a_late_answer_for_another_level_is_not_shown(gateway_page, lab):
+    page = gateway_page()
+    gateway_lab.connect(page, lab)
+    go(page, lab, "diagnostics")
+    page.wait_for_selector(".gw-log__line")
+    held = []
+    page.route("**/gateway/api/log?*", lambda route: held.append(route) if "level=ERROR" in route.request.url else route.continue_())
+    page.select_option("#gw-log-level", "ERROR")
+    page.wait_for_timeout(200)
+    with page.expect_response("**/gateway/api/log?*"):
+        page.select_option("#gw-log-level", "")
+    try:
+        held[0].continue_()
+    except Exception:  # noqa: BLE001  the page has given this request up
+        pass
+    page.wait_for_timeout(500)
+    assert page.locator(".gw-log__line").count() > 0 and page.locator("text=No lines").count() == 0
 
 
 def test_the_prompts_of_a_scene_can_be_shown_one_by_one(gateway_page, lab):

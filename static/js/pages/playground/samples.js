@@ -1,6 +1,6 @@
 // Example runs for a start without a key. Every one is labelled, in the list and in its result.
 
-import { isSignedOut } from "../../core/api.js";
+import { isSignedOut, messageOf } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { callout, verdictBadge } from "../../components/status.js";
 import { errorState, loadingState } from "../../components/state.js";
@@ -33,7 +33,7 @@ export function createSamples({ secrets, onChosen, onBusy, onList, onOpen }) {
       }
       if (mine === wanted) onList(draw(scenario), scenario);
     } catch (error) {
-      if (mine === wanted && !isSignedOut(error)) onList(errorState("Could not load the samples", error.message, back), scenario);
+      if (mine === wanted && !isSignedOut(error)) onList(errorState("Could not load the samples", messageOf(error), back), scenario);
     }
   };
 
@@ -45,7 +45,7 @@ export function createSamples({ secrets, onChosen, onBusy, onList, onOpen }) {
       const full = await loadSample(sample.id);
       if (mine === wanted) onOpen(VIEWS[full.kind](full, secrets), { title: full.title, back });
     } catch (error) {
-      if (mine === wanted && !isSignedOut(error)) onOpen(errorState("Could not load the sample", error.message, () => open(sample)), { title: sample.title, back });
+      if (mine === wanted && !isSignedOut(error)) onOpen(errorState("Could not load the sample", messageOf(error), () => open(sample)), { title: sample.title, back });
     }
   };
 
@@ -67,5 +67,8 @@ export function createSamples({ secrets, onChosen, onBusy, onList, onOpen }) {
       el("div", { class: "samples" }, others.map(card)));
   };
 
-  return { list };
+  /** Something else is shown now, so an answer that is still on its way must not replace it. */
+  const cancel = () => { wanted += 1; };
+
+  return { list, cancel };
 }

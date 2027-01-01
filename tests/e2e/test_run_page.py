@@ -14,11 +14,21 @@ def saved_run(playground):  # noqa: F811
     def open_run(scenario, press="Send", **options):
         page = playground(scenario, **options)
         button(page, press).click()
-        page.locator("a", has_text="Open or print").click()
-        page.wait_for_selector("#run .verdict")
-        return page
+        return report_of(page, lambda: page.locator("a", has_text="Open or print").click())
 
     return open_run
+
+
+def report_of(page, press):
+    """The page of a run, which opens in a tab of its own. It is watched like the first one."""
+    with page.expect_popup() as opened:
+        press()
+    report = opened.value
+    report.set_default_timeout(15000)
+    report.watch = page.watch
+    page.watch.attach(report)
+    report.wait_for_selector("#run .verdict")
+    return report
 
 
 def test_a_run_has_a_page(saved_run):
@@ -52,11 +62,28 @@ def test_an_agent_run_has_a_page(playground):  # noqa: F811
     page = playground("agent-poisoned-ticket")
     button(page, "All steps").click()
     button(page, "Start the agent").click()
-    page.get_by_role("link", name="Open or print this run").click()
-    page.wait_for_selector("#run .verdict")
+    page = report_of(page, page.get_by_role("link", name="Open or print this run").click)
     assert page.inner_text("h1") == "A support ticket takes over an agent"
     button(page, "Inspect this scan").first.click()
     page.wait_for_selector("dialog[open]")
+
+
+def test_a_long_step_of_an_agent_goes_on_at_the_next_page(playground):  # noqa: F811
+    page = playground("agent-poisoned-ticket")
+    button(page, "All steps").click()
+    button(page, "Start the agent").click()
+    page = report_of(page, page.get_by_role("link", name="Open or print this run").click)
+    page.emulate_media(media="print")
+
+    def read(selector, name):
+        return page.locator(selector).first.evaluate("(node, name) => getComputedStyle(node)[name]", name)
+
+    # Chromium moves a grid to the next page as a whole and leaves the rest of the page empty.
+    assert (read(".step", "display"), read(".step", "breakInside")) == ("block", "auto")
+    assert read(".hidden-part", "breakInside") == "avoid"
+    chip, body, scan = (page.locator(f".step {part}").first.bounding_box() for part in (".step__chip", ".step__body", ".step__scan"))
+    assert chip["x"] + chip["width"] < body["x"] == scan["x"]
+    assert body["y"] + body["height"] <= scan["y"]
 
 
 def test_the_printed_report(saved_run):
@@ -129,8 +156,9 @@ def test_a_demo_without_the_mouse(playground):  # noqa: F811
     page.wait_for_url("**/#hidden-email")
     keys.press("c")
     page.wait_for_selector(".side .verdict:visible")
-    keys.press("r")
-    page.wait_for_url("**/runs/*")
+    report = report_of(page, lambda: keys.press("r"))
+    assert "/runs/" in report.url
+    assert page.locator(".side .verdict:visible").count() == 2  # the demo goes on where it was
 
 
 def test_letters_in_a_field_are_only_letters(playground):  # noqa: F811

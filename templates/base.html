@@ -48,7 +48,7 @@
           {% endif %}
           {{ nav_link(url_for('pages.benchmarking'), "Benchmark", request.endpoint == 'pages.benchmarking') }}
           {{ nav_link(url_for('pages.dashboard'), "Dashboard", request.endpoint == 'pages.dashboard') }}
-          {{ nav_link(url_for('pages.logs'), "Logs", request.endpoint == 'pages.logs') }}
+          {{ nav_link(url_for('pages.logs'), "Logs", request.endpoint in ['pages.logs', 'pages.run']) }}
           <div class="menu">
             <button class="nav-link menu__button{{ ' active' if request.endpoint in ['settings.form', 'pages.apidocs'] }}" type="button"
                     data-menu aria-expanded="false" aria-controls="setup-menu">

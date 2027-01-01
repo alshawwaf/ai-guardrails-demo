@@ -64,6 +64,7 @@
   .logs-table time { color: var(--text-muted); }
   .logs-prompt { display: -webkit-box; overflow: hidden; color: var(--text); font-weight: 500; text-decoration: none; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .logs-prompt:hover { text-decoration: underline; }
+  .logs-scenario { color: var(--text-muted); font-size: var(--fs-xs); }
   .logs-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
   .logs-model { display: flex; flex-direction: column; max-width: 12rem; line-height: 1.35; }
   .logs-model > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

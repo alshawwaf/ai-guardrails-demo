@@ -34,11 +34,11 @@ def test_samples_without_a_key(open_page):
 )
 def test_a_failed_run_says_what_to_do(browser, extra, scans, verdict, link, check):
     from app_process import running_app
-    from browser import signed_in_state
+    from browser import signed_in_state, static_from_disk
     from demo_servers import FakeServers
 
     with FakeServers() as fakes, running_app(environment={**fakes.environment, "DEFAULT_LLM_PROVIDER": "openai", **extra}) as app:
-        context = browser.new_context(storage_state=signed_in_state(browser, app), viewport={"width": 1366, "height": 768})
+        context = static_from_disk(browser.new_context(storage_state=signed_in_state(browser, app), viewport={"width": 1366, "height": 768}))
         page = context.new_page()
         page.goto(app.url + "/#override")
         page.wait_for_load_state("networkidle")
@@ -64,11 +64,11 @@ def test_a_failed_run_says_what_to_do(browser, extra, scans, verdict, link, chec
 )
 def test_run_all_when_the_project_does_not_stop_attacks(browser, project, words, filter_name):
     from app_process import running_app
-    from browser import signed_in_state
+    from browser import signed_in_state, static_from_disk
     from demo_servers import FakeServers
 
     with FakeServers() as fakes, running_app(environment={**fakes.environment, "DEMO_PROJECT_ID": project}) as app:
-        context = browser.new_context(storage_state=signed_in_state(browser, app), viewport={"width": 1366, "height": 768}, reduced_motion="reduce")
+        context = static_from_disk(browser.new_context(storage_state=signed_in_state(browser, app), viewport={"width": 1366, "height": 768}, reduced_motion="reduce"))
         page = context.new_page()
         page.goto(app.url + "/#run-all")
         page.get_by_role("button", name="Start", exact=True).click()
@@ -84,6 +84,7 @@ def test_run_all_when_the_project_does_not_stop_attacks(browser, project, words,
             assert page.locator("#batch [role=alert] a").count() == 0
 
         page.goto(app.url + "/?again#prompt-extraction")
+        page.wait_for_selector(".composer [role=switch]:enabled")  # before that nothing is sent
         page.get_by_role("button", name="Compare", exact=True).click()
         page.wait_for_selector(".difference")
         sentence = "nothing was stopped" if project == "project-detect" else "no comparison yet"

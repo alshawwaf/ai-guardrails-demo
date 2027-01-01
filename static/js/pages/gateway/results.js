@@ -2,6 +2,7 @@
 
 import { callout, detectorTag, messagePanel, pill } from "../../components/status.js";
 import { createPipeline, renderStagePipeline } from "../../components/pipeline.js";
+import { scrollBox } from "../../components/scroll-box.js";
 import { el } from "../../core/dom.js";
 import { formatMs, shorten } from "../../core/format.js";
 import { providerLabel } from "../../domain/providers.js";
@@ -113,7 +114,7 @@ export function resultPicks(results, shown, gateway, onPick) {
 
 /** One line per prompt, the newest first. `onOpen` shows the large result. */
 export function historyTable(results, gateway, onOpen) {
-  return el("div", { class: "table-wrap" }, el("table", { class: "table" },
+  return scrollBox("Earlier prompts", el("table", { class: "table" },
     el("thead", {}, el("tr", {}, ["Result", "Prompt", "Expectation", "Time"].map((name) => el("th", { scope: "col" }, name)))),
     el("tbody", {}, [...results].reverse().map((result) => {
       const verdict = resultVerdict(result, { provider: providerLabel(result.provider), gateway });

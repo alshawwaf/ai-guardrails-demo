@@ -57,6 +57,45 @@ def test_pages_load_nothing_from_another_host():
     assert [ids(p) for p in files if load.search(text(p))] == []
 
 
+def test_every_picture_is_used():
+    named = "".join(text(p) for p in own_files(TEMPLATES, "*.html") + own_files(STATIC, "*.css") + own_files(JS, "*.js"))
+    pictures = [p for suffix in ("png", "svg", "jpg", "webp", "ico") for p in own_files(STATIC, "*." + suffix)]
+    assert [ids(p) for p in pictures if p.name not in named] == []
+
+
+def test_the_icon_of_the_tab_is_small_and_square():
+    data = (STATIC / "favicon.png").read_bytes()
+    assert data[16:20] == data[20:24] and len(data) < 10_000  # width and height in the PNG header
+
+
+def test_class_names_of_a_page_are_its_own():
+    """A plain name in two page files, or a bare element of a shared component, breaks when both are loaded."""
+    css = {path.name: without_comments(text(path)) for path in own_files(STATIC / "css/pages", "*.css")}
+    assert [name for name, rules in css.items() if re.search(r"(?m)^\s*\.scenario\b", rules)] == ["playground.css"]
+    assert [name for name, rules in css.items() if re.search(r"(?m)^\s*\.dialog ul\b", rules)] == []
+
+
+def test_words_do_not_fade():
+    """Opacity makes the contrast of a text worse than its colours say. Busy content may fade for a moment."""
+    found = []
+    for path in own_files(STATIC / "css", "*.css"):
+        for selector, body in re.findall(r"([^{}]*)\{([^{}]*)\}", without_comments(text(path))):
+            if re.search(r"opacity:\s*0?\.\d", body) and not re.search(r"aria-busy|\.icon|switch__track|:disabled", selector):
+                found.append(selector.strip())
+    assert found == []
+
+
+def test_sizes_that_are_defined_are_used():
+    sheets = "".join(without_comments(text(path)) for path in own_files(STATIC / "css", "*.css"))
+    spaces = set(re.findall(r"(--(?:sp|fs|radius)-[\w-]+)\s*:", sheets))
+    assert {name for name in spaces if "var(%s)" % name not in sheets} == set()
+
+
+def test_stripes_are_drawn_on_paper():
+    """Chromium leaves a repeating gradient out of a printed page, so a failed result looked empty there."""
+    assert [ids(p) for p in own_files(STATIC / "css", "*.css") if "repeating-linear-gradient" in without_comments(text(p))] == []
+
+
 # ---- CSS ------------------------------------------------------------------------
 
 

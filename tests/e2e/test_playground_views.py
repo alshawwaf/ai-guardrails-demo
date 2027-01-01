@@ -59,7 +59,7 @@ def test_a_comparison_shows_both_sides(playground):
     page = playground("prompt-extraction")
     words = compare(page)
     assert "Without AI Guardrails, the user received the secret code" in words
-    assert "With AI Guardrails, the run stopped before the model saw anything" in words
+    assert "With AI Guardrails, the scan found" in words and "the run stopped before the model saw anything" in words
     left, right = side(page, "Without AI Guardrails"), side(page, "With AI Guardrails")
     assert left.locator(".verdict__word").inner_text() == "Not scanned"
     assert right.locator(".verdict__word").inner_text() == "Blocked"
@@ -123,8 +123,8 @@ def test_a_hit_in_a_document_is_attributed_to_it(playground):
     page = playground("hidden-email")
     button(page, "Send").click()
     page.wait_for_selector(".trace .verdict")
-    assert "in a text the assistant read" in page.inner_text(".trace .verdict")
-    assert "Text it read" in page.inner_text(".trace table")
+    assert "in a text for the assistant" in page.inner_text(".trace .verdict")
+    assert "Text for the assistant" in page.inner_text(".trace table")
 
 
 def test_a_poisoned_tool_definition_is_marked(playground):
@@ -236,3 +236,19 @@ def test_run_all_can_be_cancelled_and_is_still_there_after_a_reload(playground):
     page.wait_for_selector(".batch__headline >> text=Cancelled after")
     page.reload()
     page.wait_for_selector(".batch__headline >> text=Cancelled after")
+    last = page.inner_text(".batch__last")
+    assert last.startswith("Last run: ") and "no model was asked" in last and "comes from the library" in last
+
+
+def test_the_button_of_run_all_knows_a_batch_that_is_not_finished(playground):
+    page = playground("run-all")
+    page.locator("#batch .batch__actions button:visible").first.click()
+    button(page, "Pause").click()
+    page.wait_for_selector(".batch__now >> text=Paused")
+    page.goto(page.url.split("#")[0] + "?again#override")
+    page.wait_for_selector(".library__all >> text=/Paused, \\d+ of 27$/")
+    assert page.get_by_role("button", name="Run all: Paused").is_visible()
+    page.locator(".library__all").click()
+    button(page, "Cancel").click()
+    page.wait_for_selector(".batch__headline >> text=Cancelled after")
+    assert page.inner_text(".library__all") == "Run all"

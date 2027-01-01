@@ -1,6 +1,6 @@
 // Short messages in the corner. An error stays until it is closed; the others leave on their own.
 
-import { el } from "../core/dom.js";
+import { el, placeMessages } from "../core/dom.js";
 import { icon } from "./icons.js";
 
 const KINDS = {
@@ -12,16 +12,6 @@ const KINDS = {
 const MAX_VISIBLE = 4;
 
 let region = null;
-
-// An open modal dialog makes everything outside it unreachable, so the messages move into it.
-function placeRegion() {
-  region ??= el("div", { class: "toasts", role: "region", "aria-label": "Messages" });
-  const dialog = [...document.querySelectorAll("dialog:modal")].pop();
-  const home = dialog || document.body;
-  if (region.parentElement !== home) home.append(region);
-  dialog?.addEventListener("close", () => document.body.append(region), { once: true });
-  return region;
-}
 
 /**
  * @param {string} message
@@ -51,9 +41,10 @@ export function toast(message, kind = "info") {
   el("p", { class: "toast__text" }, message),
   el("button", { class: "btn btn--ghost btn--icon btn--sm", type: "button", "aria-label": "Close this message", onclick: close }, icon("close")));
 
-  const list = placeRegion();
-  while (list.childElementCount >= MAX_VISIBLE) list.firstElementChild.remove();
-  list.append(node);
+  region ??= el("div", { class: "toasts", role: "region", "aria-label": "Messages" });
+  placeMessages(region);
+  while (region.childElementCount >= MAX_VISIBLE) region.firstElementChild.remove();
+  region.append(node);
   wait();
   return close;
 }

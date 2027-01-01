@@ -1,7 +1,8 @@
 /* Design tokens: the only file with colour values. Everything else uses the names.
 
-   Breakpoints: 640, 900 and 1200 px. Custom properties do not work in media queries,
-   so the three numbers are written out where they are used. */
+   Breakpoints: 640, 900 and 1200 px. Two pages need another one, where their own columns stop
+   fitting: 1000 px for the library beside the Playground, 1100 px for the Dashboard and Logs.
+   Custom properties do not work in media queries, so the numbers are written out. */
 
 @font-face {
   font-family: "Inter";
@@ -51,7 +52,7 @@
     --text-muted: #BDB5C2;
 
     /* Brand: identity and the one primary action. Never a verdict. */
-    --accent-text: #FF6B9D;
+    --accent-text: #FF7AA6;
     --brand: #EE0C5D;
     --accent-fill: #D60B54;
     --accent-fill-hover: #B70D4E;
@@ -103,7 +104,6 @@
     --sp-5: 1.5rem;
     --sp-6: 2rem;
     --sp-7: 3rem;
-    --sp-8: 4rem;
 
     --radius-1: 6px;
     --radius-2: 10px;
@@ -134,10 +134,10 @@
     --text: #24121F;
     --text-muted: #5E4E58;
 
-    --accent-text: #B70D4E;
+    --accent-text: #AC0C49;
 
-    --ok: #0A7038; /* darker than --ok-fill: text on --ok-bg needs 4.5:1 */
-    --bad: #B3261E;
+    --ok: #096533; /* darker than --ok-fill: text on --ok-bg needs 4.5:1, also on --surface-2 */
+    --bad: #A8211A;
     --warn: #8A4F00;
     --info: #0B5CAD;
 

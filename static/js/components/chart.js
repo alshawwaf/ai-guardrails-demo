@@ -2,6 +2,7 @@
 // the design tokens, and every chart is drawn again when the theme changes.
 
 import { el, prefersReducedMotion } from "../core/dom.js";
+import { scrollBox } from "./scroll-box.js";
 
 const LIBRARY = new URL("../../vendor/chart.umd.js", import.meta.url).href;
 
@@ -70,7 +71,7 @@ export function merge(base, over) {
 }
 
 /**
- * @param {{label: string, config: (color: Function) => object, summary: () => {head: string[], rows: any[][]}}} settings
+ * @param {{label: string, config: (color: Function) => object, summary: () => {head: string[], rows: any[][]}}} settings every column but the first has numbers
  *   config   returns a Chart.js configuration; take every colour from color("--token")
  *   summary  the same numbers as a table, for everyone who cannot read the picture
  * @returns {{element: HTMLElement, draw: () => Promise<void>, resize: () => void, destroy: () => void}} call draw() when the data changed
@@ -78,17 +79,18 @@ export function merge(base, over) {
 export function createChart({ label, config, summary }) {
   const canvas = el("canvas", { role: "img", "aria-label": label });
   const box = el("div", { class: "chart__box" }, canvas);
-  const table = el("div", { class: "table-wrap" });
-  const element = el("figure", { class: "chart" }, box,
-    el("details", { class: "chart__data" }, el("summary", {}, "Show as a table"), table));
+  const table = scrollBox(`${label}, as a table`);
+  const details = el("details", { class: "chart__data" }, el("summary", {}, "Show as a table"), table);
+  const element = el("figure", { class: "chart" }, box, details);
   let chart = null;
+  let isMissing = false; // the library did not come, and a sentence stands in for the picture
   let dead = false;
 
   const fillTable = () => {
     const { head, rows } = summary();
     table.replaceChildren(el("table", { class: "table" }, el("caption", { class: "sr-only" }, label),
-      el("thead", {}, el("tr", {}, head.map((text) => el("th", { scope: "col" }, text)))),
-      el("tbody", {}, rows.map((row) => el("tr", {}, row.map((value, i) => (i === 0 ? el("th", { scope: "row" }, value) : el("td", {}, value))))))));
+      el("thead", {}, el("tr", {}, head.map((text, i) => el("th", { scope: "col", class: i ? "is-num" : null }, text)))),
+      el("tbody", {}, rows.map((row) => el("tr", {}, row.map((value, i) => (i === 0 ? el("th", { scope: "row" }, value) : el("td", { class: "is-num" }, value))))))));
   };
   const render = (animate) => {
     const reader = tokenReader();
@@ -118,11 +120,17 @@ export function createChart({ label, config, summary }) {
       try {
         await loadLibrary();
         await document.fonts.ready;
-        if (!dead) render(!chart);
+        if (dead) return;
+        if (isMissing) {
+          box.replaceChildren(canvas);
+          details.open = isMissing = false;
+        }
+        render(!chart);
       } catch (error) {
         console.error(error);
+        if (isMissing) return; // it is said already, and the reader may have closed the table
+        isMissing = details.open = true;
         box.replaceChildren(el("p", { class: "muted", role: "alert" }, "The chart could not be drawn. The table below has the same numbers."));
-        element.querySelector("details").open = true;
       }
     },
     /** Fit the picture to its box now, before the browser prints the page. */

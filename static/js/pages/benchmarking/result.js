@@ -3,10 +3,10 @@
 import { icon } from "../../components/icons.js";
 import { callout } from "../../components/status.js";
 import { toast } from "../../components/toast.js";
-import { api, ApiError, isSignedOut } from "../../core/api.js";
+import { api, ApiError, isSignedOut, messageOf } from "../../core/api.js";
 import { announce, el, qs, setBusy } from "../../core/dom.js";
 import { formatWhen, plural } from "../../core/format.js";
-import { poll } from "../../core/poll.js";
+import { latestOnly, poll } from "../../core/poll.js";
 import { aboutKind, conversation, expectPill } from "./compose.js";
 import { createComparison } from "./comparison.js";
 import { createMatrix } from "./matrix.js";
@@ -44,7 +44,7 @@ export function createResult({ vendors, scenario, onState }) {
         await api.post(`/api/benchmark/runs/${job.id}/cancel`);
       } catch (error) {
         setBusy(stop, false);
-        if (!isSignedOut(error)) toast(error.message, "error");
+        if (!isSignedOut(error)) toast(messageOf(error), "error");
       }
     } }, "Stop");
     const file = (format, label) => el("a", { class: "btn", href: `/api/benchmark/runs/${encodeURIComponent(job.id)}/export/${format}`, download: "" }, icon("download"), label);
@@ -120,7 +120,7 @@ export function createResult({ vendors, scenario, onState }) {
           onState(false);
         } else if (!lost) {
           lost = true;
-          toast(`${error.message} The page keeps asking.`, "warning");
+          toast(`${messageOf(error)} The page keeps asking.`, "warning");
         }
       }
     };
@@ -138,6 +138,8 @@ export function createResult({ vendors, scenario, onState }) {
     else toast("The comparison that was running is finished. It is in the list of earlier ones.", "success");
     onState(false);
   };
+  // Two clicks in the list: the slower answer must not replace the later choice.
+  const load = latestOnly((signal, id) => api.get(`/api/benchmark/runs/${encodeURIComponent(id)}`, { signal }));
   const goTo = () => {
     section.scrollIntoView({ block: "start" });
     section.focus({ preventScroll: true });
@@ -146,6 +148,7 @@ export function createResult({ vendors, scenario, onState }) {
   return {
     /** Show a job that the server has just sent, and follow it until it ends. */
     start(job, { move = true } = {}) {
+      load.cancel();
       remember(job.id);
       show(job);
       if (move) goTo();
@@ -154,13 +157,15 @@ export function createResult({ vendors, scenario, onState }) {
     },
     /** Open a job by its id. */
     async open(id, options) {
-      this.start(await api.get(`/api/benchmark/runs/${encodeURIComponent(id)}`), options);
+      const job = await load(id);
+      if (job) this.start(job, options);
     },
     /** Back to the job that is running, after looking at another one. */
     async openRunning() {
       if (followed) await this.open(followed);
     },
     close() {
+      load.cancel();
       view = null;
       body.replaceChildren();
       section.hidden = true;

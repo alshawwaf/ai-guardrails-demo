@@ -4,7 +4,7 @@
 /**
  * Run a request, and give up when there is no answer in time. It then throws the ApiError of an
  * app that does not answer.
- * @param {(signal: AbortSignal) => Promise} task passes the signal on to api.get()
+ * @param {(signal: AbortSignal) => Promise} task
  * @param {{signal?: AbortSignal, ms?: number}} options signal: stops the request for another reason
  */
 export async function withinTime(task, { signal, ms = 20000 } = {}) {

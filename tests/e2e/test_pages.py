@@ -35,13 +35,17 @@ def fits(page):
 
 @pytest.mark.parametrize("name", PAGES)
 def test_page_starts(open_page, name):
-    page = open_page(PAGES[name])
+    page = open_page(PAGES[name], real_files=name == "settings")  # one page is enough, and it has the fewest
     assert page.get_attribute("body", "data-page") == name
     assert page.locator("text=This page did not start").count() == 0
     assert page.locator(".site-header [aria-current=page]").count() == 1
     for width in (1366, 390):
         page.set_viewport_size({"width": width, "height": 800})
         assert fits(page), width
+
+
+def test_the_page_of_a_run_belongs_to_logs(open_page):
+    assert open_named(open_page, "run").inner_text(".site-nav [aria-current=page]") == "Logs"
 
 
 @pytest.mark.parametrize("name", [*PAGES, *OTHER_PAGES])

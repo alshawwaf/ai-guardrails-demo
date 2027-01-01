@@ -1,5 +1,6 @@
 // A plan as a list of changes: what kind, on which object, and the values before and after.
 
+import { scrollBox } from "../../components/scroll-box.js";
 import { callout, pill } from "../../components/status.js";
 import { el } from "../../core/dom.js";
 import { plural } from "../../core/format.js";
@@ -9,10 +10,10 @@ import { changeKind } from "./words.js";
 const TONES = { add: "ok", update: "warn", set: "warn", delete: "bad", script: "warn", manual: "info", publish: "info", install: "info" };
 
 function valueTable(heads, rows) {
-  return el("div", { class: "table-wrap gw-values" }, el("table", { class: "table" },
+  return scrollBox(heads.join(", "), el("table", { class: "table" },
     el("thead", {}, el("tr", {}, heads.map((head) => el("th", { scope: "col" }, head)))),
     el("tbody", {}, rows.map(([name, ...values]) => el("tr", {}, el("th", { scope: "row" }, name),
-      values.map((value, index) => el("td", {}, index === values.length - 1 ? el("strong", {}, value) : value)))))));
+      values.map((value, index) => el("td", {}, index === values.length - 1 ? el("strong", {}, value) : value)))))), { class: "gw-values" });
 }
 
 const written = (title, step) => {

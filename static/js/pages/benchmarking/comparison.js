@@ -4,7 +4,7 @@
 
 import { icon } from "../../components/icons.js";
 import { pill } from "../../components/status.js";
-import { api } from "../../core/api.js";
+import { api, messageOf } from "../../core/api.js";
 import { el, setBusy, uniqueId } from "../../core/dom.js";
 import { formatMs, plural } from "../../core/format.js";
 import { explain, failedChecks, isDone, isPartial, reportedInfo, resultId, resultInfo, sortChecks } from "./results.js";
@@ -153,7 +153,7 @@ async function showRaw(button, place, runId, vendorId) {
     button.remove();
     place.firstElementChild.focus();
   } catch (error) {
-    place.replaceChildren(el("p", { class: "field__error", role: "alert" }, error.message));
+    place.replaceChildren(el("p", { class: "field__error", role: "alert" }, messageOf(error)));
   } finally {
     setBusy(button, false);
   }

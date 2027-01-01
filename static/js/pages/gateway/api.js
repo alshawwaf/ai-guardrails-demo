@@ -3,7 +3,6 @@
 
 import { ApiError, api, isAbort } from "../../core/api.js";
 
-const READ_TIMEOUT_MS = 20000; // a read that takes longer counts as a lost connection
 const WRITE_TIMEOUT_MS = 180000; // long: building a plan or a login can take a slow server a minute
 const PROXY_FAILURES = [502, 503, 504];
 
@@ -65,6 +64,5 @@ async function call(method, run) {
   }
 }
 
-export const get = (path, params) =>
-  call("GET", () => api.get(base + path, { params, signal: AbortSignal.timeout(READ_TIMEOUT_MS) }));
+export const get = (path, params, options) => call("GET", () => api.get(base + path, { ...options, params }));
 export const post = (path, body = {}) => call("POST", () => api.post(base + path, body, { signal: AbortSignal.timeout(WRITE_TIMEOUT_MS) }));

@@ -8,6 +8,7 @@
   .table tbody th { background: none; color: var(--text); font-size: inherit; white-space: normal; }
   .table tbody tr:last-child > * { border-bottom: 0; }
   .table .is-num { text-align: right; }
+  .table td.is-num { white-space: nowrap; }
   .table .is-fit { width: 1%; white-space: nowrap; }
   .table .is-wide { min-width: 16rem; overflow-wrap: anywhere; }
 

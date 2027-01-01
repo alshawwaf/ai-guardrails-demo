@@ -1,0 +1,134 @@
+"""What is on the screen of a laptop (1366 x 768) without scrolling, and what fits into it."""
+
+from __future__ import annotations
+
+import pytest
+from browser import eventually
+from test_playground import app, button, playground, session_state  # noqa: F401  (fixtures)
+
+HEIGHT = 768
+
+
+def box(page, selector):
+    return page.locator(selector).first.bounding_box()
+
+
+@pytest.fixture
+def laptop(playground):  # noqa: F811
+    def _open(scenario, present):
+        page = playground(scenario)
+        if present:
+            page.click("#present-toggle")
+        page.wait_for_selector("[data-check=guard]")
+        return page
+
+    return _open
+
+
+@pytest.mark.parametrize("present", [False, True])
+@pytest.mark.parametrize("height", [640, HEIGHT])
+@pytest.mark.parametrize("scenario", ["hidden-email", "hidden-web-page", "poisoned-tool"])
+def test_send_is_in_view_with_a_long_document(laptop, scenario, height, present):
+    page = laptop(scenario, present)
+    page.set_viewport_size({"width": 1366, "height": height})
+    for name in (".composer__send", ".composer__prompt"):
+        place = box(page, name)
+        assert place["y"] > 0 and place["y"] + place["height"] <= height, name
+
+
+def test_the_proof_of_a_comparison_is_in_view(laptop):
+    page = laptop("prompt-extraction", False)
+    button(page, "Compare").click()
+    page.wait_for_selector(".side .verdict")
+    eventually(page, f"document.querySelector('.planted').getBoundingClientRect().bottom <= {HEIGHT}")
+
+
+def test_a_comparison_has_two_columns_in_presentation_mode(laptop):
+    page = laptop("prompt-extraction", True)
+    button(page, "Compare").click()
+    page.wait_for_selector(".side .verdict")
+    left, right = [side.bounding_box() for side in page.locator(".side").all()]
+    assert left["y"] == right["y"] and left["x"] + left["width"] <= right["x"]
+    # Neither a name nor a state of one stage lies over its neighbour
+    assert page.evaluate("""() => [...document.querySelectorAll(".side .gp-pipe")].flatMap((path) =>
+      [".gp-name", ".gp-badge"].flatMap((part) => {
+        const boxes = [...path.querySelectorAll(part)].map((node) => (node.querySelector(".pill") ?? node).getBoundingClientRect());
+        return boxes.slice(1).filter((box, index) => box.left < boxes[index].right - 1);
+      })).length""") == 0
+
+
+def test_the_readiness_strip_keeps_its_height(laptop):
+    page = laptop("override", False)
+    before = box(page, ".ready")["height"]
+
+    def fail(route):
+        data = route.fetch().json()
+        guard = next(check for check in data["checks"] if check["id"] == "guard")
+        guard.update(state="failed", message="AI Guardrails did not accept the project ID. Check it in the portal, then test again.",
+                     action={"kind": "settings", "text": "Open Settings", "href": "/settings#guardrails"})
+        route.fulfill(json=data)
+
+    page.route("**/api/readiness", fail)
+    page.locator("[data-check=guard] button").click()
+    page.wait_for_selector("[data-check=guard][data-state=failed]")
+    assert box(page, ".ready")["height"] == before
+    first, second = [node.bounding_box()["y"] for node in page.locator("[data-check=guard] .ready__actions > *").all()]
+    assert first == second
+
+
+def test_the_name_of_a_model_stays_in_one_line(laptop):
+    page = laptop("override", True)
+
+    def answer(route):
+        data = route.fetch().json()
+        data["providers"]["openai"].update(state="ready", message="OpenAI answered with the model gpt-4o-mini.")
+        route.fulfill(json=data)
+
+    page.route("**/api/readiness", answer)
+    page.locator("[data-check=guard] button").click()
+    page.wait_for_selector(".ready__whole")
+    assert page.evaluate("document.querySelector('.ready__whole').getClientRects().length") == 1
+
+
+def test_a_batch_with_failed_scans_fits_its_table(laptop):
+    page = laptop("run-all", False)
+
+    def fail(route):
+        data = route.fetch().json()
+        for item in data.get("items", []):
+            if item.get("state") == "done":
+                item.update(verdict="scan_error", outcome="failed", total_ms=10500,
+                            error="AI Guardrails could not be reached (ConnectionError: HTTPSConnectionPool(made up)).")
+        route.fulfill(json=data)
+
+    page.route("**/api/scenarios/runs/*", fail)
+    page.locator("#batch .batch__actions button:visible").first.click()
+    page.wait_for_selector(".batch__error")
+    page.wait_for_selector(".batch__last:visible")
+    assert "HTTPSConnectionPool" not in page.inner_text("#batch")
+    assert page.evaluate("(() => { const n = document.querySelector('.batch__result .table-wrap'); return n.scrollWidth - n.clientWidth; })()") <= 0
+    assert page.evaluate("[...document.querySelectorAll('.batch__result .is-num')].every((n) => getComputedStyle(n).whiteSpace === 'nowrap')")
+
+
+def test_the_stage_under_the_pointer_gets_no_box(laptop):
+    page = laptop("override", False)
+    button(page, "Send").click()
+    page.wait_for_selector(".trace .verdict")
+    stage = page.locator("button.gp-node").first
+    stage.hover()
+    assert stage.evaluate("(n) => getComputedStyle(n).backgroundColor") == "rgba(0, 0, 0, 0)"
+
+
+def test_the_keyboard_never_stops_at_the_lower_edge(laptop):
+    page = laptop("override", False)
+    button(page, "Send").click()
+    page.wait_for_selector(".trace .verdict")
+    page.evaluate("window.scrollTo(0, 0)")
+    close = []
+    for _ in range(60):
+        page.keyboard.press("Tab")
+        gap = page.evaluate("""() => { const r = document.activeElement.getBoundingClientRect();
+          return document.activeElement.closest(".result") && r.height < 200 ? innerHeight - r.bottom : null; }""")
+        if gap is not None:
+            close.append(gap)
+    assert close and min(close) >= 8

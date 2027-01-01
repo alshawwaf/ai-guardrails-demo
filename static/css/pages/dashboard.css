@@ -11,7 +11,7 @@
   .dash[aria-busy="true"] { opacity: 0.6; }
   .dash > * { grid-column: 1 / -1; }
   .dash:has(.chart__data[open]) { align-items: start; } /* a long table must not stretch its neighbour */
-  .dash .chart__data :is(th, td) { padding: var(--sp-2) var(--sp-3); }
+  .dash .chart__data :is(th, td) { padding: var(--sp-2); }
   .dash .chart__data th[scope="row"] { white-space: nowrap; }
   .dash-activity { grid-column: span 7; }
   .dash-findings { grid-column: span 5; }
@@ -28,7 +28,8 @@
   .dash-part { display: block; flex: none; width: 0.75rem; height: 0.75rem; border-radius: 3px; background: var(--tone); }
   .dash-part.tone-neutral { background: var(--border-control); }
   .dash-part--quiet { background: color-mix(in srgb, var(--tone) 65%, transparent); }
-  .dash-part--failed { background: repeating-linear-gradient(135deg, var(--tone) 0 2px, transparent 2px 5px); box-shadow: inset 0 0 0 1px var(--tone); }
+  /* Tiles and not a repeating gradient: Chromium leaves that out when it prints the page */
+  .dash-part--failed { background: linear-gradient(135deg, var(--tone) 25%, transparent 25% 50%, var(--tone) 50% 75%, transparent 75%) 0 0 / 7px 7px; box-shadow: inset 0 0 0 1px var(--tone); }
   .dash-part--unknown { --tone: var(--border-control); }
   .dash-part--median { background: var(--text-muted); }
   .dash-part--slow { background: color-mix(in srgb, var(--text-muted) 35%, transparent); }
@@ -67,11 +68,15 @@
   .dash-bar__fill[data-family="link"] { background: var(--det-link); }
   .dash-bar__value { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
   .dash-more { margin-top: var(--sp-2); }
+  @media screen {
+    .dash-only-print { display: none; }
+  }
 
   /* ------------------------------------------------------------- time */
   .dash-activity .chart__box { height: 17rem; }
   .dash-speed .chart__box { height: 12rem; }
   .dash-speed > .help { margin-top: var(--sp-2); }
+  .dash-models > .help { padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--border); }
   .dash-cost { display: flex; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-4); }
   .dash-cost__value { flex: none; font-size: var(--fs-3xl); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
   .dash-cost__text { max-width: 48ch; text-wrap: pretty; }
@@ -98,6 +103,7 @@
   .dash-run__time,
   .dash-run__source { color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .dash-run__prompt { overflow: hidden; color: var(--text); font-weight: 500; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+  .dash-run__scenario { color: var(--text-muted); font-weight: 400; }
   .dash-run__prompt::after { content: ""; position: absolute; inset: 0; } /* the whole line opens the run */
   .dash-run__prompt:focus-visible { outline: none; }
   .dash-run__prompt:focus-visible::after { outline: 2px solid var(--accent-text); outline-offset: -2px; }

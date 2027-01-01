@@ -10,7 +10,7 @@ import { clockTime, readableTimes, stepState } from "./words.js";
 
 const paragraph = (text) => text && el("p", {}, text);
 
-export const textList = (items) => el("ul", {}, items.map((item) => el("li", {}, item)));
+export const textList = (items) => el("ul", { class: "gw-list" }, items.map((item) => el("li", {}, item)));
 
 /** What another program said, word for word. */
 export const quote = (text, title = "The server said") =>

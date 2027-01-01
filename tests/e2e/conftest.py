@@ -67,19 +67,23 @@ class Watch:
 
 @pytest.fixture
 def open_page(browser, app, request):
-    """open_page(path, signed_in=True, **context options) -> page.
+    """open_page(path, signed_in=True, real_files=False, **context options) -> page.
 
     At the end the test fails on any console error and on any request to another host.
     A test that causes an error on purpose names it in `page.watch.expected`.
     """
     contexts, watches = [], []
 
-    def _open(path, signed_in=True, **options):
+    from browser import static_from_disk
+
+    def _open(path, signed_in=True, real_files=False, **options):
         options.setdefault("viewport", {"width": 1366, "height": 768})
         if signed_in:
             options["storage_state"] = request.getfixturevalue("session_state")
         context = browser.new_context(**options)
         contexts.append(context)
+        if not real_files:
+            static_from_disk(context)
         page = context.new_page()
         page.set_default_timeout(15000)
         page.watch = Watch(app.url)

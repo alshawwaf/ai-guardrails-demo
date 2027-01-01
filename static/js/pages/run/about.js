@@ -1,7 +1,7 @@
 // What the page of one run says about it, as plain data. No DOM in here.
 
 import { formatMoment, formatMs, plural, shorten } from "../../core/format.js";
-import { kindLabel } from "../../domain/runs.js";
+import { gatewayDelivery, kindLabel } from "../../domain/runs.js";
 import { providerLabel } from "../../domain/providers.js";
 import { listWords, stageOf } from "../../components/trace/words.js";
 
@@ -71,7 +71,7 @@ export const whyNoTrace = ({ kind }) => NO_TRACE[kind] ?? "This run was saved by
 /** The reply of a run without a trace: {text} or {note}. */
 export function savedReply({ kind, verdict, result }) {
   if (kind === "benchmark") return null;
-  if (kind === "gateway") return { note: "Gateway Mode does not save the reply." };
+  if (kind === "gateway") return { note: gatewayDelivery(verdict) };
   // Older versions saved a reply that was stopped as well, and did not say who saw it.
   if (verdict === "blocked") return { note: "This run was stopped. The saved data does not say at which step." };
   const text = result?.openai_response;

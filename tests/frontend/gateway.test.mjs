@@ -224,6 +224,13 @@ test("installed is only said when the server says it", () => {
   assert.deepEqual(railSteps(running).install, { state: "running", note: "Rolling back" });
 });
 
+test("a rollback that stopped half way is not called no errors", () => {
+  const status = { ...CONNECTED, rollbacks: [{ id: "1", gateway: "HQ-GW", status: "rolled-back" }, { id: "2", gateway: "HQ-GW", status: "rollback-partial" }] };
+  assert.equal(words.halfRollback(status).id, "2");
+  assert.deepEqual(railSteps(status).diagnostics, { state: "attention", note: "Partly rolled back" });
+  assert.equal(words.halfRollback(CONNECTED), null);
+});
+
 test("a warning of the preflight is not called ready without a word", () => {
   const preflight = { ok: true, checks: [{ id: "a", status: "warn", blocking: false }] };
   assert.deepEqual(railSteps({ ...CONNECTED, preflight }).preflight, { state: "attention", note: "Ready, with 1 warning" });

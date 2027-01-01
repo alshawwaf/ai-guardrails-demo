@@ -102,8 +102,9 @@
   .gateway-page .callout ol,
   .gateway-page .callout ul,
   .gw-undo,
-  .dialog ul { padding-left: 1.3em; }
+  .gw-list { padding-left: 1.3em; }
   .gw-undo { list-style: decimal; }
+  .gw-list { list-style: disc; }
   .gateway-page .callout__body { gap: var(--sp-2); }
   .gw-consent { align-items: flex-start; font-size: var(--fs-md); font-weight: 600; }
   .gw-consent input { flex: none; margin-top: 0.2rem; }

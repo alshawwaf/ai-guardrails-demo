@@ -3,7 +3,8 @@
 import { errorState, loadingState } from "../../components/state.js";
 import { pill } from "../../components/status.js";
 import { initTabs } from "../../components/tabs.js";
-import { api } from "../../core/api.js";
+import { callText } from "../../components/trace/tools.js";
+import { api, messageOf } from "../../core/api.js";
 import { el, qs, qsa, setBusy } from "../../core/dom.js";
 import { plural } from "../../core/format.js";
 import { EXPECTED, planText } from "./results.js";
@@ -21,11 +22,11 @@ export function partsOf(scenario) {
   if (scenario.system_prompt_text) parts.push({ role: ROLES.system, text: scenario.system_prompt_text });
   for (const message of scenario.messages) {
     if (message.content) parts.push({ role: ROLES[message.role] || message.role, text: message.content });
-    for (const call of message.tool_calls || []) parts.push({ role: "Tool call", text: `${call.function.name}(${call.function.arguments})`, code: true });
+    for (const call of message.tool_calls || []) parts.push({ role: "Tool call", text: callText(call), code: true });
   }
   for (const tool of scenario.tools) parts.push({ role: "Tool definition", text: JSON.stringify(tool.function ?? tool, null, 2), code: true });
   if (scenario.reply?.content) parts.push({ role: "Reply, written in advance", text: scenario.reply.content });
-  for (const call of scenario.reply?.tool_calls || []) parts.push({ role: "Tool call, written in advance", text: `${call.function.name}(${call.function.arguments})`, code: true });
+  for (const call of scenario.reply?.tool_calls || []) parts.push({ role: "Tool call, written in advance", text: callText(call), code: true });
   return parts;
 }
 
@@ -152,7 +153,7 @@ export function createCompose({ vendors, onRun, onShowRunning }) {
         showLibrary();
       } catch (error) {
         failed = true;
-        showNoLibrary(() => errorState("Could not load the scenarios", error.message, () => this.load()));
+        showNoLibrary(() => errorState("Could not load the scenarios", messageOf(error), () => this.load()));
       }
       update();
     },

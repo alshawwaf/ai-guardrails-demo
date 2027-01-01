@@ -1,7 +1,8 @@
 // The strip on top: key, project and model, each with its true state and the next step.
 
-import { ApiError, isAbort, isSignedOut } from "../../core/api.js";
+import { ApiError, isAbort, isSignedOut, messageOf } from "../../core/api.js";
 import { announce, el, setBusy } from "../../core/dom.js";
+import { latestOnly } from "../../core/poll.js";
 import { icon } from "../../components/icons.js";
 import { pill } from "../../components/status.js";
 import { toast } from "../../components/toast.js";
@@ -23,22 +24,32 @@ function lookOf(check) {
   return LOOK[check.state] ?? ["Unknown", { tone: "warn", icon: "help" }];
 }
 
+/** A line must not break inside the name of a model: "gpt-" at its end reads like another one. */
+const wholeNames = (text) => text.split(/(\S+-\S+)/).map((part, index) => (index % 2 && part.length < 30 ? el("span", { class: "ready__whole" }, part) : part));
+
 /**
  * @param {HTMLElement} root
  * @param {{onChange: (readiness: object) => void}} options called with every new answer of the server
  */
 export function createReadiness(root, { onChange }) {
   let current = null;
+  let isOld = false; // the last question got no answer
   let chosen = { provider: null, model: null };
 
+  const ask = latestOnly(loadReadiness);
   const load = async () => {
     try {
-      current = await loadReadiness();
+      const answer = await ask();
+      if (!answer) return; // a newer question is on its way
+      current = answer;
+      isOld = false;
       onChange(current);
       draw();
     } catch (error) {
       if (isSignedOut(error) || isAbort(error)) return;
-      if (!current) drawFailure(error);
+      isOld = true;
+      if (current) draw();
+      else drawFailure(error);
     }
   };
 
@@ -51,7 +62,9 @@ export function createReadiness(root, { onChange }) {
       if (isSignedOut(error)) return;
       // HTTP 200 is a finished test that failed. The strip shows its reason after the reload.
       if (error instanceof ApiError && error.status === 200) announce(error.message, { urgent: true });
-      else toast(error.message, "error");
+      else toast(messageOf(error), "error");
+    } finally {
+      setBusy(button, false); // the strip is not drawn again when the next question fails
     }
     const { id } = check;
     await load();
@@ -77,7 +90,7 @@ export function createReadiness(root, { onChange }) {
     const name = check.id === "model" ? check.name.replace(/^Model: /, "") : NAME[check.id] ?? check.name;
     return el("li", { class: "ready__item", dataset: { check: check.id, state: check.state } },
       el("div", { class: "ready__head" }, el("span", { class: "ready__name" }, name), pill(label, look)),
-      el("p", { class: "ready__text" }, splitDetail(check.message).reason, !check.action?.href && check.action?.kind === "portal" && ` ${check.action.text}.`),
+      el("p", { class: "ready__text" }, wholeNames(splitDetail(check.message).reason), !check.action?.href && check.action?.kind === "portal" && ` ${check.action.text}.`),
       el("div", { class: "ready__actions" }, actions(check)));
   };
 
@@ -85,12 +98,14 @@ export function createReadiness(root, { onChange }) {
     if (!current) return;
     const model = current.providers[chosen.provider] ?? current.checks.find((check) => check.id === "model");
     const checks = ["guard", "project_mode"].map((id) => current.checks.find((check) => check.id === id));
-    root.replaceChildren(el("ul", { class: "ready__list" }, [...checks, model].filter(Boolean).map(item)));
+    root.replaceChildren(el("ul", { class: "ready__list" }, [...checks, model].filter(Boolean).map(item)),
+      ...(isOld ? [el("p", { class: "ready__old", role: "status" }, icon("alert"), "This state could not be read again, so it may be old.",
+        el("button", { class: "link-button", type: "button", onclick: load }, "Try again"))] : []));
   };
 
   const drawFailure = (error) => {
     root.replaceChildren(el("div", { class: "ready__failed", role: "alert" }, icon("error"),
-      el("p", {}, `The state of the connections could not be read. ${error.message}`),
+      el("p", {}, `The state of the connections could not be read. ${messageOf(error)}`),
       el("button", { class: "btn btn--sm", type: "button", onclick: load }, "Try again")));
   };
 

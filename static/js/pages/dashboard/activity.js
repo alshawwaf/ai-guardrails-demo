@@ -21,6 +21,12 @@ const SERIES = [
 
 export const countOf = (point, series) => series.verdicts.reduce((sum, id) => sum + (point.verdicts[id] || 0), 0);
 
+const GAP = 2;
+/** The gap above a part of a bar of this height in pixels. In a low part it would take the place of the colour. */
+export const gapAbove = (height) => (height > 3 * GAP ? GAP : 0);
+
+const heightOf = ({ chart, raw }) => (chart.scales.y && raw ? Math.abs(chart.scales.y.getPixelForValue(0) - chart.scales.y.getPixelForValue(raw)) : 0);
+
 /** The series that occur at least once. */
 export const presentSeries = (points) => SERIES.filter((series) => points.some((point) => countOf(point, series)));
 
@@ -43,7 +49,7 @@ export function createActivity() {
             data: points.map((point) => countOf(point, series)),
             ...sameOnHover(series.failed ? hatched(fill, color("--surface-1")) : fill),
             borderColor: color("--surface-1"),
-            borderWidth: { top: 2 },
+            borderWidth: (part) => ({ top: gapAbove(heightOf(part)) }),
             borderSkipped: false,
             borderRadius: 3,
             maxBarThickness: 32,

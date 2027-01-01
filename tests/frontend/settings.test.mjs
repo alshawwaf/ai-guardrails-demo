@@ -52,6 +52,9 @@ test("another provider is offered only when it could answer", () => {
   assert.equal(offer(model("ollama", "failed"), model("openai", "not_tested"), model("gemini", "ready")), "gemini");
   assert.equal(offer(model("openai", "missing"), model("ollama", "not_tested")), null); // nobody knows if it runs
   assert.equal(offer(model("openai", "ready"), model("gemini", "ready")), null);
+  const installed = { ...model("ollama", "ready"), answered: false };
+  assert.equal(offer(model("openai", "failed"), installed, model("gemini", "ready")), "gemini"); // it has answered
+  assert.equal(offer(model("openai", "failed"), installed), "ollama");
 });
 
 test("a message does not send anybody to the page they are on", () => {

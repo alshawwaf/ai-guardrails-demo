@@ -5,9 +5,11 @@ import { detectorInfo } from "../../static/js/domain/detectors.js";
 import { fileNameOf } from "../../static/js/core/download.js";
 import { formatWhen } from "../../static/js/core/format.js";
 import { kindLabel, runUrl, verdictText } from "../../static/js/domain/runs.js";
+import { vendorLook } from "../../static/js/domain/vendors.js";
 import { VERDICT_IDS } from "../../static/js/domain/verdicts.js";
+import { reportedInfo } from "../../static/js/pages/benchmarking/results.js";
 import { describeKinds } from "../../static/js/pages/logs/deletion.js";
-import { delivery, findings, maskedPrompt, timing, vendorLook } from "../../static/js/pages/logs/details.js";
+import { delivery, findings, maskedPrompt, timing } from "../../static/js/pages/logs/details.js";
 import { kindChoices, valueChoices } from "../../static/js/pages/logs/filter-bar.js";
 import { compareLists, describeFilters, filterParams, isFiltered, listParams, readQuery, writeQuery } from "../../static/js/pages/logs/query.js";
 import { nextSort } from "../../static/js/pages/logs/table.js";
@@ -117,7 +119,7 @@ test("findings are grouped by place, once each", () => {
 
 test("timing: one line, and nothing for what was switched off", () => {
   const rows = timing({ trace: { stages: [stage("inbound", "pass", 100), stage("model", "run", 300), stage("outbound", "off", null)] } });
-  assert.deepEqual(rows.map(({ name, start, width }) => [name, start, width]), [["Prompt scan", 0, 25], ["Model", 25, 75]]);
+  assert.deepEqual(rows.map(({ name, start, width }) => [name, start, width]), [["Inbound scan", 0, 25], ["Model", 25, 75]]);
   assert.deepEqual(timing({ trace: { stages: [stage("inbound", "pass", 0)] } })[0].width, 0);
   assert.deepEqual(timing({ trace: null }), []);
   const steps = [{ number: 2, stage_id: "step_2" }];
@@ -158,9 +160,14 @@ test("an agent run names the step that was stopped", () => {
   assert.equal(delivery({ kind: "playground", trace }).note, "Stopped at step 2 of 2: Read. It never sees it.");
 });
 
-test("an unknown state of a product is not a pass", () => {
-  assert.equal(vendorLook("passed").tone, "ok");
-  assert.equal(vendorLook("new").tone, "warn");
+test("a vendor state looks the same on every page, and an unknown one is not a pass", () => {
+  for (const state of ["detected", "passed", "failed", "not_set_up", "new"]) assert.deepEqual(vendorLook(state), reportedInfo({ state, checks: [] }));
+  assert.deepEqual([vendorLook("detected").tone, vendorLook("passed").tone, vendorLook("new").label], ["bad", "neutral", "Unknown"]);
+  assert.equal(vendorLook("toString").label, "Unknown");
+});
+
+test("a custom rule has one name, also in old rows that lost its group", () => {
+  assert.deepEqual(["pii/custom", "moderated_content/custom", "custom"].map((type) => detectorInfo(type).label), ["Custom rule", "Custom rule", "Custom rule"]);
 });
 
 test("what a deletion removes, in words", () => {

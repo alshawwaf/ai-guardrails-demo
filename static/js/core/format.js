@@ -34,6 +34,10 @@ export function formatWhen(moment, now = new Date()) {
   return `${date.getDate()} ${MONTHS[date.getMonth()]}${year}, ${clock}`;
 }
 
+/** The local time for the name of a file: "2026-01-12-14-03-22" */
+export const fileStamp = (date = new Date()) =>
+  [date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes(), date.getSeconds()].map(two).join("-");
+
 /** Day and time in full, for a tooltip or a list of facts. */
 export function formatMoment(moment) {
   const date = new Date(moment);

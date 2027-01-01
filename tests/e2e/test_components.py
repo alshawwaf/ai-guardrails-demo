@@ -27,7 +27,7 @@ def test_text_has_enough_contrast(open_gallery):
               const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
               const over = (colors) => {
                 canvas.clearRect(0, 0, 1, 1);
-                for (const color of colors) { canvas.fillStyle = color; canvas.fillRect(0, 0, 1, 1); }
+                for (const [color, alpha] of colors) { canvas.globalAlpha = alpha; canvas.fillStyle = color; canvas.fillRect(0, 0, 1, 1); }
                 return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
               };
               const light = (rgb) => {
@@ -35,13 +35,28 @@ def test_text_has_enough_contrast(open_gallery):
                 return 0.2126 * r + 0.7152 * g + 0.0722 * b;
               };
               const out = [];
-              const wanted = ".pill, .tag, .verdict__word, .verdict__text, .callout p, .btn:not(:disabled), .help, .field__error, .tab, .nav-link, th, td, .card__lead, .page-head__lead";
+              // Text of every tone on its own background, on each of the three surfaces
+              for (const tone of ["accent", "ok", "bad", "warn", "info"]) for (const surface of ["bg", "surface-1", "surface-2"]) {
+                const box = document.body.appendChild(document.createElement("div"));
+                box.style.background = `var(--${surface})`;
+                for (const color of [tone === "accent" ? "accent-text" : tone, "accent-text", "text-muted", "text"]) {
+                  const text = box.appendChild(document.createElement("p"));
+                  text.className = `pill ${color} on ${tone} over ${surface}`;
+                  text.style.cssText = `color: var(--${color}); background: var(--${tone}-bg)`;
+                  text.textContent = color;
+                }
+              }
+              const wanted = ".gp-name, .gp-role, .gp-time, .step__title, .step__say, .pill, .tag, .verdict__word, .verdict__text, .callout p, .btn:not(:disabled), .help, .field__error, .tab, .nav-link, th, td, .card__lead, .page-head__lead";
               for (const node of document.querySelectorAll(wanted)) {
-                if (!node.textContent.trim() || !node.getClientRects().length || node.closest("[data-state=off]")) continue;
+                if (!node.textContent.trim() || !node.getClientRects().length) continue;
                 const layers = [];
-                for (let n = node; n; n = n.parentElement) layers.unshift(getComputedStyle(n).backgroundColor);
+                let opacity = 1; // of the text, over a back that stays what it is
+                for (let n = node; n; n = n.parentElement) {
+                  layers.unshift([getComputedStyle(n).backgroundColor, 1]);
+                  opacity *= Number(getComputedStyle(n).opacity);
+                }
                 const back = over(layers);
-                const front = over([...layers, getComputedStyle(node).color]);
+                const front = over([...layers, [getComputedStyle(node).color, opacity]]);
                 const [a, b] = [light(back), light(front)].sort((x, y) => y - x);
                 const ratio = (a + 0.05) / (b + 0.05);
                 if (ratio < 4.5) out.push(`${node.className}: ${node.textContent.trim().slice(0, 30)} ${ratio.toFixed(2)}`);
@@ -154,6 +169,15 @@ def test_toast_can_be_reached_while_a_dialog_is_open(open_gallery):
     page.click("#toast-in-dialog")
     page.click("dialog .toast button")
     assert page.locator(".toast").count() == 0
+
+
+def test_an_announcement_is_heard_while_a_dialog_is_open(open_gallery):
+    page = open_gallery()
+    page.click("#open-dialog")
+    page.evaluate("import('/static/js/core/dom.js').then((dom) => dom.announce('Copied'))")
+    page.wait_for_selector("dialog #announce", state="attached")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("body > #announce", state="attached")
 
 
 def test_error_toast_stays(open_gallery):

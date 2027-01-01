@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
 CHANNELS = ("msedge", "chrome", None)  # None is the Chromium that Playwright installs
 
 
@@ -17,6 +20,21 @@ def launch(playwright):
     return None
 
 
+def static_from_disk(context):
+    """Read /static/ from the folder. A page loads some 50 files, the development server closes the
+    connection after each, and Windows runs out of ports. test_pages.py loads the real ones."""
+    context.route("**/static/**", _from_disk)
+    return context
+
+
+def _from_disk(route):
+    path = ROOT / route.request.url.split("?")[0].split("/", 3)[3]
+    if path.is_file():
+        route.fulfill(path=path)
+    else:
+        route.continue_()
+
+
 def sign_in(page, app, password=None):
     page.goto(app.url + "/login")
     page.fill("#email", app.email)
@@ -26,7 +44,7 @@ def sign_in(page, app, password=None):
 
 def signed_in_state(browser, app):
     """The stored session of one sign-in, for new_context(storage_state=…)."""
-    context = browser.new_context()
+    context = static_from_disk(browser.new_context())
     page = context.new_page()
     sign_in(page, app)
     page.wait_for_selector("#site-nav", state="attached")

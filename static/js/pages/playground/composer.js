@@ -94,6 +94,7 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
   // ---- send
   const send = el("button", { class: "btn btn--primary composer__send", type: "button", title: "Send (Ctrl + Enter)", "aria-keyshortcuts": "S", onclick: () => submit() }, icon("play"), "Send");
   let busy = false;
+  let isKeyProblem = false; // the message under the prompt is about the connection
   const compareButton = el("button", { class: "btn", type: "button", title: "Send it twice: without AI Guardrails, and with both scans", "aria-keyshortcuts": "C", onclick: () => submit(true) }, icon("compare"), "Compare");
   const submit = (isComparison = false) => {
     if (busy) return;
@@ -104,6 +105,7 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
     if (wrong) {
       problem.replaceChildren(icon("error"), wrong.message);
       problem.hidden = false;
+      isKeyProblem = wrong.part === "key";
       if (wrong.part === "prompt") {
         prompt.setAttribute("aria-invalid", "true");
         prompt.focus();
@@ -144,7 +146,7 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
   root.replaceChildren(
     el("div", { class: "composer__head" }, el("div", { class: "composer__name" }, title, about), reset),
     context.element,
-    el("div", { class: "field" }, el("div", { class: "cluster cluster--between" }, el("label", { class: "field__label", for: promptId }, "Prompt"), count),
+    el("div", { class: "field composer__write" }, el("div", { class: "cluster cluster--between" }, el("label", { class: "field__label", for: promptId }, "Prompt"), count),
       el("div", { class: "composer__ask" }, prompt, el("div", { class: "composer__actions" }, send, compareButton)), problem),
     el("div", { class: "run-settings" },
       el("fieldset", { class: "run-group" }, el("legend", { class: "field__label" }, "Scans by AI Guardrails"), el("div", { class: "run-scans" }, inbound.element, outbound.element)),
@@ -164,6 +166,7 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
     setKey(next) {
       if (next === hasKey) return;
       hasKey = next;
+      if (isKeyProblem) problem.hidden = true; // it was about the state before
       inbound.box.checked = outbound.box.checked = next;
       personalData.buttons.forEach((button) => { button.disabled = !next; });
       drawScans();

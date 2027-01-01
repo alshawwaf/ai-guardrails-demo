@@ -155,7 +155,8 @@ _CHECKS = {HTTPS_URL: _check_url, HTTP_URL: _check_url, SECONDS: _check_seconds,
 
 @dataclass
 class SubmittedForm:
-    """``changes`` goes to save_settings(). ``values`` are the texts to show again."""
+    """``changes`` goes to save_settings(). ``values`` are the texts to show again.
+    ``errors`` are (field, text), so that the page can mark the field."""
 
     changes: dict
     values: dict
@@ -195,11 +196,13 @@ def _read_secrets(form):
         typed = (form.get(setting.field) or "").strip()
         remove = bool(form.get("clear_" + setting.field))
         if typed and remove:
-            errors.append("%s: enter a new key or remove the saved one, not both." % setting.label)
+            errors.append((setting.field, "%s: enter a new key or remove the saved one, not both."
+                           % setting.label))
         elif remove:
             changes[setting.key] = None
         elif len(typed) > SECRET_MAX_LENGTH or CONTROL_CHARS.search(typed):
-            errors.append("%s is too long or contains control characters." % setting.label)
+            errors.append((setting.field, "%s is too long or contains control characters."
+                           % setting.label))
         elif typed:
             changes[setting.key] = typed
     return changes, errors
@@ -221,7 +224,7 @@ def _read_plain(form):
             continue  # an environment value, shown within the allowed range
         clean, error = validate_plain_setting(setting, typed)
         if error:
-            errors.append(error)
+            errors.append((setting.field, error))
         else:
             # Blank, or the value that applies anyway: nothing of its own to save.
             own = clean and clean != environment_value(setting.key)
@@ -260,8 +263,9 @@ def _moved_key_errors(changes):
         # Removing the saved key brings back the one from the environment.
         if moved or (removes_key and saved_secret):
             own_key = saved_secret and not removes_key
-            errors.append((_SAVED_KEY_STAYS if own_key else _ENVIRONMENT_KEY_STAYS)
-                          % (address.label, secret.label))
+            errors.append((secret.field,
+                           (_SAVED_KEY_STAYS if own_key else _ENVIRONMENT_KEY_STAYS)
+                           % (address.label, secret.label)))
     return errors
 
 
