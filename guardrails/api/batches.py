@@ -119,7 +119,8 @@ def get_batch(batch_id):
       200:
         description: >
           state (running, paused, done, cancelled, stopped with a problem, or incomplete when runs were
-          deleted), progress, items and summary. An item has expect, verdict, outcome
+          deleted), progress, items and summary. problem says why it stopped, problem_error is the
+          error of the last scan when that was the reason, as in a trace. An item has expect, verdict, outcome
           (as_expected, not_blocked, missed, not_covered, false_alarm, not_judged or failed) and
           run_id for /api/runs/{run_id}
       404:

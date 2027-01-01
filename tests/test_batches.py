@@ -89,6 +89,7 @@ def test_it_stops_when_every_scan_fails(signed_in, demo_servers, monkeypatch):
     monkeypatch.setenv("DEMO_API_KEY", "a-wrong-key")
     batch = finished(signed_in)
     assert batch["state"] == "stopped" and "HTTP 401" in batch["problem"]
+    assert batch["problem_error"]["status"] == 401
     states = [item["state"] for item in batch["items"]]
     assert states == ["done"] * 3 + ["not_run"] * (COUNT - 3)
     assert set(outcomes(batch).values()) == {"failed", None}

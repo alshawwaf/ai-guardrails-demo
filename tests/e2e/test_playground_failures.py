@@ -78,7 +78,10 @@ def test_run_all_when_the_project_does_not_stop_attacks(browser, project, words,
         count = int(chosen.locator("b").inner_text())
         chosen.click()
         assert page.locator("#batch tbody tr").count() == count
-        assert page.locator("text=The batch stopped early").count() == (project == "project-down")
+        assert page.locator("text=Run all stopped early").count() == (project == "project-down")
+        if project == "project-down":  # HTTP 503: the key and the project are fine
+            assert "Wait a minute, then try again" in page.inner_text("#batch [role=alert]")
+            assert page.locator("#batch [role=alert] a").count() == 0
 
         page.goto(app.url + "/?again#prompt-extraction")
         page.get_by_role("button", name="Compare", exact=True).click()

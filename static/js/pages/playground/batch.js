@@ -3,6 +3,7 @@
 
 import { isSignedOut } from "../../core/api.js";
 import { announce, el, setBusy } from "../../core/dom.js";
+import { saveFile } from "../../core/download.js";
 import { formatMs, plural } from "../../core/format.js";
 import { poll } from "../../core/poll.js";
 import { createDataTable } from "../../components/data-table.js";
@@ -11,6 +12,7 @@ import { errorState, loadingState } from "../../components/state.js";
 import { callout, detectorTag, pill, verdictBadge } from "../../components/status.js";
 import { toast } from "../../components/toast.js";
 import { createRunView } from "../../components/trace/run.js";
+import { afterScanError } from "../../components/trace/words.js";
 import { batchCsv, hasLibraryReply, headline, isActive, outcomeFilters, outcomeLook, shareWords } from "./batch-data.js";
 import { changeBatch, loadBatch, loadBatches, loadRun, startBatch } from "./calls.js";
 import { expectation } from "./library.js";
@@ -19,13 +21,11 @@ import { runLink } from "./run-link.js";
 const POLL_MS = 700;
 const WAITING = { pending: "Waiting", not_run: "Not run" };
 
-function download(name, type, text) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const link = el("a", { href: url, download: name });
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+/** The help for a batch that stopped early. Without an error of a scan there is nothing to check. */
+function nextStep(error) {
+  if (!error) return [];
+  const { text, link } = afterScanError(error);
+  return [el("p", {}, text), link && el("p", {}, el("a", { href: link.href }, link.label))];
 }
 
 /**
@@ -47,8 +47,8 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
   const cancel = button("Cancel", "close", () => change(cancel, "cancel"));
   for (const node of [start, resume]) node.setAttribute("aria-keyshortcuts", "S");
   const exports = el("div", { class: "cluster" },
-    button("JSON", "download", () => download(`${fileName()}.json`, "application/json", `${JSON.stringify(batch, null, 2)}\n`)),
-    button("CSV", "download", () => download(`${fileName()}.csv`, "text/csv;charset=utf-8", `\uFEFF${batchCsv(batch)}`)));
+    button("JSON", "download", () => saveFile(`${fileName()}.json`, new Blob([`${JSON.stringify(batch, null, 2)}\n`], { type: "application/json" }))),
+    button("CSV", "download", () => saveFile(`${fileName()}.csv`, new Blob([`\uFEFF${batchCsv(batch)}`], { type: "text/csv;charset=utf-8" }))));
   exports.children[0].setAttribute("aria-label", "Export as JSON");
   exports.children[1].setAttribute("aria-label", "Export as CSV");
   const fileName = () => `ai-guardrails-run-all-${batch.id.slice(0, 8)}`;
@@ -133,7 +133,7 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
 
     message.replaceChildren(...[
       hasKey === false && callout("info", "There is no key for AI Guardrails yet, so nothing can be scanned", el("p", {}, el("a", { href: "/settings#guardrails" }, "Add a key"), " and come back.")),
-      batch?.problem && callout("bad", "The batch stopped early", el("p", {}, batch.problem), el("p", {}, el("a", { href: "/settings#guardrails" }, "Check the key and the project"))),
+      batch?.problem && callout("bad", "Run all stopped early", el("p", {}, batch.problem), ...nextStep(batch.problem_error)),
     ].filter(Boolean));
     onProgress(active ? `${batch.progress.done} of ${batch.progress.total}` : null);
     if (!batch) return;

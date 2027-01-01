@@ -5,6 +5,7 @@ import { toast } from "../../components/toast.js";
 import { copyButton } from "../../components/trace/copy.js";
 import { callout } from "../../components/status.js";
 import { el, setBusy } from "../../core/dom.js";
+import { saveFile } from "../../core/download.js";
 import { poll } from "../../core/poll.js";
 import { get } from "./api.js";
 import { errorBlock, factList, showError } from "./blocks.js";
@@ -92,9 +93,7 @@ async function saveReport(button) {
       toast("There is no report yet. Connect and run the demo first.", "info");
       return;
     }
-    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));
-    el("a", { href: url, download: `ai-guard-report-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json` }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveFile(`ai-guard-report-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`, new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));
   } catch (error) {
     toast(error.message, "error");
   } finally {

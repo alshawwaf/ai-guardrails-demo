@@ -201,13 +201,14 @@ export function verdictLines(trace) {
 const SETTINGS_PANE = { openai: "openai", azure: "azure-openai", gemini: "gemini", anthropic: "anthropic", ollama: "ollama" };
 const settings = (pane, label) => ({ href: `/settings#${pane}`, label });
 
-function afterScanError(error) {
+/** What to do after a failed scan, for one run or for many: {text, link}. */
+export function afterScanError(error) {
   const status = error?.status;
   if (status === 401 || status === 403) return { text: "AI Guardrails refused the key. Enter it again.", link: settings("guardrails", "Check the key") };
   if ([400, 404, 422].includes(status)) return { text: "AI Guardrails did not accept the request. Most often the project ID is wrong.", link: settings("guardrails", "Check the project ID") };
-  if (status === 429) return { text: "Too many scans in a short time. Wait a minute and send it again." };
-  if (status) return { text: "The service has a problem. Wait a minute and send it again." };
-  return { text: "Check that this server can reach the internet, then send it again.", link: settings("guardrails", "Open the settings") };
+  if (status === 429) return { text: "Too many scans in a short time. Wait a minute, then try again." };
+  if (status) return { text: "The AI Guardrails service has a problem. Wait a minute, then try again." };
+  return { text: "Check that this server can reach the internet, then try again.", link: settings("guardrails", "Open the settings") };
 }
 
 function afterModelError(error) {

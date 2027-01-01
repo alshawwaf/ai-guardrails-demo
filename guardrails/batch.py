@@ -45,7 +45,8 @@ class _Batch:
         self._lock = threading.Lock()
         self._entries = []  # log entries, in the order of the requests
         self._saved = []
-        self._problem = None
+        self._problem = None  # why it stopped early, and the structured error of the last scan
+        self._problem_error = None
 
     def start(self):
         threading.Thread(target=self._work, daemon=True, name="scenario-batch").start()
@@ -91,6 +92,7 @@ class _Batch:
                 if self._scans_keep_failing():
                     self._problem = "Stopped after %d failed scans in a row: %s" % (
                         STOP_AFTER_FAILED_SCANS, entry["error"])
+                    self._problem_error = _scan_error(entry)
                     break
         except Exception:
             logging.exception("A batch of scenarios stopped")
@@ -138,7 +140,11 @@ class _Batch:
             "provider": None if request.scan_only else request.provider,
             "model": None if request.scan_only else request.model,
             "on_personal_data": "mask" if request.mask_personal_data else "block",
-        }, self._problem)
+        }, self._problem, problem_error=self._problem_error)
+
+
+def _scan_error(entry):
+    return next(s["error"] for s in entry["trace"]["stages"] if s["status"] == "error")
 
 
 def _scan_ms(stages):
@@ -199,7 +205,7 @@ def saved_batch(batch_id):
     }, None, total=request["batch"]["inputs"])
 
 
-def _as_json(batch_id, state, started, finished, items, options, problem, total=None):
+def _as_json(batch_id, state, started, finished, items, options, problem, problem_error=None, total=None):
     done = [item for item in items if item["state"] == "done"]
     # The time until an error says nothing about the time of a scan.
     times = [item["scan_ms"] for item in done
@@ -208,6 +214,7 @@ def _as_json(batch_id, state, started, finished, items, options, problem, total=
         "id": batch_id,
         "state": state,
         "problem": problem,
+        "problem_error": problem_error,
         "started_at": iso_time(started),
         "finished_at": iso_time(finished),
         **options,

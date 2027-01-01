@@ -1,11 +1,21 @@
-// Saving a file the API makes. The request goes through fetch, so that a refusal can be shown;
-// a plain download link would leave the reader with a broken file or with nothing.
+// Saving a file. downloadFile() is for one the API makes: it goes through fetch, so that a refusal
+// can be shown; a plain download link would leave the reader with a broken file or with nothing.
 
 import { ApiError, errorMessage, redirectToLogin } from "./api.js";
 
 /** The file name of a Content-Disposition header, or the fallback. */
 export function fileNameOf(header, fallback) {
   return /filename="([^"\\/]+)"/.exec(header || "")?.[1] || fallback;
+}
+
+/** Save a Blob under this name. */
+export function saveFile(name, blob) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  link.click();
+  // The browser reads the file after the click. A minute is enough to start with it.
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 
 /**
@@ -29,11 +39,6 @@ export async function downloadFile(path, { params = {}, fallbackName }) {
     throw new ApiError(response.status, errorMessage(response.status, data), data);
   }
   const name = fileNameOf(response.headers.get("Content-Disposition"), fallbackName);
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(file);
-  link.download = name;
-  link.click();
-  // The browser reads the file after the click. A minute is enough to start with it.
-  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  saveFile(name, file);
   return name;
 }
