@@ -335,6 +335,63 @@ def test_the_prompts_of_a_scene_can_be_shown_one_by_one(gateway_page, lab):
     assert page.evaluate("() => document.activeElement.getAttribute('aria-pressed')") == "true"
 
 
+# ------------------------------------------------------------------ what a second look must still know
+
+
+def test_an_installed_policy_is_known_after_a_new_login(gateway_page, lab):
+    page = gateway_page()
+    gateway_lab.install(page, lab)
+    go(page, lab, "connect")
+    page.click("#gw-disconnect-btn")
+    page.wait_for_selector("#gw-connect-btn:visible")
+    gateway_lab.run_preflight(page, lab)
+    see(page, "Installed on HQ-GW", "[data-step-link=install]")
+    go(page, lab, "demo")
+    assert page.get_by_text("The demo policy is not installed").count() == 0
+
+
+def test_the_https_fix_names_its_own_policies_and_keeps_the_demo_plan(gateway_page, lab):
+    page = gateway_page()
+    lab.mgmt.gateway(gateway_lab.GATEWAY)["enable-https-inspection"] = False
+    gateway_lab.install(page, lab)
+    go(page, lab, "preflight")
+    see(page, "Check again", ".verdict__word")  # the checks are older than the installation
+    page.click("#gw-pf-run")
+    page.click("[data-action=https_fix]")
+    see(page, re.compile("Access Control"), "[data-gw=pf-fix] .gw-consent")
+    go(page, lab, "demo")
+    see(page, "Installed on HQ-GW", "[data-step-link=install]")
+    assert page.get_by_text("The demo policy is not installed").count() == 0
+
+
+def test_an_error_is_gone_when_the_same_thing_works(gateway_page, lab):
+    page = gateway_page(scenario="bad_login")
+    page.watch.expected = LOST
+    page.fill("#gw-server", "127.0.0.1")
+    page.fill("#gw-port", str(lab.mgmt.port))
+    page.fill("#gw-api-key", lab.mgmt_key)
+    page.click("#gw-connect-btn")
+    see(page, "1 error to read", "[data-step-link=diagnostics]")
+    lab.reset()
+    gateway_lab.connect(page, lab)
+    see(page, "No errors", "[data-step-link=diagnostics]")
+
+
+def test_a_refusal_points_to_the_page_with_the_running_work(gateway_page, lab):
+    page = gateway_page(task_poll=1.5)
+    page.watch.expected = LOST
+    gateway_lab.build_plan(page, lab)
+    other = page.context.new_page()
+    go(other, lab, "preflight")
+    page.click("#gw-plan-review")
+    gateway_lab.approve(page)
+    page.wait_for_selector("[data-gw=inst-steps] progress")
+    other.click("#gw-pf-run")
+    other.get_by_role("link", name="See its progress on Approve and install").click()
+    other.wait_for_selector("[data-gw=inst-steps] progress")
+    see(other, "Published and installed")
+
+
 # ------------------------------------------------------------------ lost connections
 
 

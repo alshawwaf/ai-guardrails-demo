@@ -1,6 +1,6 @@
 // Step 2: the checks. One sentence says if the demo can start, then what to fix, then the rest.
 
-import { callout, messagePanel } from "../../components/status.js";
+import { messagePanel } from "../../components/status.js";
 import { icon } from "../../components/icons.js";
 import { el, setBusy } from "../../core/dom.js";
 import { plural } from "../../core/format.js";
@@ -13,7 +13,7 @@ import { jobInTheWay } from "./jobs.js";
 import { onHttpsFix } from "./actions.js";
 import { createProgress } from "./progress.js";
 import { currentStatus, hook, pageUrl, refreshStatus, show, takeQuery } from "./state.js";
-import { blockingChecks, clockTime, findCheck, preflightVerdict, quietChecks, readableTimes, warningChecks } from "./words.js";
+import { OUTDATED_CHECKS, blockingChecks, clockTime, findCheck, preflightVerdict, quietChecks, readableTimes, warningChecks } from "./words.js";
 
 const quietIcon = (check) => (check.status === "pass" ? icon("check") : icon("info"));
 
@@ -121,9 +121,8 @@ export function startPreflight() {
   if (job && job.kind === "preflight" && job.status === "running") follow(job.id);
   else if (status.preflight && !wantsRun) {
     renderReport(status.preflight);
-    if (status.web.preflight_outdated) verdict.append(callout("info", "These checks ran before the last change", el("p", {}, "AI Guard started a change after them. Run them again to see what is there now.")));
-  }
-  else if (wantsRun && !change) run();
+    if (status.web.preflight_outdated) verdict.replaceChildren(messagePanel(OUTDATED_CHECKS));
+  } else if (wantsRun && !change) run();
   else verdict.replaceChildren(messagePanel({ tone: "neutral", icon: "off", title: "Not checked yet", text: `Run the checks to see if the demo works through ${status.gateway.name}. They only read.` }));
   if (change) httpsFix.resume(change);
   else if (wantedFix) httpsFix.open(wantedFix === "https-rule");

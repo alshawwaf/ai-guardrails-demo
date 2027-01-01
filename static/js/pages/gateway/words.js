@@ -37,6 +37,9 @@ export const blockingChecks = (report) => ((report && report.checks) || []).filt
 export const warningChecks = (report) => ((report && report.checks) || []).filter(isWarning);
 export const quietChecks = (report) => ((report && report.checks) || []).filter((check) => !isBlocking(check) && !isWarning(check));
 
+/** On top of Preflight when AI Guard changed something after the checks: they no longer say "Ready". */
+export const OUTDATED_CHECKS = { tone: "neutral", icon: "info", title: "Check again", text: "These checks ran before the last change. Run them again to see what is there now." };
+
 /** The one sentence on top of Preflight. */
 export function preflightVerdict(report) {
   const blocking = blockingChecks(report).length;
