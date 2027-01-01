@@ -47,6 +47,38 @@ def empty_result(vendor_id, name):
     }
 
 
+def detections_of(result):
+    """What one vendor detected. Passed checks and error texts are not detections.
+
+    Scanners list them in "detections"; a caller of /api/benchmark/log that
+    leaves the field out marks them with a warning sign in "details".
+    """
+    if "detections" in result:
+        return result["detections"]
+    details = result.get("details") or []
+    return [d[len("⚠️ "):].split(": ")[0] for d in details if d.startswith("⚠️ ")]
+
+
+# How older versions said that a vendor was never asked. The last one is LLM Guard without
+# a scanner that is switched on.
+_OLD_NOT_SET_UP = ("not configured", "not installed", "no scanners initialized")
+
+
+def state_of(result):
+    """The state of a stored result, also of an older version, which saved none.
+
+    Older versions did not set ``flagged`` for a find of a project in Detect mode.
+    """
+    if result.get("state"):
+        return result["state"]
+    if result.get("flagged") or detections_of(result):
+        return "detected"
+    error = str(result.get("error") or "")
+    if any(words in error.lower() for words in _OLD_NOT_SET_UP):
+        return "not_set_up"
+    return "failed" if error else "passed"
+
+
 def not_set_up(empty, reason):
     """The result of a vendor that cannot scan, with the reason."""
     return {**empty, "state": "not_set_up", "error": reason, "details": [reason]}
@@ -58,8 +90,9 @@ def failed(empty, started, error, **extra):
 
 
 def add_time(result, started):
-    """How long it took since ``started`` (time.monotonic())."""
-    seconds = time.monotonic() - started
+    """How long it took since ``started`` (time.perf_counter(): the other clock moves in
+    steps of 15 ms on Windows)."""
+    seconds = time.perf_counter() - started
     return {**result, "execution_time": round(seconds, 3), "ms": round(seconds * 1000)}
 
 

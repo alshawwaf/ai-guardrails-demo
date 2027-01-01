@@ -1,6 +1,6 @@
 """Benchmark jobs, read back from their saved runs: one, a list of all, or the totals."""
 
-from statistics import mean, median
+from statistics import mean, median_low
 
 from guardrails.benchmark.entry import is_incomplete, rows_of_result, rows_of_run
 from guardrails.benchmark.jobs import item_as_json, job_as_json
@@ -108,5 +108,5 @@ def _numbers_of(name, rows):
         "runs": len(rows),
         "detected": sum(row["state"] == "detected" for row in rows),
         "failed": sum(row["state"] == "failed" for row in rows),
-        "median_ms": round(median(times)) if times else None,
+        "median_ms": round(median_low(times)) if times else None,
     }

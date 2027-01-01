@@ -5,6 +5,7 @@ units or bytes. Guard also sends the matched text, so the offsets are checked ag
 it. Callers get ready-made pieces of text and never have to count.
 """
 
+import re
 from dataclasses import dataclass
 
 
@@ -31,6 +32,16 @@ def locate(text, match):
     if place < 0 or text.find(match.text, place + 1) >= 0:
         return None
     return Span(place, place + len(match.text), match.type)
+
+
+def repeats(text, value, kind):
+    """Every place where ``value`` stands in a text, but not inside a longer word."""
+    if not value.strip():
+        return []
+    pattern = re.escape(value)
+    before = r"(?<!\w)" if re.match(r"\w", value) else ""
+    after = r"(?!\w)" if re.search(r"\w$", value) else ""
+    return [Span(m.start(), m.end(), kind) for m in re.finditer(before + pattern + after, text)]
 
 
 def _readings(text, start, end):

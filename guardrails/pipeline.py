@@ -10,7 +10,7 @@ from guardrails.guard_client import Detection, ScanError, ScanResult, screen, sh
 from guardrails.outbound import Exchange, log_reason
 from guardrails.providers.base import ChatResult, ProviderError
 from guardrails.providers.registry import ask
-from guardrails.spans import Span, locate, masked_text, merge, segments
+from guardrails.spans import Span, locate, masked_text, merge, repeats, segments
 from guardrails.textsafe import clean_log_text, prompt_fingerprint
 
 _TARGETS = {"user": "prompt", "tool": "tool_result", "assistant": "history"}
@@ -265,9 +265,28 @@ def _only_personal_data(stage):
     )
 
 
+def _add_repeats(stage):
+    """Find the same personal data wherever else it stands. Guard may name one place only, and
+    a text that is called masked must not still hold the value."""
+    last = len(stage.messages) - 1
+    found = [(stage.messages[index]["content"][span.start:span.end], span.type)
+             for index, span in stage.spans if is_personal_data(span.type)]
+    for index, message in enumerate(stage.messages):
+        # Before a reply, everything has been sent already. The operator wrote the system prompt.
+        if (stage.id == "outbound" and index != last) or message["role"] in ("system", "developer"):
+            continue
+        for value, kind in dict.fromkeys(found):
+            known = [span for at, span in stage.spans if at == index]
+            stage.spans += [
+                (index, span) for span in repeats(message["content"], value, kind)
+                if not any(k.start < span.end and span.start < k.end for k in known)]
+
+
 def _cut_texts(stage):
     """Texts with something found in them, in pieces; and the masked messages."""
     masked = stage.status == "mask"
+    if masked:
+        _add_repeats(stage)
     messages = list(stage.messages)
     for index in sorted({index for index, _span in stage.spans}):
         found: list[Span] = [

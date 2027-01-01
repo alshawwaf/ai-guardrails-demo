@@ -15,16 +15,18 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import requests
-from urllib3.exceptions import ReadTimeoutError
+from urllib3.exceptions import HTTPError, ReadTimeoutError
 
-from guardrails.textsafe import CONTROL_CHARS, clean_log_text
+from guardrails.textsafe import CONTROL_CHARS, clean_log_text, read_json
 
 CONNECT_TIMEOUT_SECONDS = 10
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
-# Metadata services of cloud providers that are not link-local addresses.
+# Metadata and platform services of cloud providers that are not link-local addresses.
 _METADATA_ADDRESSES = frozenset(
-    ipaddress.ip_address(text) for text in ("fd00:ec2::254", "100.100.100.200")
+    ipaddress.ip_address(text) for text in ("fd00:ec2::254", "100.100.100.200", "168.63.129.16")
 )
+# IPv6 networks whose last 32 bits are an IPv4 address: NAT64, and the old "compatible" form.
+_IPV4_IN_IPV6 = tuple(ipaddress.ip_network(text) for text in ("64:ff9b::/96", "::/96"))
 
 
 @dataclass(frozen=True)
@@ -126,7 +128,17 @@ def _is_loopback(host):
     return host == "localhost" if address is None else address.is_loopback
 
 
+def _ipv4_inside(address):
+    """The IPv4 address that an IPv6 address leads to, or the address itself."""
+    if address.version == 4:
+        return address
+    if any(address in network for network in _IPV4_IN_IPV6):
+        return ipaddress.ip_address(int(address) & 0xFFFFFFFF)
+    return address.sixtofour or address
+
+
 def _is_forbidden(address):
+    address = _ipv4_inside(address)
     return address.is_link_local or address.is_multicast or address in _METADATA_ADDRESSES
 
 
@@ -179,24 +191,16 @@ def send(method, url, *, body=None, key=None, headers=None, timeout=30,
             _read_answer(exchange, response, key, started + timeout, max_bytes)
         finally:
             response.close()
-    except requests.exceptions.Timeout as exc:
+    except (requests.exceptions.Timeout, ReadTimeoutError) as exc:
         raise OutboundError(
             "timed_out", "no answer within %s seconds (%s)" % (timeout, type(exc).__name__), exchange
         ) from exc
-    except (requests.exceptions.RequestException, ValueError) as exc:
-        if _stopped_in_the_middle(exc):
-            raise OutboundError(
-                "timed_out", "the answer stopped for %s seconds" % timeout, exchange) from exc
+    except (requests.exceptions.RequestException, HTTPError, ValueError) as exc:
         text = "%s: %s" % (type(exc).__name__, _without_key(str(exc), key))
         raise OutboundError("unreachable", clean_log_text(text), exchange) from exc
     finally:
         exchange.ms = round((time.perf_counter() - started) * 1000)
     return exchange
-
-
-def _stopped_in_the_middle(exc):
-    """True for a read timeout after the headers. requests calls it a ConnectionError."""
-    return bool(exc.args) and isinstance(exc.args[0], ReadTimeoutError)
 
 
 def _read_answer(exchange, response, key, deadline, max_bytes):
@@ -209,7 +213,9 @@ def _read_answer(exchange, response, key, deadline, max_bytes):
             exchange,
         )
     chunks, size = [], 0
-    for chunk in response.iter_content(64 * 1024):
+    # read1() returns what has arrived. iter_content() waits for a full part, and a server
+    # that sends a byte now and then would never reach the check of the deadline.
+    while chunk := response.raw.read1(64 * 1024, decode_content=True):
         size += len(chunk)
         if size > max_bytes:
             raise OutboundError("too_large", "the answer is larger than %d MB"
@@ -221,7 +227,7 @@ def _read_answer(exchange, response, key, deadline, max_bytes):
     text = _without_key(b"".join(chunks).decode("utf-8", "replace"), key)
     exchange.status = response.status_code
     try:
-        exchange.response = json.loads(text)
+        exchange.response = read_json(text)
     except ValueError:
         exchange.response = text
 

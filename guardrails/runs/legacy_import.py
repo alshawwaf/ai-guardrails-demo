@@ -6,7 +6,7 @@ import os
 import uuid
 from datetime import datetime
 
-from guardrails.config import basedir, instance_dir
+from guardrails.config import instance_dir, log_path
 from guardrails.extensions import db
 from guardrails.guard_client import attack_vector_names
 from guardrails.models import Log
@@ -56,12 +56,9 @@ def migrate_logs_from_file():
     """
     if os.path.exists(LOG_IMPORT_MARKER_PATH):
         return
-    log_file = os.path.join(
-        basedir, os.getenv("LOGS_DIR") or "logs", os.getenv("LOG_FILENAME", "application.log")
-    )
     try:
-        if os.path.exists(log_file):
-            with open(log_file, encoding="utf-8", errors="replace") as f:
+        if os.path.exists(log_path):
+            with open(log_path, encoding="utf-8", errors="replace") as f:
                 rows = [row for row in map(_parse_legacy_log_line, f) if row is not None]
             db.session.add_all(rows)
             db.session.commit()

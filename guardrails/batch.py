@@ -4,13 +4,13 @@ Every scenario becomes a normal playground run with its own trace in Logs.
 """
 
 import logging
-import statistics
 import threading
 import time
 import uuid
+from statistics import median_low
 
 from guardrails import expectation
-from guardrails.jobs import JobList, iso_time
+from guardrails.jobs import STOPPED_BY_ERROR, JobList, iso_time
 from guardrails.pipeline import run_guarded
 from guardrails.runs.store import runs_of_job, store_run
 from guardrails.trace import RunReport
@@ -96,7 +96,7 @@ class _Batch:
                     break
         except Exception:
             logging.exception("A batch of scenarios stopped")
-            self._problem = "Stopped by an error. The application log has the details."
+            self._problem = STOPPED_BY_ERROR
         finally:
             self._finished = time.time()
 
@@ -221,5 +221,6 @@ def _as_json(batch_id, state, started, finished, items, options, problem, proble
         "progress": {"done": len(done), "total": total or len(items)},
         "items": items,
         "summary": {**expectation.totals(done),
-                    "median_scan_ms": round(statistics.median(times)) if times else None},
+                    # median_low: the same rule as the Dashboard (runs/timing.py).
+                    "median_scan_ms": median_low(times) if times else None},
     }

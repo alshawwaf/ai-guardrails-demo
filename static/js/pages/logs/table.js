@@ -5,6 +5,7 @@ import { icon } from "../../components/icons.js";
 import { detectorTag, verdictBadge } from "../../components/status.js";
 import { el, qsa } from "../../core/dom.js";
 import { formatMoment, formatMs, formatWhen, shorten } from "../../core/format.js";
+import { distinctDetectors } from "../../domain/detectors.js";
 import { providerLabel } from "../../domain/providers.js";
 import { kindLabel, runUrl } from "../../domain/runs.js";
 
@@ -82,7 +83,7 @@ export function createRunTable({ onSort, onPreview, onDelete }) {
 const promptCell = (run) => el("a", { class: "logs-prompt", href: runUrl(run.id) }, shorten(run.prompt, 240).trim() || "No text");
 
 function detectorCell(run) {
-  const names = run.attack_vectors || [];
+  const names = distinctDetectors(run.attack_vectors || []);
   if (!names.length) return el("span", { class: "muted" }, "–");
   const rest = names.slice(TAGS_SHOWN);
   return el("div", { class: "logs-tags" }, names.slice(0, TAGS_SHOWN).map(detectorTag),

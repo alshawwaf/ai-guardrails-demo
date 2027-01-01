@@ -15,6 +15,11 @@ import secure_settings
 load_dotenv()
 
 
+def env_text(name, default=""):
+    """Text env var without spaces around it. An empty value means not set."""
+    return (os.getenv(name) or "").strip() or default
+
+
 def env_int(name, default, minimum=None, maximum=None):
     """Integer env var with bounds; falls back to default on bad input."""
     raw = os.getenv(name)
@@ -43,14 +48,18 @@ def debug_enabled():
 
 
 basedir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# A relative folder or file is one next to app.py, wherever the app is started from.
+# scripts/backup.py follows the same rule.
 instance_dir = os.path.abspath(
-    os.getenv("INSTANCE_DIR") or os.path.join(basedir, "instance")
+    os.path.join(basedir, env_text("INSTANCE_DIR", "instance"))
 )
-# A relative folder is one next to app.py, wherever the app is started from.
-logs_dir = os.path.join(basedir, os.getenv("LOGS_DIR") or "logs")
-db_path = os.getenv("DB_PATH", os.path.join(instance_dir, "demo_logs.db"))
+logs_dir = os.path.join(basedir, env_text("LOGS_DIR", "logs"))
+log_path = os.path.join(logs_dir, env_text("LOG_FILENAME", "application.log"))
+db_path = os.path.abspath(
+    os.path.join(basedir, env_text("DB_PATH", os.path.join(instance_dir, "demo_logs.db")))
+)
 # The database address, by default a SQLite file in the instance folder.
-database_uri = os.getenv("DATABASE_URL", "sqlite:///" + db_path)
+database_uri = env_text("DATABASE_URL", "sqlite:///" + db_path)
 
 # Behind a reverse proxy (nginx, Traefik) the client address is in X-Forwarded-For.
 # Trust exactly TRUSTED_PROXY_HOPS proxies (opt-in; 0/unset trusts none) so the
@@ -59,9 +68,9 @@ database_uri = os.getenv("DATABASE_URL", "sqlite:///" + db_path)
 # (X-Forwarded-Proto/Host/Port), which the same-origin check compares exactly.
 TRUSTED_PROXY_HOPS = env_int("TRUSTED_PROXY_HOPS", 0, minimum=0, maximum=5)
 
-rate_limit_daily = os.getenv("RATE_LIMIT_DAILY", "1000000")
-rate_limit_hourly = os.getenv("RATE_LIMIT_HOURLY", "100000")
-rate_limit_storage = os.getenv("RATE_LIMIT_STORAGE", "memory://")
+rate_limit_daily = env_int("RATE_LIMIT_DAILY", 1000000, minimum=1)
+rate_limit_hourly = env_int("RATE_LIMIT_HOURLY", 100000, minimum=1)
+rate_limit_storage = env_text("RATE_LIMIT_STORAGE", "memory://")
 
 GUARD_TIMEOUT = env_int("GUARD_TIMEOUT", 30, minimum=1, maximum=300)
 LLM_TIMEOUT = env_int("LLM_TIMEOUT", 60, minimum=1, maximum=600)

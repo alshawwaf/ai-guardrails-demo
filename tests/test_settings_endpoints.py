@@ -63,6 +63,16 @@ def test_a_key_of_the_environment_is_protected_too(signed_in, monkeypatch, value
     assert not value_of(endpoint) and not value_of(key)
 
 
+def test_the_reason_names_where_the_key_comes_from(signed_in, save_settings, monkeypatch, service):
+    field, endpoint, _key_field, key = service
+    monkeypatch.setenv(key, "fake-env-key")
+    page = signed_in.post("/settings", data={field: OTHER}).get_data(as_text=True)
+    assert "from the environment of the server" in page and "saved key" not in page.split("errors")[0]
+    save_settings(**{endpoint: OWN, key: "fake-saved-key"})
+    assert "than the saved key was entered for" in signed_in.post(
+        "/settings", data={field: OTHER}).get_data(as_text=True)
+
+
 def test_another_path_on_the_same_server_is_fine(signed_in, save_settings, value_of, service):
     field, endpoint, _key_field, key = service
     save_settings(**{endpoint: OWN, key: "fake-saved-key"})

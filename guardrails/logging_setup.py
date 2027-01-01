@@ -27,16 +27,16 @@ class SingleLineLogFilter(logging.Filter):
         return True
 
 
-def configure_logging(logs_dir):
-    """Write the application log to a rotating file in logs_dir, and to standard output.
+def configure_logging(log_path):
+    """Write the application log to a rotating file, and to standard output.
 
     This must run before anything calls logging.info() and friends: a module-level
     logging call on an unconfigured root logger installs a stderr handler, and
     basicConfig() below would then silently do nothing.
     """
-    os.makedirs(logs_dir, exist_ok=True)
+    os.makedirs(os.path.dirname(log_path), exist_ok=True)
     log_file = RotatingFileHandler(
-        os.path.join(logs_dir, os.getenv("LOG_FILENAME", "application.log")),
+        log_path,
         maxBytes=5 * 1024 * 1024,
         backupCount=5,
         encoding="utf-8",

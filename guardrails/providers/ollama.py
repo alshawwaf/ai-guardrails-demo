@@ -5,6 +5,7 @@ import socket
 import time
 from urllib.parse import urlsplit
 
+from guardrails.config import env_text
 from guardrails.local_models import OLLAMA, ModelIsBusy
 from guardrails.outbound import base_url_problem
 from guardrails.providers.base import (
@@ -57,7 +58,7 @@ def resolve_ollama_url():
         return url  # the call itself then reports the unusable address
     if host not in ("localhost", "127.0.0.1"):
         return url
-    container_host = os.getenv("OLLAMA_CONTAINER_HOST", "ollama-cpu")
+    container_host = env_text("OLLAMA_CONTAINER_HOST", "ollama-cpu")
     if not _host_exists(container_host):
         return url  # no such container: a standalone install
     return f"{parts.scheme or 'http'}://{container_host}:{port or 11434}"

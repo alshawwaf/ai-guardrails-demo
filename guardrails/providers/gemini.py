@@ -19,7 +19,7 @@ from guardrails.settings.store import setting_value
 
 NAME = "Google Gemini"
 API_URL = "https://generativelanguage.googleapis.com/v1beta"
-DEFAULT_MODEL = "gemini-2.0-flash"
+DEFAULT_MODEL = "gemini-3.6-flash"
 KNOWN_MODELS = ()
 # Gemini 3 refuses a function call in the conversation that carries no signature of
 # its own. Google documents this value for calls that another source wrote.
@@ -48,16 +48,27 @@ def list_models():
     return read_model_list("gemini", API_URL + "/models?pageSize=1000", _names, _key())
 
 
+# Parts of the names of models that answer prompts, but are made for something else.
+_SPECIAL = ("audio", "computer", "image", "lite", "live", "robotics", "tts")
+
+
 def _names(answer):
-    """Models that can answer a prompt. The list also has models for embeddings."""
-    return sorted(
-        {
-            item["name"].replace("models/", "")
-            for item in answer["models"]
-            if "generateContent" in item.get("supportedGenerationMethods", ["generateContent"])
-        },
-        reverse=True,
-    )
+    """Models that can answer a prompt. The list also has models for embeddings.
+
+    The fast models for chats come first: a page takes the first one when the default
+    model is not in the list any more.
+    """
+    names = {
+        item["name"].replace("models/", "")
+        for item in answer["models"]
+        if "generateContent" in item.get("supportedGenerationMethods", ["generateContent"])
+    }
+    return sorted(names, key=lambda name: (_is_fast_chat_model(name), name), reverse=True)
+
+
+def _is_fast_chat_model(name):
+    return (name.startswith("gemini-") and "flash" in name
+            and not any(part in name for part in _SPECIAL))
 
 
 def complete(messages, model=None, tools=None):

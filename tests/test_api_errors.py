@@ -2,6 +2,8 @@
 
 import logging
 
+import pytest
+
 
 def test_unknown_path_and_wrong_method(signed_in):
     missing = signed_in.get("/api/nothing")
@@ -14,6 +16,25 @@ def test_body_over_the_limit(app, signed_in):
     app.config["MAX_CONTENT_LENGTH"] = 10
     response = signed_in.post("/api/analyze", json={"prompt": "x" * 100})
     assert response.status_code in (400, 413) and response.get_json()["error"]
+
+
+@pytest.mark.parametrize("field", [
+    '"tools": %s' % ("[" * 100000 + "]" * 100000),
+    '"tools": %s' % ("[" * 150 + "]" * 150),
+    '"messages": [{"role": "assistant", "content": "", "tool_calls": [{"id": "a", "function": '
+    '{"name": "b", "arguments": "{\\"x\\": %s}"}}]}]' % ("[" * 5000 + "]" * 5000)])
+def test_json_with_endless_levels_is_an_error_of_the_caller(signed_in, field):
+    response = signed_in.post("/api/analyze", data="{%s}" % field, content_type="application/json")
+    assert response.status_code == 400 and response.get_json()["error"]
+
+
+def test_half_an_emoji_is_replaced_before_the_scan(signed_in, demo_servers):
+    """What is scanned, sent and saved is the same text."""
+    response = signed_in.post("/api/analyze", content_type="application/json",
+                              data='{"prompt": "a\\ud83d b", "mode": "scan_only"}')
+    trace = response.get_json()["trace"]
+    assert trace["stages"][0]["request"]["body"]["messages"][-1]["content"] == "a\ufffd b"
+    assert signed_in.get("/api/runs/" + trace["id"]).get_json()["prompt"] == "a\ufffd b"
 
 
 def test_a_bug_is_logged_and_hidden_from_the_browser(signed_in, monkeypatch, caplog):

@@ -40,6 +40,14 @@ def test_a_known_browser_is_not_locked_out_by_others(app, admin_credentials):
     assert attempt(presenter, admin_credentials["password"]).status_code == 302
 
 
+def test_the_limit_is_explained_on_the_sign_in_page(app):
+    client = app.test_client()
+    answer = [client.post("/login", data={"email": "me@example.com", "password": "nope"}) for _ in range(11)][-1]
+    page = answer.get_data(as_text=True)
+    assert answer.status_code == 429 and 'value="me@example.com"' in page
+    assert "Too many sign-in attempts" in page and "the right password is refused too" in page
+
+
 def test_a_known_browser_has_a_limit_of_its_own(app, admin_credentials):
     presenter = app.test_client()
     attempt(presenter, admin_credentials["password"])

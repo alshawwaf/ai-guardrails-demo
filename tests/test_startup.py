@@ -2,12 +2,17 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 
+import pytest
+
+from guardrails import database
 from guardrails.factory import create_app
 from guardrails.models import Log
 from guardrails.runs.store import save_log_to_db
+from guardrails.security import keys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -121,6 +126,96 @@ def test_the_log_survives_a_start_and_also_goes_to_the_container_log(tmp_path):
     assert saved[-1].endswith("\tERROR first line second \u26a0")
     assert sum(line.split("\t")[-1].startswith("ERROR first line second") for line in output
                if not line.startswith("RESULT ")) == 1
+
+
+START_AND_COMPARE = """
+import json, sys
+sys.path.insert(0, "scripts")
+import backup
+import app
+client = app.app.test_client()
+with app.app.app_context():
+    database = app.db.engine.url.database
+print("RESULT " + json.dumps({"login": client.get("/login").status_code, "database": database,
+                              "backup": str(backup.database_path())}))
+"""
+
+
+def template_settings():
+    """{name: the value shown} of every line in .env.example, also of those that are off."""
+    with open(os.path.join(REPO, ".env.example"), encoding="utf-8") as template:
+        return dict(re.findall(r"^#?([A-Z][A-Z0-9_]+)=(.*)$", template.read(), re.M))
+
+
+def own_folders(tmp_path):
+    return {"INSTANCE_DIR": str(tmp_path / "instance"), "LOGS_DIR": str(tmp_path / "logs")}
+
+
+@pytest.mark.parametrize("empty", ["", "  "])
+def test_empty_settings_mean_not_set(tmp_path, empty):
+    settings = dict.fromkeys(template_settings(), empty)
+    assert len(settings) > 50
+    result = run_python(START_AND_COMPARE, **{**settings, **own_folders(tmp_path)})
+    database = os.path.join(str(tmp_path), "instance", "demo_logs.db")
+    assert os.path.isfile(database) and result["login"] == 200
+    assert os.path.samefile(result["database"], database) and os.path.samefile(result["backup"], database)
+
+
+def test_a_relative_database_is_next_to_the_app_and_in_the_backup(tmp_path):
+    """The template shows a path relative to the repository. This one leads to a folder of the test."""
+    shown = template_settings()["DB_PATH"]
+    assert shown == "instance/demo_logs.db"
+    code = ("import json, sys; sys.path[:0] = [%r, %r]; import backup; from guardrails import config;"
+            "print('RESULT ' + json.dumps([config.db_path, str(backup.database_path())]))"
+            % (REPO, os.path.join(REPO, "scripts")))
+    done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True,
+                          timeout=120, env={**os.environ, **own_folders(tmp_path), "DB_PATH": shown,
+                                            "DATABASE_URL": ""})
+    assert json.loads(done.stdout.strip()[len("RESULT "):]) == [os.path.join(REPO, *shown.split("/"))] * 2
+
+
+def test_an_absolute_database_path_works_in_a_new_folder(tmp_path):
+    wanted = tmp_path / "data" / "my.db"
+    result = run_python(START_AND_COMPARE, DB_PATH=str(wanted), DATABASE_URL="", **own_folders(tmp_path))
+    assert wanted.is_file() and os.path.samefile(result["backup"], wanted)
+
+
+def test_the_database_of_an_older_version_is_named(tmp_path, monkeypatch, caplog):
+    old = tmp_path / "my.db"
+    old.write_bytes(b"")
+    monkeypatch.setenv("DB_PATH", "my.db")
+    monkeypatch.setattr(database, "instance_dir", str(tmp_path))
+    monkeypatch.setattr(database, "db_path", str(tmp_path / "new" / "my.db"))
+    database.report_old_database_place("sqlite:///another.db")
+    assert "DB_PATH" not in caplog.text
+    database.report_old_database_place(database.database_uri)
+    assert "DB_PATH now means" in caplog.text and str(old) in caplog.text
+
+
+def test_a_database_folder_that_cannot_be_made_is_named(tmp_path, caplog):
+    (tmp_path / "file").write_text("", encoding="utf-8")
+    database.ensure_sqlite_parent_dir("sqlite:///" + (tmp_path / "file" / "x.db").as_posix())
+    assert "cannot be created" in caplog.text and "file" in caplog.text
+
+
+@pytest.mark.parametrize("value, writable, said", [
+    ("", True, "FLASK_SECRET_KEY is not set: generated"),
+    ("dev_secret_key", True, "published placeholder"),
+    ("dev_secret_key", True, "FLASK_SECRET_KEY is not usable: generated"),
+    ("too-short", True, "shorter than 32 characters"),
+    ("", False, "could not be written"),
+])
+def test_the_log_says_where_the_session_key_comes_from(tmp_path, monkeypatch, caplog, value, writable, said):
+    folder = tmp_path / "instance"
+    folder.mkdir() if writable else folder.write_text("", encoding="utf-8")
+    monkeypatch.setattr(keys, "instance_dir", str(folder))
+    monkeypatch.setenv("FLASK_SECRET_KEY", value)
+    key = keys.session_key()
+    assert len(key) >= 32 and said in caplog.text and key not in caplog.text
+    if writable:
+        caplog.set_level("INFO")
+        monkeypatch.delenv("FLASK_SECRET_KEY")
+        assert keys.session_key() == key and "Using the session key from" in caplog.text
 
 
 def test_a_relative_log_folder_is_next_to_the_app(tmp_path):

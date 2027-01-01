@@ -136,7 +136,8 @@ def test_an_ended_session_goes_to_the_sign_in_page(open_page, saved):
     page.watch.expected = ["401"]
     page.context.clear_cookies()
     page.click("[data-result=blocked]")
-    page.wait_for_url("**/login")
+    page.wait_for_url("**/login?ended=1&next=*")
+    assert "You were signed out" in page.inner_text(".login")
 
 
 def test_no_match_says_so_and_offers_a_way_out(open_page, saved):

@@ -93,7 +93,7 @@ def test_guard_scan(signed_in, vendors):
     assert data["details"] == ["⚠️ prompt attack"]
     assert data["checks"][0] == {
         "name": "prompt_attack", "kind": "prompt_attack", "state": "detected",
-        "evidence": "Level l1_confident", "native": {"level": "l1_confident"}}
+        "evidence": "Confident (l1)", "native": {"level": "l1_confident"}}
     # The policy of the project has no other detector: that is not "nothing found".
     assert data["coverage"] == {"prompt_attack": "detected", "harmful_content": "off",
                                 "personal_data": "clear", "unknown_links": "off",
@@ -236,7 +236,7 @@ def test_benchmark_history_and_stats(signed_in):
                                "kind", "verdict", "provider", "model", "total_ms", "created_at", "vendors"}
     assert signed_in.get("/api/benchmark/stats").get_json() == {
         "total_scans": 2, "threats_found": 1, "avg_response_time": "1.50s", "vendors": [
-            {"vendor": "A", "runs": 2, "detected": 1, "failed": 0, "median_ms": 1500},
+            {"vendor": "A", "runs": 2, "detected": 1, "failed": 0, "median_ms": 1000},
             {"vendor": "B", "runs": 1, "detected": 0, "failed": 0, "median_ms": None}]}
 
 

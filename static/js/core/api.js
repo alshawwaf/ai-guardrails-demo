@@ -26,11 +26,12 @@ export const isSignedOut = (error) => error instanceof ApiError && error.status 
 
 let leaving = false;
 
-/** Go to the sign-in page, once, however many calls fail. */
+/** Go to the sign-in page, once, however many calls fail. Sign-in comes back to this page. */
 export function redirectToLogin() {
   if (leaving) return;
   leaving = true;
-  window.location.assign("/login");
+  const { pathname, search, hash } = window.location;
+  window.location.assign(`/login?${new URLSearchParams({ ended: "1", next: `${pathname}${search}${hash}` })}`);
 }
 
 function buildUrl(path, params) {

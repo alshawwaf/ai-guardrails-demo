@@ -11,10 +11,13 @@ CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
 def csv_safe_cell(value):
-    """Neutralise spreadsheet formula injection: prefix risky cells with a quote."""
+    """Neutralise spreadsheet formula injection: prefix risky cells with a quote.
+
+    A NUL character becomes a replacement mark: Python 3.10 cannot write it to a CSV file.
+    """
     if value is None:
         return ""
-    text = str(value)
+    text = str(value).replace("\0", "\ufffd")
     if text.startswith(CSV_FORMULA_PREFIXES):
         return "'" + text
     return text
@@ -29,17 +32,25 @@ def logs_as_json(logs):
     yield "[]" if opening == "[\n" else "\n]"
 
 
+_FLAGGED = {"blocked": "Yes", "masked": "Masked", "detected_only": "Detected only"}
+
+
+def _flagged(log):
+    """The column "Flagged". It follows the verdict, so the two never disagree."""
+    result = log.result_json or {}
+    if log.verdict in _FLAGGED:
+        return _FLAGGED[log.verdict]
+    if log.verdict is None and result.get("flagged"):
+        return "Yes"
+    return "Detected only" if result.get("detected") else "No"  # found, and then a step failed
+
+
 def logs_as_csv(logs):
     """Yields one line per run, after the header."""
     yield _csv_line(CSV_HEADER)
     cell = csv_safe_cell
     for log in logs:
         status = "Error" if log.error else "Success"
-        result = log.result_json or {}
-        if result.get("flagged"):
-            flagged = "Yes"
-        else:
-            flagged = "Detected only" if result.get("detected") else "No"
         attack_vectors = ", ".join(log.attack_vectors or [])
         error = log.error or ""
         yield _csv_line(
@@ -48,7 +59,7 @@ def logs_as_csv(logs):
                 cell(log.prompt),
                 cell(status),
                 cell(attack_vectors),
-                cell(flagged),
+                cell(_flagged(log)),
                 cell(error),
                 cell(log.verdict or "unknown"),
                 cell(log.kind),

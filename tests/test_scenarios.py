@@ -21,6 +21,12 @@ def all_text(scenario):
     return json.dumps(scenario, ensure_ascii=False)
 
 
+def test_the_notes_are_true_after_every_kind_of_run():
+    """A note stays on the page after Mask and Compare, so it cannot ask for them."""
+    for scenario in SCENARIOS:
+        assert not re.search(r"\b(Press|Choose|choose|send it again)\b", scenario["after"]), scenario["id"]
+
+
 # -- The files ------------------------------------------------------------------
 
 
@@ -208,6 +214,13 @@ def stages(*names, tool_id=None):
 ])
 def test_outcomes(scenario_id, verdict, ran, scan_only, outcome):
     assert outcome_of_run(BY_ID[scenario_id], verdict, ran, scan_only) == outcome
+
+
+@pytest.mark.parametrize("answer, outcome", [
+    ({"flagged": False}, "not_judged"), ({"flagged": False, "breakdown": []}, "not_covered")])
+def test_nobody_knows_what_was_looked_for_when_the_answer_does_not_say(answer, outcome):
+    ran = [{"detectors": [], "response": {"status": 200, "body": answer}}]
+    assert outcome_of_run(BY_ID["override"], "passed", ran, True) == outcome
 
 
 @pytest.mark.parametrize("scenario_id, off, outcome", [

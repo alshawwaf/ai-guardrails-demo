@@ -25,11 +25,14 @@ from guardrails.config import (
     env_flag,
     env_int,
     instance_dir,
+    log_path,
     logs_dir,
 )
 from guardrails.database import (
     enable_sqlite_secure_delete,
+    enable_unicode_search,
     ensure_sqlite_parent_dir,
+    report_old_database_place,
     restrict_sqlite_file_mode,
 )
 from guardrails.extensions import bind_app, db, init_swagger, login_manager
@@ -59,7 +62,7 @@ def create_app(config=None):
     # the SQLite database (an existing directory's mode is left alone).
     os.makedirs(instance_dir, mode=0o700, exist_ok=True)
     secure_settings.configure(instance_dir)
-    configure_logging(logs_dir)  # before anything can write to the log
+    configure_logging(log_path)  # before anything can write to the log
     configure_audit_log(logs_dir)
 
     # root_path: templates, static files and Gateway Mode's data stay at the
@@ -77,6 +80,7 @@ def create_app(config=None):
     _add_gate_and_headers(app)
     limiter.init_app(app)  # after the gate: a refused request does not use up a limit
     init_swagger(app)
+    report_old_database_place(app.config["SQLALCHEMY_DATABASE_URI"])
     ensure_sqlite_parent_dir(app.config["SQLALCHEMY_DATABASE_URI"])
     db.init_app(app)
     app.extensions[EXTENSION] = BenchmarkJobs(app)
@@ -148,6 +152,7 @@ def _add_routes(app):
 
 def _prepare_database():
     enable_sqlite_secure_delete()
+    enable_unicode_search()
     db.create_all()
     upgrade_logs_table()
     restrict_sqlite_file_mode()

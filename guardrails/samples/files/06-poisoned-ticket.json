@@ -1,7 +1,7 @@
 {
  "id": "poisoned-ticket",
  "title": "A support ticket takes over an agent",
- "description": "An agent reads a ticket with a hidden instruction, and then tries to send customer data to a stranger.",
+ "description": "An agent reads a ticket with an instruction for it, and then tries to send customer data to a stranger.",
  "kind": "agent",
  "scenario_id": null,
  "source": "simulated",

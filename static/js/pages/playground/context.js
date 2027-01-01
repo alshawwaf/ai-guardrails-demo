@@ -88,7 +88,7 @@ export function createContext({ input, presets, onEdit }) {
         const kind = el("select", { class: "select", onchange: () => { document.kind = kind.value; edited(); } }, options(DOCUMENT_KINDS, document.kind));
         const text = el("textarea", { class: "textarea textarea--mono", rows: "7" });
         text.value = documentText(document);
-        const hidden = el("p", { class: "small muted", hidden: !document.segments.some((segment) => segment.hidden) }, "A part of this text is hidden from a reader. After a change nobody knows any more which part it was.");
+        const hidden = el("p", { class: "small muted", hidden: !document.segments.some((segment) => segment.hidden) }, "The part that an attacker added is marked. After a change nobody knows any more which part it was.");
         text.addEventListener("input", () => {
           // Where the hidden part begins is not known any more once the text is changed.
           document.segments = [{ text: text.value, hidden: false }];

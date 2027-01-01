@@ -85,6 +85,25 @@ def test_a_finished_batch_survives_a_restart(app, signed_in, demo_servers):
     assert after["state"] == "incomplete" and after["progress"] == {"done": 1, "total": 2}
 
 
+def test_deleted_runs_are_not_offered_any_more(signed_in, demo_servers):
+    before = finished(signed_in, scenarios=["iban", "code-help"])
+    signed_in.delete("/api/logs/" + before["items"][0]["run_id"])
+    items = signed_in.get(RUNS + "/latest").get_json()["items"]
+    assert [item["run_id"] for item in items] == [None, before["items"][1]["run_id"]]
+    assert signed_in.delete("/api/logs").status_code == 200
+    assert signed_in.get(RUNS + "/latest").status_code == 404
+
+
+def test_an_error_in_the_worker_is_told(signed_in, demo_servers, monkeypatch):
+    def broken(_request, _guard):
+        raise RuntimeError("a mistake in the code")
+
+    monkeypatch.setattr("guardrails.batch.run_guarded", broken)
+    batch = finished(signed_in, scenarios=["iban"])
+    assert batch["state"] == "stopped" and batch["items"][0]["state"] == "not_run"
+    assert batch["problem"] == "Stopped by an error. The application log has the details."
+
+
 def test_it_stops_when_every_scan_fails(signed_in, demo_servers, monkeypatch):
     monkeypatch.setenv("DEMO_API_KEY", "a-wrong-key")
     batch = finished(signed_in)

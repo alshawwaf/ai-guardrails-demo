@@ -229,6 +229,12 @@ def _read_plain(form):
     return changes, values, errors
 
 
+_SAVED_KEY_STAYS = ("%s names another server than the saved key was entered for. Enter the %s "
+                    "again to use it there.")
+_ENVIRONMENT_KEY_STAYS = ("%s cannot be used with the %s from the environment of the server. Enter "
+                          "the key here too, or set the address in the environment.")
+
+
 def _moved_key_errors(changes):
     """Refuse a new server for a key that the same form does not enter again.
 
@@ -253,9 +259,9 @@ def _moved_key_errors(changes):
         moved = _server(target) != _server(setting_value(address_key))
         # Removing the saved key brings back the one from the environment.
         if moved or (removes_key and saved_secret):
-            errors.append(
-                "%s names another server than the saved key was entered for. Enter the %s "
-                "again to use it there." % (address.label, secret.label))
+            own_key = saved_secret and not removes_key
+            errors.append((_SAVED_KEY_STAYS if own_key else _ENVIRONMENT_KEY_STAYS)
+                          % (address.label, secret.label))
     return errors
 
 

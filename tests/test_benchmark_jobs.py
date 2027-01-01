@@ -30,7 +30,7 @@ def fakes(app, monkeypatch):
         def scan(messages, config, tools=()):
             text = messages[-1]["content"]
             state.seen.append((vendor.ID, text))
-            started, found = time.monotonic(), state.scan_with[vendor.ID](text)
+            started, found = time.perf_counter(), state.scan_with[vendor.ID](text)
             check = make_check("c", state.kind.get(vendor.ID, "prompt_attack"),
                                "detected" if found else "clear", "native words")
             result = {**empty_result(vendor.ID, vendor.NAME), "flagged": found,
@@ -149,9 +149,9 @@ def test_a_detection_of_something_else_is_marked():
     assert found_something_else({**row, "checks": []}, "personal_data") is False  # an old run
 
 
-def test_the_median_of_an_even_number_of_times_is_in_the_middle():
+def test_the_median_follows_the_rule_of_the_dashboard():
     rows = [{"state": "passed", "outcome": None, "ms": ms} for ms in (10, 20, 30, 1000)]
-    assert totals(rows)["median_ms"] == 25
+    assert totals(rows)["median_ms"] == 20  # the lower one of the two in the middle
 
 
 def test_the_whole_library(app, signed_in, fakes, scenarios):
@@ -206,6 +206,35 @@ def test_a_vendor_that_crashes_does_not_stop_the_job(signed_in, fakes, scenarios
     assert job["state"] == "done" and job["summary"]["azure"]["failed"] == 4
     assert "broken" in job["items"][0]["results"]["azure"]["error"]
     assert job["items"][0]["results"]["azure"]["outcome"] is None
+
+
+def test_an_error_in_the_worker_is_told(signed_in, fakes, scenarios, monkeypatch):
+    def broken(*_args):
+        raise RuntimeError("a mistake in the code")
+
+    assert finished(signed_in, prompt="attack")["problem"] is None
+    monkeypatch.setattr("guardrails.benchmark.jobs.benchmark_log_entry", broken)
+    job = finished(signed_in, scenarios="all", vendors=["azure"])
+    assert job["state"] == "stopped" and job["progress"] == {"done": 1, "total": 4}
+    assert job["problem"] == "Stopped by an error. The application log has the details."
+
+
+def test_deleted_runs_are_not_offered_any_more(signed_in, fakes, scenarios):
+    job = finished(signed_in, scenarios=["one", "harmless"])
+    address = "/api/benchmark/runs/" + job["id"]
+    signed_in.delete("/api/logs/" + job["items"][0]["run_id"])
+    assert [bool(item["run_id"]) for item in signed_in.get(address).get_json()["items"]] == [False, True]
+    signed_in.delete("/api/logs")
+    assert signed_in.get(address).status_code == 404
+
+
+def test_a_fast_scan_is_not_zero_ms(monkeypatch):
+    """time.monotonic() stands still for 15 ms on Windows."""
+    from guardrails.scanners import result
+
+    monkeypatch.setattr(result.time, "monotonic", lambda: 100.0)
+    monkeypatch.setattr(result.time, "perf_counter", lambda: 100.004)
+    assert result.add_time({}, 100.0)["ms"] == 4
 
 
 def test_a_job_can_be_cancelled(signed_in, fakes, scenarios):

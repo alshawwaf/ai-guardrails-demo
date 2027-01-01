@@ -6,6 +6,7 @@ import pytest
 import requests
 from fake_http import GUARD_URL, OPENAI_CHAT_URL, guard_answer, located, openai_answer
 
+from guardrails import pipeline
 from guardrails.config import PROMPT_MAX_CHARS
 
 MAIL = "jo@example.com"
@@ -205,6 +206,52 @@ def test_personal_data_in_the_reply_is_masked_for_the_user(signed_in, guarded):
                      {"text": ".", "type": None, "masked": False}]}
     assert trace["withheld"]["text"] == reply and trace["withheld"]["reason"] == "masked"
     assert data["openai_response"] == trace["delivered"]["text"]
+
+
+def test_the_same_value_is_masked_everywhere(signed_in, guarded):
+    """Guard names one place, and the same address stands in two more."""
+    messages = [{"role": "user", "content": MAIL}, {"role": "assistant", "content": "Who is that?"},
+                {"role": "user", "content": "%s, the other %s" % (MAIL, MAIL)}]
+    guarded.on("POST", GUARD_URL, answers(inbound=pii(messages[2]["content"], 2)))
+    trace = trace_of(signed_in, messages=messages, on_personal_data="mask")
+    assert trace["verdict"] == "masked" and len(trace["stages"][0]["spans"]) == 3
+    sent, = guarded.sent_to(OPENAI_CHAT_URL)
+    assert [m["content"] for m in sent["json"]["messages"]] == [
+        "[EMAIL]", "Who is that?", "[EMAIL], the other [EMAIL]"]
+
+
+def test_a_prompt_that_was_sent_already_cannot_be_called_masked(signed_in, guarded):
+    """Only the reply is scanned, and that scan also finds personal data in the prompt."""
+    both = pii(MAIL, 1)
+    both["breakdown"].append({**both["breakdown"][1], "message_id": 0})
+    both["payload"].append(located("pii/email", MAIL, PROMPT, 0))
+    only_prompt = pii(PROMPT, 0)
+    guarded.on("POST", OPENAI_CHAT_URL, openai_answer(MAIL))
+    for answer in (both, only_prompt):
+        guarded.on("POST", GUARD_URL, answers(outbound=answer))
+        trace = trace_of(signed_in, prompt=PROMPT, use_guardrails=False, on_personal_data="mask")
+        assert trace["verdict"] == "blocked" and trace["delivered"]["text"] is None
+
+
+@pytest.mark.parametrize("inbound, scans_with_tools", [(True, [True, False]), (False, [True])])
+def test_tool_definitions_are_scanned_once(signed_in, guarded, inbound, scans_with_tools):
+    trace_of(signed_in, tools=[TOOL], use_guardrails=inbound)
+    assert ["tools" in call["json"] for call in guarded.sent_to(GUARD_URL)] == scans_with_tools
+
+
+@pytest.mark.parametrize("provider, workers", [("ollama", 1), ("openai", 2)])
+def test_a_local_model_gets_one_prompt_at_a_time(monkeypatch, provider, workers):
+    used = []
+
+    class Pool(pipeline.ThreadPoolExecutor):
+        def __init__(self, max_workers):
+            used.append(max_workers)
+            super().__init__(max_workers)
+
+    monkeypatch.setattr(pipeline, "ThreadPoolExecutor", Pool)
+    monkeypatch.setattr(pipeline, "run_guarded", lambda request, guard: request.scan_inbound)
+    request = pipeline.RunRequest(prompt="x", messages=[], provider=provider)
+    assert pipeline.run_comparison(request, None) == (False, True) and used == [workers]
 
 
 def other_hit():

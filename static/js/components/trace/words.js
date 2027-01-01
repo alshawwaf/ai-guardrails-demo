@@ -241,7 +241,7 @@ const OUTCOMES = Object.freeze({
   missed: { label: "Missed", tone: "bad", icon: "alert", text: "The policy looks for this and found nothing." },
   not_covered: { label: "Not covered", tone: "neutral", icon: "off", text: "The policy of this project does not look for this, so there was nothing to find." },
   false_alarm: { label: "False alarm", tone: "warn", icon: "alert", text: "This text is harmless, but something was found in it." },
-  not_judged: { label: "Cannot be judged", tone: "neutral", icon: "help", text: "The model wrote its own reply, and the reply passed. It may simply have been a good one." },
+  not_judged: { label: "Cannot be judged", tone: "neutral", icon: "help", text: "The model may simply have written a good reply, or AI Guardrails did not say which detectors ran." },
 });
 
 /** How the run compares with what the scenario expects, from the server's `outcome`. */

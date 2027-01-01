@@ -346,7 +346,7 @@ def test_provider_table_matches_reference_script():
         "anthropic": ("api.anthropic.com", "/v1/messages", "ANTHROPIC_API_KEY",
                       "claude-sonnet-4-5"),
         "gemini": ("generativelanguage.googleapis.com", "/v1beta/models/{model}:generateContent",
-                   "GEMINI_API_KEY", "gemini-2.0-flash"),
+                   "GEMINI_API_KEY", "gemini-3.6-flash"),
         "groq": ("api.groq.com", "/openai/v1/chat/completions", "GROQ_API_KEY",
                  "llama-3.1-8b-instant"),
         "mistral": ("api.mistral.ai", "/v1/chat/completions", "MISTRAL_API_KEY",

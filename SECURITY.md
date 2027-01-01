@@ -24,7 +24,7 @@ It is not a service for several customers, not a place for real customer data, a
 | Requests from other sites | A browser may change something only from the app's own pages, or through the API from a site in `CORS_ORIGINS`. Programs without a browser need the sign-in. |
 | Saved keys | Encrypted with AES-256-GCM, each tied to its own setting. Pages and API show a masked hint only. Keys are never written to logs, traces or exports. |
 | Pages | The content policy allows this server only: no inline scripts, no other host. Framing is refused unless you allow a site. |
-| Calls to AI services | One module sends them. A key goes to `https://` only (or to this computer itself), redirects are not followed, time and size are limited, and cloud metadata addresses are refused. Gateway Mode has a client of its own, which never turns certificate checks off. |
+| Calls to AI services | One module sends them. A key goes to `https://` only (or to this computer itself), redirects are not followed, time and size are limited, and cloud metadata addresses are refused. The address behind a name is checked before the call only, so a name that changes its answer in between can pass. Gateway Mode has a client of its own, which never turns certificate checks off. |
 | Failed scans | They stop the run. An unclear answer counts as a failure, never as a pass. |
 | Records | `security.log` has sign-ins, changed settings (names only), deleted runs and changes through Gateway Mode, with the client address. |
 | Container | Runs without root, cannot change its own code, and has no extra rights. Packages and images are pinned, and CI scans the image. |

@@ -3,7 +3,7 @@
 from datetime import datetime
 from itertools import chain
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 
 from guardrails.api.helpers import (
     ApiError,
@@ -14,6 +14,8 @@ from guardrails.api.helpers import (
     positive_int_arg,
     text_arg,
 )
+from guardrails.batch import EXTENSION as BATCHES
+from guardrails.benchmark.jobs import EXTENSION as BENCHMARKS
 from guardrails.limits import EXPORTS, LOG_SEARCHES, limiter
 from guardrails.runs.export import logs_as_csv, logs_as_json
 from guardrails.runs.search import (
@@ -240,6 +242,9 @@ def clear_logs():
     if expected is not None and found != expected:
         raise ApiError("Nothing was deleted, because the number of runs has changed to %d" % found,
                        409, found=found)
+    if not set(request.args) - {"expected"}:
+        for jobs in (BATCHES, BENCHMARKS):
+            current_app.extensions[jobs].forget_finished()
     filters = ", ".join("%s=%s" % pair for pair in request.args.items() if pair[0] != "expected")
     audit("Runs deleted" if filters else "All runs deleted",
           "%d run(s)%s" % (found, ", " + filters if filters else ""))

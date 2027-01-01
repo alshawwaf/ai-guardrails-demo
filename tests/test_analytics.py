@@ -6,8 +6,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from guardrails.api import analytics as analytics_api
 from guardrails.extensions import db
 from guardrails.models import Log
+from guardrails.runs import analytics
 from guardrails.runs.timing import step_columns
 
 NO_TIME = {"runs": 0, "median_ms": None, "p95_ms": None}
@@ -26,11 +28,11 @@ def trace(inbound=None, model=None, outbound=None, **more):
 
 @pytest.fixture
 def add(app):
-    def _add(saved_trace=None, age=timedelta(), **columns):
+    def _add(saved_trace=None, age=timedelta(), at=None, **columns):
         row = {"kind": "playground", "verdict": "passed", "prompt": "hello", "attack_vectors": [],
                "provider": "openai", "model": "small", **columns}
         with app.app_context():
-            db.session.add(Log(uuid=str(uuid.uuid4()), timestamp=datetime.now() - age,
+            db.session.add(Log(uuid=str(uuid.uuid4()), timestamp=at or datetime.now() - age,
                                trace_json=saved_trace, **step_columns(saved_trace), **row))
             db.session.commit()
     return _add
@@ -67,6 +69,14 @@ def test_median_and_slow_end_of_each_step(add, numbers):
         "run": {"runs": 20, "median_ms": 1110, "p95_ms": 2100},
     }
     assert latency["scan_share"] == round(100 * 2300 / 23300, 1)
+
+
+def test_the_share_of_scanning_fits_the_two_times_next_to_it(add, numbers):
+    for scan, model in ((100, 300), (200, 600), (300, 9000)):
+        add(trace(inbound=scan, model=model), total_ms=scan + model)
+    latency = numbers()["latency"]
+    assert latency["scan_share"] == 25.0
+    assert latency["steps"]["scans"]["median_ms"] / latency["steps"]["run"]["median_ms"] == 0.25
 
 
 def test_one_run_is_both_the_middle_and_the_slow_end(add, numbers):
@@ -133,6 +143,25 @@ def test_a_run_counts_as_scanned_when_any_scan_gave_an_answer(add, numbers):
     assert sum(point["scans"] for point in data["timeline_points"]) == 3
 
 
+def test_a_find_counts_also_when_a_later_step_failed(add, numbers):
+    add(trace(inbound=("detect", 50), model=("error", 9000)), verdict="model_error",
+        attack_vectors=["prompt_attack"])
+    add({"stopped_at": "step_2", "stages": [
+        {"id": "step_1", "kind": "guard", "status": "detect", "ms": 5},
+        {"id": "step_2", "kind": "guard", "status": "error", "ms": 5}]},
+        verdict="scan_error", attack_vectors=["prompt_attack"])
+    data = numbers()
+    assert data["top_threats"] == [{"name": "prompt_attack", "runs": 2}]
+    assert data["threats_detected"] == data["total_scans"] == 2
+    assert sum(point["detected"] for point in data["timeline_points"]) == 2
+
+
+@pytest.mark.parametrize("failed_step, scans", [("step_1", 0), ("step_3", 1)])
+def test_an_agent_run_was_scanned_when_a_step_before_the_error_was(add, numbers, failed_step, scans):
+    add({"stopped_at": failed_step, "stages": []}, verdict="scan_error")
+    assert numbers()["total_scans"] == scans
+
+
 # ---- the time the numbers are about
 
 
@@ -167,13 +196,22 @@ def test_a_longer_time_has_longer_intervals(numbers, age, step, most):
     assert len(data["timeline_points"]) <= most
 
 
-def test_the_days_are_those_of_the_reader(add, numbers):
+def test_the_days_are_those_of_the_reader(add, numbers, monkeypatch):
     """A run belongs to the day it is at the reader, wherever the server is."""
-    add()
+    moment = datetime(2026, 1, 31, 12, 30)  # one clock for all: no day may end during the test
+
+    class StoppedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment.astimezone(tz) if tz else moment
+
+    monkeypatch.setattr(analytics, "datetime", StoppedClock)
+    monkeypatch.setattr(analytics_api, "datetime", StoppedClock)
+    add(at=moment)
     for offset in (-660, 0, 330, 840):
         zone = timezone(timedelta(minutes=offset))
         points = numbers(range="7d", utc_offset=offset)["timeline_points"]
-        today = datetime.now(zone).replace(hour=0, minute=0, second=0, microsecond=0)
+        today = moment.astimezone(zone).replace(hour=0, minute=0)
         assert points[-1]["start"] == today.isoformat(timespec="seconds"), offset
         assert points[-1]["runs"] == 1 and sum(point["runs"] for point in points) == 1
 

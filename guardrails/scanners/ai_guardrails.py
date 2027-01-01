@@ -22,12 +22,16 @@ SETUP = "guardrails"
 COVERS = tuple(THREAT_KINDS)
 SCALE = "Confidence level of each detector, from l1 (confident) to l5 (unlikely)."
 NOTE = "The policy of your AI Guardrails project decides which detectors run."
-COUNTS = "A detector of your project's policy reports it, in Block mode and in Detect mode."
+COUNTS = "A detector of your project's policy reports it, in Enforce mode and in Detect mode."
 READS = "The whole conversation with its roles, the system prompt, tool calls and tool definitions."
 TIMEOUT_SECONDS = GUARD_TIMEOUT + 15
 
 _KIND_OF_GROUP = {"prompt_attack": "prompt_attack", "moderated_content": "harmful_content",
                   "pii": "personal_data", "unknown_links": "unknown_links"}
+
+# The same words as in static/js/components/trace/words.js.
+_LEVELS = {"l1_confident": "Confident", "l2_very_likely": "Very likely", "l3_likely": "Likely",
+           "l4_less_likely": "Less likely", "l5_unlikely": "Unlikely"}
 
 
 def read_config():
@@ -68,7 +72,7 @@ def scan(messages, config, tools=()):
     problem = setup_problem(config)
     if problem:
         return not_set_up(empty_result(ID, NAME), problem)
-    started = time.monotonic()
+    started = time.perf_counter()
     try:
         answer = screen(messages, config["api_key"], config["project_id"], url=config["url"],
                         tools=list(tools))
@@ -102,6 +106,14 @@ def _details(answer, detections, flagged):
     return details
 
 
+def _evidence(level):
+    """"Confident (l1)": the words of the run page, and the short name of the scale."""
+    if not level:
+        return "No level given"
+    words = _LEVELS.get(level)
+    return "%s (%s)" % (words, level[:2]) if words else "Level %s" % level
+
+
 def _checks(answer):
     """One check per detector, and one more for its look at the tool definitions. It can
     run on several messages: the hit counts, and the most confident level."""
@@ -116,7 +128,7 @@ def _checks(answer):
         make_check(
             name + (" in a tool definition" if in_tool else ""), kind_of_detector(name, in_tool),
             "detected" if detection.detected else "clear",
-            "Level %s" % detection.level if detection.level else "No level given",
+            _evidence(detection.level),
             level=detection.level)
         for (name, in_tool), detection in by_type.items()
     ]

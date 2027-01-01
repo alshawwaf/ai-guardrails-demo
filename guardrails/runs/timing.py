@@ -36,7 +36,7 @@ def step_times(start):
 
     steps has inbound, model, outbound, and for runs in which the model answered and at least
     one scan ran: scans (the scans of a run together) and run (all of it). scan_share is the
-    part of those runs that was scanning, in percent, or None without such a run.
+    median of scans as a part of the median of run, in percent, or None without such a run.
     """
     runs = _runs_since(start)
     both = runs.c.scans.isnot(None) & runs.c.model_ms.isnot(None)
@@ -49,14 +49,12 @@ def step_times(start):
     ).subquery()
     found = {row.step: _numbers(row) for row in db.session.execute(
         _percentiles(measured.c.ms, measured.c.step))}
-    scanned, total = db.session.execute(
-        db.select(db.func.sum(runs.c.scans), db.func.sum(runs.c.total_ms)).where(both)).one()
     nothing = {"runs": 0, "median_ms": None, "p95_ms": None}
-    return {
-        "steps": {step: found.get(step, nothing)
-                  for step in ("inbound", "model", "outbound", "scans", "run")},
-        "scan_share": round(100 * scanned / total, 1) if scanned is not None and total else None,
-    }
+    steps = {step: found.get(step, nothing)
+             for step in ("inbound", "model", "outbound", "scans", "run")}
+    # From the two numbers that stand next to it, so that a reader who divides them agrees.
+    scanned, total = steps["scans"]["median_ms"], steps["run"]["median_ms"]
+    return {"steps": steps, "scan_share": round(100 * scanned / total, 1) if total else None}
 
 
 def model_times(start):

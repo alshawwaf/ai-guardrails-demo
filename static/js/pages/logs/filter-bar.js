@@ -89,7 +89,10 @@ export function createFilterBar({ onChange }) {
       kind.set(kindChoices(values.kinds, query.kind.join()), query.kind.join(), "All");
       provider.set(valueChoices(values.providers, query.provider, providerLabel), query.provider, "All");
       model.set(valueChoices(values.models, query.model), query.model, "All");
-      detector.set(valueChoices(values.attack_vectors, query.attack_vector, (type) => detectorInfo(type).label), query.attack_vector, "All");
+      // A link can have another spelling of a name in the menu. Both find the same runs.
+      const nameOf = (type) => detectorInfo(type).label;
+      const wanted = query.attack_vector && (values.attack_vectors.find((type) => nameOf(type) === nameOf(query.attack_vector)) ?? query.attack_vector);
+      detector.set(valueChoices(values.attack_vectors, wanted, nameOf), wanted, "All");
       days.hidden = !hasDays;
       from.input.value = query.start_date;
       to.input.value = query.end_date;

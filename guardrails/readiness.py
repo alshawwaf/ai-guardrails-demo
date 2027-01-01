@@ -225,4 +225,4 @@ def _test_azure_safety():
     answer = azure_content_safety.scan([{"role": "user", "content": TEST_TEXT}], config)
     if answer.get("error"):
         return _result(False, answer["error"], "call_failed")
-    return _result(True, "Azure Content Safety answered both checks.")
+    return _result(True, "Azure AI Content Safety answered both checks.")

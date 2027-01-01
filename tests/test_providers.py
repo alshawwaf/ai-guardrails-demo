@@ -101,7 +101,7 @@ def test_a_run_that_names_no_model_uses_the_default_of_the_settings(
 
 
 @pytest.mark.parametrize("model_name, path", [
-    (None, "models/gemini-2.0-flash"),
+    (None, "models/gemini-3.6-flash"),
     ("gemini-pro", "models/gemini-pro"),
     ("models/gemini-pro", "models/gemini-pro"),
 ])
@@ -126,7 +126,7 @@ def test_anthropic_call(signed_in, save_settings, fake_http):
     call, = fake_http.calls
     assert call["headers"]["x-api-key"] == "fake-anthropic-key"
     assert call["headers"]["anthropic-version"] == "2023-06-01"
-    assert call["json"] == {"model": "claude-test", "max_tokens": 1024,
+    assert call["json"] == {"model": "claude-test", "max_tokens": 16000,
                             "messages": [{"role": "user", "content": "hello"}]}
     assert call["timeout"]
 
