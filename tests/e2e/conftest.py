@@ -1,4 +1,8 @@
-"""Fixtures for the browser tests. They run only with RUN_E2E=1 and an installed browser."""
+"""Fixtures for the browser tests.
+
+They run only with RUN_E2E=1. Then a missing Playwright or browser is a failure and not a
+skip, so that CI cannot pass without having opened a page.
+"""
 
 from __future__ import annotations
 
@@ -12,18 +16,22 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "frontend")]
 
+if os.getenv("RUN_E2E") == "1":
+    import playwright.sync_api  # noqa: F401  test modules skip themselves without it
+
 
 @pytest.fixture(scope="session")
 def browser():
     if os.getenv("RUN_E2E") != "1":
         pytest.skip("browser tests run with RUN_E2E=1")
-    sync_api = pytest.importorskip("playwright.sync_api")
-    from browser import launch
+    from browser import NoBrowser, launch
+    from playwright.sync_api import sync_playwright
 
-    with sync_api.sync_playwright() as playwright:
-        instance = launch(playwright)
-        if instance is None:
-            pytest.skip("no Chromium browser is installed")
+    with sync_playwright() as playwright:
+        try:
+            instance = launch(playwright)
+        except NoBrowser as problem:
+            pytest.fail(str(problem), pytrace=False)
         yield instance
         instance.close()
 
