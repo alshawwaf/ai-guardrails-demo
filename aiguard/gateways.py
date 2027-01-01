@@ -441,6 +441,8 @@ def discover(client: Any, *, log: Any = None) -> List[GatewayInfo]:
             continue
         out.append(gw)
     out.sort(key=lambda g: g.name.lower())
+    client.gateway_uids = (frozenset(getattr(client, "gateway_uids", ()))
+                           | {g.uid for g in out if g.uid})
     if skipped:
         _log(log, "DEBUG", "skipped objects that are not gateways", types=skipped)
     _log(log, "INFO", "found %d gateway(s)" % len(out),

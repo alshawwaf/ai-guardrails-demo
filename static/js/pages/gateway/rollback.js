@@ -96,6 +96,11 @@ export function openRollback(rollbackId) {
     return;
   }
 
+  if (point.blocked) {
+    openDialog({ title: `Roll back ${rollbackId}`, size: "sm", body: el("p", {}, point.blocked), actions: [el("button", { class: "btn", type: "button", "data-dialog-close": true }, "Close")] });
+    return;
+  }
+
   let choice = { install: true, agreed: false };
   const errors = el("div", {});
   const close = el("button", { class: "btn", type: "button", "data-dialog-close": true }, "Cancel");
@@ -131,18 +136,20 @@ function pointItem(point, disabled) {
       el("h3", {}, planName(point.template)), pill(state.label, { tone: state.tone }),
       el("p", { class: "small muted" }, el("span", { class: "mono" }, point.id), ` · ${[point.gateway, point.package, clockTime(point.created_at)].filter(Boolean).join(" · ")}`)),
     state.text && el("p", {}, state.text),
+    state.canRollBack && point.blocked && el("p", { class: "gw-point__blocked" }, point.blocked),
     state.canRollBack && el("div", { class: "gw-point__undo" }, el("p", { class: "small muted" }, "A rollback would do this:"), undoList(point.undo)),
-    state.canRollBack && el("div", {}, el("button", { class: "btn btn--danger", type: "button", disabled, onclick: () => openRollback(point.id) }, `Roll back ${point.id}`)));
+    state.canRollBack && !point.blocked && el("div", {}, el("button", { class: "btn btn--danger", type: "button", disabled, onclick: () => openRollback(point.id) }, `Roll back ${point.id}`)));
 }
 
 const pointList = (points, disabled) => el("ul", { class: "gw-points" }, points.map((point) => pointItem(point, disabled)));
 
 /** The rollback points of this management server, the newest first. Finished ones are folded away. */
-export function rollbackList(points, { disabled = false } = {}) {
+export function rollbackList(points, { disabled = false, hidden = 0 } = {}) {
   const newest = [...points].reverse();
   const open = newest.filter((point) => rollbackState(point).canRollBack);
   const finished = newest.filter((point) => !rollbackState(point).canRollBack);
   return el("div", { class: "stack" },
     open.length ? pointList(open, disabled) : el("p", {}, "Nothing is left to roll back."),
-    finished.length > 0 && el("details", { class: "gw-more" }, el("summary", {}, `Show ${plural(finished.length, "finished rollback point")}`), pointList(finished, disabled)));
+    finished.length > 0 && el("details", { class: "gw-more" }, el("summary", {}, `Show ${plural(finished.length, "finished rollback point")}`), pointList(finished, disabled),
+      hidden > 0 && el("p", { class: "small muted" }, `${plural(hidden, "older finished rollback point")} not shown.`)));
 }

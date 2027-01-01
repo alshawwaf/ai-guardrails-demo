@@ -9,7 +9,7 @@ from .. import gateways as _gateways
 from ..errors import AiguardError, MgmtApiError, PlanError
 from ..mgmt import failing_rule
 from ..steps import Step, rollback_action, web_form
-from .common import _outcome_unknown
+from .common import _outcome_unknown, _titles
 from .model import Plan, PlanStep
 
 _RUN_SCRIPT_PERMISSION = ("SmartConsole > Manage & Settings > Permissions & Administrators > "
@@ -48,11 +48,12 @@ def _after_discard_fix(fix: Iterable[str], again: str) -> List[str]:
 
 
 def _not_discarded(client: Any, changed: Iterable[PlanStep]) -> str:
-    """What is left on the server when the session ended before it could be discarded."""
+    """What may be left on the server when the session could not be discarded."""
     name = getattr(client, "_session_opts", {}).get("session_name") or "aiguard-demo"
-    return ("aiguard could not discard this session's unpublished changes (%s) because the "
-            "management session ended: SmartConsole > Manage & Settings > Sessions > View "
-            "Sessions: discard the session %s." % (", ".join(s.id for s in changed), name))
+    return ("aiguard could not discard the unpublished changes of this session (%s). They may "
+            "still be on the management server, unpublished, and lock these objects. "
+            "SmartConsole > Manage & Settings > Sessions > View Sessions: discard the session %s."
+            % (_titles(changed), name))
 
 
 _PART_LABEL = {"access": "Access Control", "threat_prevention": "Threat Prevention"}
@@ -155,48 +156,86 @@ def _not_ours_fix(err: AiguardError, plan: Plan, rid: Optional[str]) -> None:
                             action=rollback_action(rid)))
 
 
+def _never_ran(exc: AiguardError) -> bool:
+    """True when the management server refused the script or never got the request. A task that
+    ended as failed is not that: the script has several commands and may run on several cluster
+    members, so a part of it can have worked."""
+    return getattr(exc, "code", None) != "mgmt.task_failed" and not _outcome_unknown(exc)
+
+
 def _is_permission_error(exc: AiguardError) -> bool:
-    if isinstance(exc, MgmtApiError) and (exc.api_code == "generic_err_permission_denied"
-                                          or exc.code == "mgmt.permission_denied"):
+    """True when the management server refused the request itself for a missing right. The
+    output of a script that ran can say "permission denied" too, for another reason."""
+    if not isinstance(exc, MgmtApiError) or not _never_ran(exc):
+        return False
+    if exc.api_code == "generic_err_permission_denied" or exc.code == "mgmt.permission_denied":
         return True
-    text = " ".join(str(x or "") for x in (exc.what, exc.server_said, exc.why)).lower()
-    return "permission" in text or "not authorized" in text or "not allowed" in text
+    said = str(exc.server_said or "").lower()
+    return bool(exc.api_code) and any(
+        words in said for words in ("permission", "not authorized", "not allowed"))
 
 
-def _script_error(plan: Plan, step: PlanStep, exc: AiguardError, rid: Optional[str], *,
-                  installed: bool, undoing: bool = False, unknown: bool = False) -> PlanError:
-    perm = _is_permission_error(exc)
+def _script_what(step: PlanStep, *, undoing: bool, ran: bool, failed: bool, found: str) -> str:
+    """What a script that did not end well left on the gateway. ``found``: the setting as read
+    afterwards, in words, when it could be read."""
+    title = step.describe or step.id
     moderation = step.id.endswith("moderation")
+    if ran and found:
+        return ("The content moderation script failed. Content moderation is now %s" % found
+                if moderation else "%s failed. The setting is now %s" % (title, found))
     if undoing:
-        what = ("Content moderation is still on" if moderation
-                else "Could not undo: %s" % (step.describe or step.id))
-    elif unknown:
-        what = ("Content moderation may or may not be on (the script result is unknown)"
-                if moderation else "%s: result unknown" % (step.describe or step.id))
+        if not moderation:
+            return "Could not undo: %s" % title
+        return "Content moderation %s still on" % ("may be" if ran else "is")
+    if ran and failed:
+        return ("Content moderation may be on for ipv4 only, or on some cluster members only"
+                if moderation else "%s: the script failed and may have changed a part" % title)
+    if ran:
+        return ("Content moderation may or may not be on (the script result is unknown)"
+                if moderation else "%s: result unknown" % title)
+    return ("Content moderation was not turned on" if moderation
+            else "%s did not complete" % title)
+
+
+def _script_fix(step: PlanStep, exc: AiguardError, *, perm: bool, undoing: bool) -> List[str]:
+    if perm:
+        again = "Publish the profile, then run the rollback again" if undoing else Step(
+            "Publish the profile, then run aiguard apply with --moderation again",
+            web="Publish the profile, then build a new plan with content moderation on Configure "
+                "and approve it")
+        fix = [_RUN_SCRIPT_PERMISSION, again]
     else:
-        what = ("Content moderation was not turned on" if moderation
-                else "%s did not complete" % (step.describe or step.id))
+        fix = [f for f in exc.fix if f]
+    if step.manual_steps:
+        fix.append("Or do it by hand. %s" % step.manual_steps[0])
+        fix.extend(step.manual_steps[1:])
+    return fix
+
+
+def _script_error(plan: Optional[Plan], step: PlanStep, exc: AiguardError, rid: Optional[str], *,
+                  installed: bool, undoing: bool = False, found: str = "") -> PlanError:
+    perm = _is_permission_error(exc)
+    ran = not _never_ran(exc)
+    failed = getattr(exc, "code", None) == "mgmt.task_failed"
+    what = _script_what(step, undoing=undoing, ran=ran, failed=failed, found=found)
     if perm:
         why = ("The administrator's permission profile does not allow running scripts on gateways "
                "(Run One Time Script), so the management server refused run-script.")
-        fix = [_RUN_SCRIPT_PERMISSION, "Publish, then run this step again"]
     else:
         why = "The gateway script did not finish. " + (exc.why or "")
-        fix = [f for f in exc.fix if f]
-    if step.manual_steps:
-        fix.append("Or do it by hand:")
-        fix.extend(step.manual_steps)
-    if undoing:
+    fix = _script_fix(step, exc, perm=perm, undoing=undoing)
+    if undoing or plan is None:
         state = "The other undo steps ran; only this gateway setting is left."
-    elif unknown:
-        state = ("Everything else was applied%s. The gateway script was sent but its result is "
-                 "unknown; the rollback point includes turning it off again."
-                 % (" and installed on %s" % plan.gateway if installed else ""))
-        if rid:
-            state += " Undo everything: aiguard rollback %s" % rid
     else:
-        state = ("Everything else was applied%s; only this gateway setting is missing."
-                 % (" and installed on %s" % plan.gateway if installed else ""))
+        applied = "Everything else was applied%s" % (
+            " and installed on %s" % plan.gateway if installed else "")
+        if not ran:
+            state = applied + "; only this gateway setting is missing."
+        elif failed:
+            state = applied + ". The rollback point includes setting this back."
+        else:
+            state = applied + (". The gateway script was sent but its result is unknown; the "
+                               "rollback point includes turning it off again.")
         if rid:
             state += " Undo everything: aiguard rollback %s" % rid
     return PlanError(what.strip(), code="plan.script_permission" if perm else "plan.script_failed",

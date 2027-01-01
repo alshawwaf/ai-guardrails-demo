@@ -33,13 +33,14 @@ from __future__ import annotations
 import contextlib
 import copy
 import datetime as _dt
+import errno
 import json
 import os
 import secrets
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Union
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple, Union
 
 try:  # POSIX
     import fcntl as _fcntl
@@ -54,7 +55,9 @@ from . import paths as _paths
 from . import redact as _redact
 
 __all__ = ["State", "check_secret_free", "STATE_VERSION", "DONE_STATUSES", "PARTIAL_STATUS",
-           "moderation_in_place", "demo_policy_state", "DEMO_TEMPLATE"]
+           "moderation_in_place", "demo_policy_state", "DEMO_TEMPLATE", "UNSETTLED_STATUSES",
+           "FINISHED_POINTS_SHOWN",
+           "same_server", "same_domain", "made_here", "shown_status", "open_and_recent"]
 
 STATE_VERSION = 1
 
@@ -63,6 +66,11 @@ DONE_STATUSES = ("rolled-back", "discarded")
 #: A rollback that could not finish: ``objects`` holds what is left to undo, and
 #: ``install_pending`` says that the gateway may still enforce the demo policy.
 PARTIAL_STATUS = "rollback-partial"
+#: The publish has not ended, or nobody wrote down how it ended. ``recorded``: not sent yet;
+#: ``publishing``: sent; ``publish-unknown``: the connection or the process ended meanwhile.
+UNSETTLED_STATUSES = ("recorded", "publishing", "publish-unknown")
+#: So many finished rollback points are listed; open ones are always listed.
+FINISHED_POINTS_SHOWN = 10
 #: The template of the demo policy (the other one only turns HTTPS Inspection on).
 DEMO_TEMPLATE = "ai-agent-security"
 
@@ -73,7 +81,8 @@ _DAMAGED_SUFFIX = ".corrupt-"
 _NAME_FIELDS = frozenset((
     "action", "command", "domain", "gateway", "https_layer", "id", "install-on", "kind", "layer",
     "name", "package", "plan_id", "policy-package", "profile_name", "protected-scope",
-    "rule_name", "server", "status", "step", "targets", "template", "threat_layer", "uid", "user"))
+    "publish_task", "rule_name", "server", "status", "step", "targets", "template",
+    "threat_layer", "uid", "user"))
 
 
 class _PathLock(object):
@@ -140,6 +149,37 @@ class _PathLock(object):
                 if self._depth == 0:
                     self._release_file()
 
+
+def _replace(source: Path, target: Path) -> None:
+    """``os.replace``, again for up to a second while Windows refuses it because another
+    program (a virus scanner, a backup) has the file open."""
+    for _attempt in range(20):
+        try:
+            os.replace(str(source), str(target))
+            return
+        except PermissionError:
+            time.sleep(0.05)
+    os.replace(str(source), str(target))
+
+
+def _try_lock(path: Path) -> Optional[int]:
+    """Lock a file for as long as this process keeps it open: its descriptor, or None when
+    another process has the lock. The system frees the lock when the process ends."""
+    fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if _fcntl is not None:
+            _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+        elif _msvcrt is not None:  # pragma: no cover - Windows
+            _msvcrt.locking(fd, _msvcrt.LK_NBLCK, 1)
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+            os.close(fd)
+            return None
+        # A file system without locks: other processes are not seen, this one still is.
+    return fd
+
+
+_HELD: Dict[Tuple[str, str], int] = {}     # (state file, rollback point) -> descriptor
 
 _PATH_LOCKS: Dict[str, _PathLock] = {}
 _PATH_LOCKS_GUARD = threading.Lock()
@@ -216,6 +256,41 @@ def moderation_in_place(point: dict) -> bool:
         or any((o or {}).get("step") == "moderation" for o in point.get("objects") or []))
 
 
+def same_server(point: dict, server: Any, gateway_uids: Iterable[str] = ()) -> bool:
+    """Was this point made on the management server at ``server``? The address can differ (a
+    name one day, an IP address the next), so the uid of the point's gateway counts too:
+    ``gateway_uids`` are the gateways the present connection has seen."""
+    return (str(point.get("server") or "").lower() == str(server or "").lower()
+            or (bool(point.get("gateway_uid")) and point["gateway_uid"] in gateway_uids))
+
+
+def same_domain(point: dict, domain: Optional[str]) -> bool:
+    """True also for a point without a domain."""
+    return (point.get("domain") or "").lower() in ("", (domain or "").lower())
+
+
+def made_here(point: dict, client: Any) -> bool:
+    """Was this point made on the server and in the domain ``client`` is connected to?"""
+    return (same_server(point, client.server, getattr(client, "gateway_uids", ()))
+            and same_domain(point, getattr(client, "domain", None)))
+
+
+def shown_status(rec: dict, in_use: bool) -> str:
+    """The status to show. The run that publishes writes how it ended; when it is gone and did
+    not, the changes may be published."""
+    status = str(rec.get("status") or "")
+    return "publish-unknown" if status in UNSETTLED_STATUSES and not in_use else status
+
+
+def open_and_recent(points: Iterable[dict], finished: int) -> Tuple[List[dict], int]:
+    """Every point that still has something to undo and the newest ``finished`` of the others,
+    in their order; and how many were left out."""
+    points = list(points)
+    done = [p for p in points if p.get("status") in DONE_STATUSES]
+    hidden = done[:max(0, len(done) - finished)]
+    return [p for p in points if not any(p is h for h in hidden)], len(hidden)
+
+
 def _may_be_installed(rec: dict) -> bool:
     """An installation was started, and the gateway has a part of it or did not say how it ended."""
     return any(part != "not installed" for part in (rec.get("install_status") or {}).values())
@@ -253,8 +328,14 @@ def demo_policy_state(points: Iterable[dict]) -> Dict[str, Any]:
 
 
 def _only_install_left(rec: dict) -> bool:
-    return (rec.get("status") == PARTIAL_STATUS and not rec.get("objects")
-            and bool(rec.get("install_pending")))
+    return not rec.get("objects") and (
+        (rec.get("status") == PARTIAL_STATUS and bool(rec.get("install_pending")))
+        or rec.get("status") == "rollback-published")      # its own installation failed
+
+
+def _published_before(rec: dict, started: Optional[str]) -> bool:
+    at = rec.get("published_at")
+    return rec.get("status") == "published" and (not at or not started or str(at) <= started)
 
 
 def _finished() -> Dict[str, Any]:
@@ -263,7 +344,7 @@ def _finished() -> Dict[str, Any]:
             "rollback_installed": True, "install_pending": False}
 
 
-def _older_than(rec: dict, limit: _dt.datetime) -> bool:
+def older_than(rec: dict, limit: _dt.datetime) -> bool:
     """False when the record has no date in this module's own format (see :func:`_now`)."""
     text = str(rec.get("updated_at") or rec.get("created_at") or "")
     try:
@@ -344,7 +425,7 @@ class State:
                 f.write("\n")
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(str(tmp), str(self.path))
+            _replace(tmp, self.path)
         except BaseException:
             try:
                 os.unlink(str(tmp))
@@ -380,8 +461,9 @@ class State:
 
     # ------------------------------------------------------------------ rollbacks
 
-    def add_rollback(self, point: dict) -> str:
-        """Store a rollback point; returns its short id (6 hex characters).
+    def add_rollback(self, point: dict, *, used_by: Optional[Dict[str, str]] = None) -> str:
+        """Store a rollback point; returns its short id (6 hex characters). ``used_by``: the
+        run that adds it goes on working on it (see :meth:`hold`).
 
         ``id`` is assigned here; ``created_at`` (UTC ISO) and ``status``
         (``"recorded"``) are added when missing.
@@ -400,7 +482,68 @@ class State:
             record.setdefault("status", "recorded")
             data["rollbacks"].append(record)
             self._save(data, record)
+            if used_by is not None:
+                self.hold(rid, used_by)
             return rid
+
+    # While an apply or a rollback works on a point, no other one may start on it: a rollback
+    # during the publish finds nothing to delete yet, and calls that success.
+
+    def _hold_path(self, rid: str) -> Path:
+        return self.path.with_name("%s.%s.lock" % (self.path.name, rid))
+
+    def hold(self, rid: str, used_by: Dict[str, str]) -> bool:
+        """Mark a point as in use (``used_by``: ``{"doing": "apply" | "rollback", "by": text}``)
+        until :meth:`release` or the end of this process. False when another run has it."""
+        key = (str(self._path_lock.path), rid)
+        with self._path_lock.write():
+            fd = None if key in _HELD else _try_lock(self._hold_path(rid))
+            if fd is None:
+                return False
+            _HELD[key] = fd
+            with contextlib.suppress(OSError, ValueError):
+                self._set_user(rid, dict(used_by, since=_now()))    # a note: the lock decides
+            return True
+
+    def release(self, rid: str) -> None:
+        """The run that held the point has ended."""
+        with self._path_lock.write():
+            fd = _HELD.pop((str(self._path_lock.path), rid), None)
+            if fd is None:
+                return
+            os.close(fd)        # this also frees the lock
+            with contextlib.suppress(OSError):
+                self._hold_path(rid).unlink()
+            with contextlib.suppress(OSError, ValueError):
+                self._set_user(rid, None)
+
+    def _set_user(self, rid: str, user: Optional[Dict[str, str]]) -> None:
+        data = self._load()
+        for rec in data["rollbacks"]:
+            if rec.get("id") == rid:
+                rec.pop("in_use", None)
+                if user:
+                    rec["in_use"] = _normalize(user)
+                self._save(data, user or {})
+
+    def user_of(self, point: dict) -> Optional[Dict[str, str]]:
+        """Who works on this point right now (``{"doing", "by", "since"}``), or None."""
+        rid, user = str(point.get("id") or ""), point.get("in_use")
+        if not rid or not user:
+            return None
+        with self._path_lock.write():
+            if (str(self._path_lock.path), rid) in _HELD:
+                return dict(user)
+            path = self._hold_path(rid)
+            if not path.exists():
+                return None
+            fd = _try_lock(path)
+            if fd is None:
+                return dict(user)
+            os.close(fd)        # left behind by a process that was killed
+            with contextlib.suppress(OSError):
+                path.unlink()
+            return None
 
     def get_rollback(self, rid: Any) -> Optional[dict]:
         """The rollback point with this id (a copy) or ``None``."""
@@ -420,7 +563,8 @@ class State:
 
     def latest_rollback(self, server: Optional[str] = None, *,
                         include_done: bool = False,
-                        domain: Optional[str] = None, install: bool = True) -> Optional[dict]:
+                        domain: Optional[str] = None, install: bool = True,
+                        gateway_uids: Iterable[str] = ()) -> Optional[dict]:
         """Newest rollback point (for ``server`` and, when given, ``domain``). Points with
         nothing left to undo (status ``"rolled-back"`` or ``"discarded"``) are skipped
         unless ``include_done``. With ``install`` False, points that only wait for a policy
@@ -432,10 +576,9 @@ class State:
         if not include_done:
             points.sort(key=lambda p: p.get("status") == PARTIAL_STATUS)
         for rec in points:
-            if server is not None and rec.get("server") != server:
+            if server is not None and not same_server(rec, server, gateway_uids):
                 continue
-            if domain is not None and (rec.get("domain") or "").lower() not in (
-                    "", str(domain).lower()):
+            if domain is not None and not same_domain(rec, domain):
                 continue
             if not include_done and (rec.get("status") in DONE_STATUSES
                                      or (not install and _only_install_left(rec))):
@@ -461,9 +604,9 @@ class State:
                     return copy.deepcopy(rec)
         return None
 
-    def mark_rollback_if(self, rid: Any, current_status: str, **kw: Any) -> Optional[dict]:
-        """:meth:`mark_rollback`, but only while the point's status is still
-        ``current_status`` (checked and written under one lock, so a status another thread
+    def mark_rollback_if(self, rid: Any, current: Tuple[str, ...], **kw: Any) -> Optional[dict]:
+        """:meth:`mark_rollback`, but only while the point's status is still one of
+        ``current`` (checked and written under one lock, so a status another thread
         or process just recorded is never overwritten). Returns the updated copy, or
         ``None`` when nothing was written."""
         key = str(rid or "").strip().lower()
@@ -474,7 +617,7 @@ class State:
             for rec in data["rollbacks"]:
                 if str(rec.get("id", "")).lower() != key:
                     continue
-                if rec.get("status") != current_status:
+                if rec.get("status") not in current:
                     return None
                 for k, v in kw.items():
                     if k != "id":
@@ -485,36 +628,46 @@ class State:
         return None
 
     def settle_installs(self, *, server: str, domain: Optional[str], gateway: str, package: str,
-                        access: bool, threat_prevention: bool) -> List[str]:
-        """A policy was just installed: finish the rollback points that only waited for that
-        (same gateway and package, and at least the same policy types). Returns their ids."""
+                        access: bool, threat_prevention: bool, started: Optional[str] = None,
+                        gateway_uid: Optional[str] = None) -> List[str]:
+        """A policy was just installed: finish the rollbacks that only waited for that, and mark
+        the points that were published but not installed (same gateway and package, and at least
+        the same policy types). An installation takes everything that was published when it
+        ``started``. Returns their ids."""
         done: List[str] = []
+        installed = {"status": "installed", "installed_at": _now()}
         with self._path_lock.write():
             data = self._load()
             for rec in data["rollbacks"]:
                 wants = rec.get("install") or {}
-                if (_only_install_left(rec) and rec.get("server") == server
-                        and (rec.get("domain") or "").lower() == (domain or "").lower()
+                if not (same_server(rec, server, (gateway_uid,)) and same_domain(rec, domain)
                         and rec.get("gateway") == gateway and rec.get("package") == package
                         and (access or not wants.get("access", False))
                         and (threat_prevention or not wants.get("threat_prevention", True))):
+                    continue
+                if _only_install_left(rec):
                     rec.update(_finished())
-                    done.append(str(rec.get("id")))
+                elif _published_before(rec, started):
+                    rec.update(installed)
+                    rec.pop("install_error", None)
+                    rec.pop("install_status", None)
+                else:
+                    continue
+                done.append(str(rec.get("id")))
             if done:
-                self._save(data, _finished())
+                self._save(data, dict(_finished(), **installed))
         return done
 
-    def moderation_turned_off(self, *, server: str, domain: Optional[str],
-                              gateway: str) -> List[str]:
+    def moderation_turned_off(self, *, server: str, domain: Optional[str], gateway: str,
+                              gateway_uid: Optional[str] = None) -> List[str]:
         """A rollback just turned content moderation off: points that only found it on already
         must not go on saying that it is on. Returns their ids."""
         changed: List[str] = []
         with self._path_lock.write():
             data = self._load()
             for rec in data["rollbacks"]:
-                if (rec.get("moderation_on") and rec.get("server") == server
-                        and (rec.get("domain") or "").lower() == (domain or "").lower()
-                        and rec.get("gateway") == gateway):
+                if (rec.get("moderation_on") and same_server(rec, server, (gateway_uid,))
+                        and same_domain(rec, domain) and rec.get("gateway") == gateway):
                     rec["moderation_on"] = False
                     changed.append(str(rec.get("id")))
             if changed:
@@ -536,7 +689,7 @@ class State:
                         if r.get("status") == "discarded"
                         or (r.get("status") == "rolled-back" and r.get("rollback_installed") is True)]
             old = {str(r.get("id")) for r in finished[:max(0, len(finished) - keep)]
-                   if _older_than(r, limit)}
+                   if older_than(r, limit)}
             if old:
                 data["rollbacks"] = [r for r in data["rollbacks"] if str(r.get("id")) not in old]
                 self._save(data, {})

@@ -143,5 +143,21 @@ def _outcome_unknown(exc: BaseException) -> bool:
     return submitted
 
 
+def _may_have_changed(step: Any, exc: BaseException) -> bool:
+    """True when the command of ``step`` may have been carried out although it did not succeed:
+    no answer came, or its task ended half way."""
+    return step is not None and (_outcome_unknown(exc)
+                                 or getattr(exc, "code", None) == "mgmt.task_failed")
+
+
+def _count(n: int, noun: str) -> str:
+    return "%d %s%s" % (n, noun, "" if n == 1 else "s")
+
+
+def _titles(steps: Any) -> str:
+    """The steps in words, for a sentence."""
+    return "; ".join(str(s.describe or s.id).split(". ")[0] for s in steps)
+
+
 def _state_or_default(state: Any, home: Any = None) -> Any:
     return state if state is not None else State(_paths.state_path(home))

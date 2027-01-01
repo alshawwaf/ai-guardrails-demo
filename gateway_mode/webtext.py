@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Pattern, Sequence, Tuple
 
 from aiguard.steps import Step, web_form
 
-__all__ = ["web_text", "web_fix", "web_actions", "webify", "action_id", "check_action",
+__all__ = ["web_text", "web_fix", "web_actions", "webify", "person_text", "action_id", "check_action",
            "TEXT_KEYS"]
 
 # Keys whose string (or list of strings) values are rewritten wherever they appear.
@@ -71,6 +71,13 @@ def web_fix(items: Any) -> Any:
     if not isinstance(items, list):
         return web_text(items)
     return [x.web if isinstance(x, Step) else web_text(x) for x in items if web_form(x) != ""]
+
+
+def person_text(who: Dict[str, Any]) -> str:
+    """Who works in this console, for someone else who meets their change. ``approver`` is the
+    name typed on the approval page."""
+    name = who.get("approver")
+    return "%s in the web console" % name if name else "the web console"
 
 
 # --------------------------------------------------------------------------- actions

@@ -9,16 +9,17 @@ from typing import Any, Callable, Dict, List, Optional
 from .. import redact as _redact
 from ..errors import AiguardError, ApprovalError, PlanError
 from ..steps import Step, rollback_action, with_fixes
-from .common import _emit, _log_err, _log_of, _now, _outcome_unknown, _short, _state_or_default
+from .common import (_count, _emit, _log_err, _log_of, _may_have_changed, _now, _outcome_unknown,
+                     _short, _state_or_default, _titles)
 from .execute import (_apply_change, _apply_install, _apply_script, _manual_if_denied, _mark,
                       _settle_installs, _skip_rest)
-from .failures import (_after_discard_fix, _install_outcome, _is_permission_error, _not_discarded,
+from .failures import (_after_discard_fix, _install_outcome, _never_ran, _not_discarded,
                        _not_ours_fix, _read_only_fix, _same_ip_warning, _script_error)
 from .model import ApplyResult, Plan, PlanStep, ProgressCb, compute_plan_id
-from .scripts import _CONFP_SET_RE, _read_settings, _set_script_undo, _switches_text
+from .scripts import _read_settings, _script_values, _set_script_undo, _switches_text
 
 
-def _undo_entry(plan: Plan, step: PlanStep) -> Optional[dict]:
+def _undo_entry(step: PlanStep) -> Optional[dict]:
     if not step.rollback:
         return None
     payload = step.payload if step.payload else step.display_payload
@@ -52,6 +53,7 @@ def _point(plan: Plan, objects: List[dict]) -> dict:
         "kind": "plan", "template": plan.template, "plan_id": plan.plan_id,
         "summary": "%s on %s" % (plan.title or plan.template, plan.gateway),
         "server": plan.server, "domain": plan.domain, "gateway": plan.gateway,
+        "gateway_uid": plan.gateway_uid,
         "package": plan.package, "threat_layer": plan.threat_layer, "https_layer": plan.https_layer,
         "install": {"access": bool(plan.install_access),
                     "threat_prevention": bool(plan.install_threat_prevention)},
@@ -75,14 +77,14 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
                secrets: Optional[Dict[str, str]] = None, progress_cb: Optional[ProgressCb] = None,
                log: Any = None, state: Any = None,
                on_rollback_point: Optional[Callable[[str], None]] = None,
-               should_stop: Optional[Callable[[], bool]] = None) -> ApplyResult:
+               should_stop: Optional[Callable[[], bool]] = None, used_by: str = "") -> ApplyResult:
     """Apply an approved plan. ``approved_plan_id`` must equal ``plan.plan_id`` (and the
     plan must not have changed since its id was computed), else :class:`ApprovalError`.
 
     Order: object changes -> rollback point saved -> publish -> install -> scripts.
     ``progress_cb(step_id, status, pct, message)``; status is ``running`` / ``done`` /
     ``failed`` / ``skipped`` / ``manual``. Failures are returned in ``ApplyResult.error``
-    (never raised), except approval problems. A gateway script that did not run (no
+    (never raised), except approval problems. A gateway script that did not end well (no
     permission, failed, result unknown) after a successful install leaves ``ok`` True and
     is reported in ``ApplyResult.notices`` (five-field dicts) and ``warnings``.
 
@@ -90,11 +92,29 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
     publish), so a caller can mark it when the run is cut short. ``should_stop()`` is
     asked before every change and before publish: True stops the run there (the session
     is discarded, nothing is published; ``plan.stopped``), e.g. because the session was
-    discarded from another thread at shutdown.
+    discarded from another thread at shutdown. ``used_by`` says in words who runs this; a
+    rollback of the same point is refused with it until this run has ended.
     """
     log = _log_of(client, log)
-    state = _state_or_default(state)
+    _check_approval(plan, approved_plan_id, log)
+    for value in list((getattr(plan, "_secrets", None) or {}).values()) + list((secrets or {}).values()):
+        if value:
+            _redact.register_secret(value)
+    for s in plan.steps:
+        s.status, s.ms, s.result_uid = "pending", 0, None
+        s.message = s.message if s.action == "none" else ""
+    log.info("plan", "applying plan %s" % plan.plan_id, gateway=plan.gateway, package=plan.package,
+             steps=["%s:%s" % (s.id, s.action) for s in plan.steps])
+    run = _ApplyRun(client, plan, progress_cb, log, _state_or_default(state), on_rollback_point,
+                    should_stop, used_by)
+    return run.run()
+
+
+def _check_approval(plan: Plan, approved_plan_id: str, log: Any) -> None:
+    """Raise when the approval is not for exactly this plan, or the plan already ran."""
     approved = str(approved_plan_id or "").strip().lower()
+    actual = compute_plan_id(plan)
+    err: Optional[AiguardError] = None
     if approved != plan.plan_id:
         err = ApprovalError(
             "The approved plan id does not match this plan",
@@ -102,57 +122,89 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
             fix=["Review the plan again and approve plan %s" % plan.plan_id],
             state="Nothing was changed.",
             details={"plan_id": plan.plan_id, "approved": approved})
-        _log_err(log, err)
-        raise err
-    actual = compute_plan_id(plan)
-    if actual != plan.plan_id:
+    elif actual != plan.plan_id:
         err = ApprovalError(
             "The plan changed after it was approved",
             why="Its content no longer matches plan %s." % plan.plan_id,
             fix=["Build the plan again, review it and approve the new plan id"],
             state="Nothing was changed.", details={"plan_id": plan.plan_id, "now": actual})
-        _log_err(log, err)
-        raise err
-    if getattr(plan, "_published", False):
+    elif plan.published:
         err = PlanError("Plan %s was already applied" % plan.plan_id, code="plan.already_applied",
                         fix=["Build a new plan (it will update the existing objects) and approve it"],
                         state="Nothing was changed by this attempt.")
+    if err is not None:
         _log_err(log, err)
         raise err
 
-    for value in list((getattr(plan, "_secrets", None) or {}).values()) + \
-            [v for v in (secrets or {}).values() if v]:
-        _redact.register_secret(value)
-    for s in plan.steps:
-        s.status, s.message, s.ms, s.result_uid = "pending", (s.message if s.action == "none" else ""), 0, None
 
-    result = ApplyResult(ok=False, plan_id=plan.plan_id, rollback_id=None, steps=plan.steps,
-                         error=None, published=False, installed=False)
-    log.info("plan", "applying plan %s" % plan.plan_id, gateway=plan.gateway, package=plan.package,
-             steps=["%s:%s" % (s.id, s.action) for s in plan.steps])
+class _ApplyRun(object):
+    """One run of an approved plan. Each phase is a method, in the order of :meth:`run`."""
 
-    if getattr(client, "read_only", False):
-        err = PlanError("This session is read-only", code="plan.read_only",
-                        why="The plan can be reviewed in a read-only session, but not applied.",
-                        fix=_read_only_fix(client), state="Nothing was changed.")
-        _log_err(log, err)
-        result.error = err
-        result.message = err.state or ""
-        return result
+    def __init__(self, client: Any, plan: Plan, cb: Optional[ProgressCb], log: Any, state: Any,
+                 on_rollback_point: Optional[Callable[[str], None]],
+                 should_stop: Optional[Callable[[], bool]], used_by: str) -> None:
+        self.client, self.plan, self.cb, self.log, self.state = client, plan, cb, log, state
+        self.on_rollback_point, self.should_stop = on_rollback_point, should_stop
+        self.used_by = {"doing": "apply", "by": used_by}
+        self.result = ApplyResult(ok=False, plan_id=plan.plan_id, rollback_id=None, steps=plan.steps,
+                                  error=None, published=False, installed=False)
+        self.publish_step = next((s for s in plan.steps if s.kind == "publish"), None)
+        self.install_step = next((s for s in plan.steps if s.kind == "install"), None)
+        self.rid: Optional[str] = None          # the rollback point
+        self.held: Optional[str] = None         # the same, also after it was given up
+        self.objects: List[dict] = []           # how to undo what was done so far
+        self.changed: List[PlanStep] = []
+        self.current: Optional[PlanStep] = None
 
-    pre = [s for s in plan.steps if s.kind in ("add", "set", "manual")]
-    publish_step = plan.step("publish") or next((s for s in plan.steps if s.kind == "publish"), None)
-    install_step = next((s for s in plan.steps if s.kind == "install"), None)
-    scripts = [s for s in plan.steps if s.kind == "script"]
-
-    rid: Optional[str] = None
-    objects: List[dict] = []
-    changed: List[PlanStep] = []
-    current: Optional[PlanStep] = None
-
-    def stop_here(before: str) -> None:
+    def run(self) -> ApplyResult:
+        if getattr(self.client, "read_only", False):
+            return self._fail(PlanError(
+                "This session is read-only", code="plan.read_only",
+                why="The plan can be reviewed in a read-only session, but not applied.",
+                fix=_read_only_fix(self.client), state="Nothing was changed."))
         try:
-            stop = bool(should_stop()) if should_stop is not None else False
+            try:
+                self._make_changes()
+                self._save_point()
+                self._publish()
+            except BaseException as exc:  # noqa: BLE001 - discard on any failure before publish
+                return self._not_published(exc)
+            self._mark_published()
+            if self.install_step is not None:
+                err = self._install(self.install_step)
+                if err is not None:
+                    return self._fail(err, "Not run: install failed")
+            for step in self.plan.steps:
+                if step.kind == "script":
+                    self._run_script(step)
+            return self._finish()
+        finally:
+            if self.held:
+                self.state.release(self.held)
+
+    # ------------------------------------------------------------------ helpers
+
+    def _emit(self, step: PlanStep, status: str, pct: Optional[int], message: str) -> None:
+        _emit(self.cb, self.log, step.id, status, pct, message)
+
+    def _mark(self, **fields: Any) -> None:
+        if self.rid:
+            _mark(self.state, self.log, self.rid, **fields)
+
+    def _undo_hint(self) -> str:
+        return " Undo: aiguard rollback %s" % self.rid if self.rid else ""
+
+    def _fail(self, err: AiguardError, skipped: str = "") -> ApplyResult:
+        if skipped:
+            _skip_rest(self.plan.steps, self.cb, self.log, skipped)
+        _log_err(self.log, err)
+        self.result.error = err
+        self.result.message = err.state or ""
+        return self.result
+
+    def _stop_here(self, before: str) -> None:
+        try:
+            stop = bool(self.should_stop()) if self.should_stop is not None else False
         except Exception:  # noqa: BLE001 - a broken probe does not stop an approved run
             stop = False
         if stop:
@@ -162,75 +214,96 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
                     "applied (for example, the web console was shutting down).",
                 fix=["Build the plan again, review it and approve it"])
 
-    try:
-        for step in pre:
-            current = None
-            stop_here(step.command or step.id)
-            current = step
-            _apply_change(client, step, progress_cb, log)
+    # ------------------------------------------------------------------ until the publish
+
+    def _make_changes(self) -> None:
+        for step in self.plan.steps:
+            if step.kind not in ("add", "set", "manual"):
+                continue
+            self._stop_here(step.command or step.id)
+            self.current = step
+            _apply_change(self.client, step, self.cb, self.log)
+            self.current = None
             if step.status == "done":
-                changed.append(step)
-        current = None
-        for step in pre:
-            if _wants_undo(step):
-                entry = _undo_entry(plan, step)
-                if entry:
-                    objects.append(entry)
-        if objects:
-            try:
-                rid = state.add_rollback(_point(plan, objects))
-            except (ValueError, TypeError, OSError) as exc:
-                raise PlanError("Could not save the rollback point", code="plan.state",
-                                why="aiguard saves how to undo the change before publishing it, "
-                                    "and saving failed: %s" % exc,
-                                fix=[Step("Check that the aiguard home folder is writable (%s)"
-                                          % getattr(state, "path", "state.json"),
-                                          web="Check that the AI Guard home folder is writable "
-                                              "(%s)" % getattr(state, "path", "state.json")),
-                                     "Then apply the plan again"]) from None
-            result.rollback_id = rid
-            log.info("plan", "rollback point %s saved" % rid, objects=len(objects))
-            _notify_point(on_rollback_point, rid, log)
-        if publish_step is not None:
-            if changed:
-                stop_here("publish")
-            current = publish_step
-            if changed:
-                _emit(progress_cb, log, publish_step.id, "running", 0, "Publishing")
-                t0 = time.monotonic()
-                publish_step.status = "running"
-                pub = client.publish(progress_cb=lambda pct, st, msg: _emit(
-                    progress_cb, log, publish_step.id, "running", pct, msg or st))
-                publish_step.ms = int((time.monotonic() - t0) * 1000)
-                publish_step.status = "done"
-                publish_step.message = "Published %d change%s" % (len(changed), "" if len(changed) == 1 else "s")
-                pub_warnings = pub.get("warnings") if isinstance(pub, dict) else None
-                for w in pub_warnings or []:
-                    result.warnings.append("Publish warning: %s" % w)
-                plan._published = True  # type: ignore[attr-defined]
-                result.published = True
-            else:
-                publish_step.status = "skipped"
-                publish_step.message = "Nothing to publish"
-            _emit(progress_cb, log, publish_step.id, publish_step.status, 100, publish_step.message)
-            current = None
-    except BaseException as exc:  # noqa: BLE001 - discard on any failure before publish
+                self.changed.append(step)
+
+    def _save_point(self) -> None:
+        for step in self.plan.steps:
+            entry = _undo_entry(step) if step.kind != "script" and _wants_undo(step) else None
+            if entry:
+                self.objects.append(entry)
+        if not self.objects:
+            return
+        try:
+            self._add_point()
+        except (ValueError, TypeError, OSError) as exc:
+            path = getattr(self.state, "path", "state.json")
+            raise PlanError("Could not save the rollback point", code="plan.state",
+                            why="aiguard saves how to undo the change before publishing it, "
+                                "and saving failed: %s" % exc,
+                            fix=[Step("Check that the aiguard home folder is writable (%s)" % path,
+                                      web="Check that the AI Guard home folder is writable (%s)"
+                                          % path),
+                                 "Then apply the plan again"]) from None
+        self.log.info("plan", "rollback point %s saved" % self.rid, objects=len(self.objects))
+
+    def _add_point(self) -> None:
+        self.rid = self.held = self.state.add_rollback(_point(self.plan, self.objects),
+                                                       used_by=self.used_by)
+        self.result.rollback_id = self.rid
+        _notify_point(self.on_rollback_point, self.rid, self.log)
+
+    def _publish(self) -> None:
+        step = self.publish_step
+        if step is None:
+            return
+        if self.changed:
+            self._stop_here("publish")
+            self.current = step
+            self._emit(step, "running", 0, "Publishing")
+            # From here on nobody can say that nothing was published, whatever ends this run.
+            self._mark(status="publishing")
+            t0 = time.monotonic()
+            step.status = "running"
+            pub = self.client.publish(
+                progress_cb=lambda pct, st, msg: self._emit(step, "running", pct, msg or st),
+                on_submit=lambda task_id: self._mark(publish_task=task_id))
+            step.ms = int((time.monotonic() - t0) * 1000)
+            step.status = "done"
+            step.message = "Published %s" % _count(len(self.changed), "change")
+            for w in (pub.get("warnings") if isinstance(pub, dict) else None) or []:
+                self.result.warnings.append("Publish warning: %s" % w)
+            self.plan._published = True  # type: ignore[attr-defined]
+            self.result.published = True
+        else:
+            step.status = "skipped"
+            step.message = "Nothing to publish"
+        self._emit(step, step.status, 100, step.message)
+        self.current = None
+
+    def _not_published(self, exc: BaseException) -> ApplyResult:
+        """Something failed before the publish had ended: discard, and say what is left."""
         # A publish the server accepted but whose task did not end as failed (lost connection,
         # timeout, an error while polling) may still complete on the server: keep the rollback
         # point usable instead of calling it discarded.
-        uncertain = current is publish_step and publish_step is not None and _outcome_unknown(exc)
-        discarded = client.discard() is not False
-        if rid and not uncertain:
-            _mark(state, log, rid, status="discarded", note="Publish did not complete; the "
-                  "session was discarded")
-            result.rollback_id = None
-        elif rid:
-            _mark(state, log, rid, status="publish-unknown",
-                  note="Publish result unknown (connection, timeout or task polling error)")
+        publishing = self.current is not None and self.current is self.publish_step
+        uncertain = publishing and _outcome_unknown(exc)
+        maybe = list(self.changed)
+        if not publishing and _may_have_changed(self.current, exc):
+            maybe.append(self.current)      # type: ignore[arg-type]
+        discarded = self.client.discard() is not False
+        rid = self.rid
+        if uncertain:
+            self._mark(status="publish-unknown",
+                       note="Publish result unknown (connection, timeout or task polling error)")
+        else:
+            self._mark(status="discarded", note="Publish did not complete; %s" % (
+                "the session was discarded" if discarded else "the session could not be discarded"))
+            self.result.rollback_id = None
         if not isinstance(exc, Exception):
-            raise
+            raise exc
         if not isinstance(exc, AiguardError):
-            _log_err(log, exc)  # type and traceback
+            _log_err(self.log, exc)  # type and traceback
         err = exc if isinstance(exc, AiguardError) else AiguardError(
             "Unexpected error while applying the plan", code="aiguard.internal",
             why="%s: %s" % (type(exc).__name__, exc),
@@ -240,174 +313,193 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
                          "still unpublished. Check SmartConsole (Manage & Settings > Sessions); "
                          "if the changes were published, undo them with: aiguard rollback %s" % rid)
             err.details["action"] = rollback_action(rid)
-        elif changed and not discarded:
-            # The session is gone (expired, logged out): its changes could not be discarded
-            # and stay in it, locked, until someone discards that session.
-            err.state = "Nothing was published. " + _not_discarded(client, changed)
-        else:
+        elif maybe and not discarded:
+            # Its changes stay in the session, locked, until someone discards it.
+            err.state = "Nothing was published. " + _not_discarded(self.client, maybe)
+        elif maybe:
             err.state = ("Nothing was changed. aiguard discarded this session's unpublished "
-                         "changes (%s)." % ", ".join(s.id for s in changed) if changed else
-                         "Nothing was changed.")
-            if changed:
-                err.fix = _after_discard_fix(err.fix, "apply the plan again")
-        if (current is not None and current.command == "add-host"
-                and getattr(err, "code", None) == "mgmt.validation" and _same_ip_warning(err)):
-            text = ("Another host object already has this IP address: use it as the rule's "
-                    "protected scope (%s), then build the plan again")
-            err.fix = [Step(text % "CLI: --scope <its name>; web console: Configure > Protected "
-                                   "scope",
-                            web=text % "Configure > Protected scope")] + list(err.fix)
-        if current is not None:
-            current.status = "failed"
-            current.message = err.what
-            _emit(progress_cb, log, current.id, "failed", None, err.what)
-        _skip_rest(plan.steps, progress_cb, log, "Not run: an earlier step failed")
-        _log_err(log, err)
-        result.error = err
-        result.message = err.state
-        return result
+                         "changes (%s)." % _titles(maybe))
+            err.fix = _after_discard_fix(err.fix, "apply the plan again")
+        else:
+            err.state = "Nothing was changed."
+        self._suggest_existing_host(err)
+        if self.current is not None:
+            self.current.status = "failed"
+            self.current.message = err.what
+            self._emit(self.current, "failed", None, err.what)
+        return self._fail(err, "Not run: an earlier step failed")
 
-    if rid:
-        _mark(state, log, rid, status="published" if result.published else "recorded",
-              published_at=_now() if result.published else None)
-    n = len(changed)
-    undo = (" Undo: aiguard rollback %s" % rid) if rid else ""
+    def _suggest_existing_host(self, err: AiguardError) -> None:
+        if (self.current is None or self.current.command != "add-host"
+                or getattr(err, "code", None) != "mgmt.validation" or not _same_ip_warning(err)):
+            return
+        text = ("Another host object already has this IP address: use it as the rule's "
+                "protected scope (%s), then build the plan again")
+        err.fix = [Step(text % "CLI: --scope <its name>; web console: Configure > Protected scope",
+                        web=text % "Configure > Protected scope")] + list(err.fix)
 
-    if install_step is not None:
-        ok, task = _apply_install(client, plan, install_step, progress_cb, log)
+    def _mark_published(self) -> None:
+        # With the whole list again: this run alone knows what it did. Nothing had to be
+        # published when every object was there already, so they are published, too.
+        self._mark(status="published", objects=self.objects,
+                   published_at=_now() if self.result.published else None)
+
+    # ------------------------------------------------------------------ install
+
+    def _install(self, step: PlanStep) -> Optional[AiguardError]:
+        started = _now()
+        err, task = _apply_install(self.client, self.plan, step, self.cb, self.log)
         for w in (task or {}).get("warnings") or []:
-            result.warnings.append("Install warning: %s" % w)
-        if isinstance(ok, AiguardError):
-            err = ok
-            status, text = _install_outcome(client, plan.gateway, install_step, err, log,
-                                            access_carries_https=plan.template == "https-inspection")
-            result.install_status = status
-            if result.published:
-                err.state = "Published %d object%s. %s%s" % (n, "" if n == 1 else "s", text, undo)
-            else:
-                err.state = "Nothing was published by this run. %s" % text
-            _not_ours_fix(err, plan, rid)
-            if rid:
-                if not any("aiguard rollback %s" % rid in f for f in err.fix):
-                    err.fix = list(err.fix) + [Step(
-                        "To undo the published changes: aiguard rollback %s" % rid,
-                        web='To undo the published changes: press "Roll back %s" on Approve and '
-                            'install' % rid, action=rollback_action(rid))]
-                err.details["action"] = rollback_action(rid)
-                _mark(state, log, rid, install_error=_short(err.what, 200),
-                      install_status=status or None)
-            _skip_rest(plan.steps, progress_cb, log, "Not run: install failed")
-            _log_err(log, err)
-            result.error = err
-            result.message = err.state
-            return result
-        result.installed = True
-        result.install_status = {k: "installed" for k, on in (
-            ("access", install_step.payload.get("access")),
-            ("threat_prevention", install_step.payload.get("threat-prevention", True))) if on}
-        _settle_installs(state, log, plan, install_step)
-        if rid:
-            _mark(state, log, rid, status="installed", installed_at=_now())
+            self.result.warnings.append("Install warning: %s" % w)
+        if err is not None:
+            self._install_failed(step, err)
+            return err
+        self.result.installed = True
+        self.result.install_status = {k: "installed" for k, on in (
+            ("access", step.payload.get("access")),
+            ("threat_prevention", step.payload.get("threat-prevention", True))) if on}
+        _settle_installs(self.state, self.log, self.plan, step, started)
+        self._mark(status="installed", installed_at=_now(), objects=self.objects)
+        return None
 
-    for step in scripts:
+    def _install_failed(self, step: PlanStep, err: AiguardError) -> None:
+        status, text = _install_outcome(self.client, self.plan.gateway, step, err, self.log,
+                                        access_carries_https=self.plan.template == "https-inspection")
+        self.result.install_status = status
+        if self.result.published:
+            err.state = "Published %s. %s%s" % (_count(len(self.changed), "object"), text,
+                                                self._undo_hint())
+        else:
+            err.state = "Nothing was published by this run. %s" % text
+        rid = self.rid
+        _not_ours_fix(err, self.plan, rid)
+        if rid is None:
+            return
+        if not any("aiguard rollback %s" % rid in f for f in err.fix):
+            err.fix = list(err.fix) + [Step(
+                "To undo the published changes: aiguard rollback %s" % rid,
+                web='To undo the published changes: press "Roll back %s" on Approve and '
+                    'install' % rid, action=rollback_action(rid))]
+        err.details["action"] = rollback_action(rid)
+        self._mark(install_error=_short(err.what, 200), install_status=status or None)
+
+    # ------------------------------------------------------------------ gateway scripts
+
+    def _run_script(self, step: PlanStep) -> None:
         if step.action == "manual":
             step.status = "manual"
             step.message = "You do this (see the steps)"
-            _emit(progress_cb, log, step.id, "manual", None, step.message)
-            if step.id == "moderation":
-                result.moderation_enabled = False
-            continue
+            self._emit(step, "manual", None, step.message)
+            self._moderation(step, False)
+            return
         # Record how to undo the script before it runs (the gateway changes at once and
         # cannot be discarded): an interrupted or uncertain run can still be rolled back.
-        before = _read_settings(client, step, log)
-        if before and before == dict(_CONFP_SET_RE.findall(str(step.payload.get("script") or ""))):
+        before = _read_settings(self.client, step, self.log)
+        if before and before == _script_values(step):
             # Nothing to change, so nothing for the rollback to undo either.
             step.status = "skipped"
             step.message = "Already %s; left as it is" % _switches_text(before)
-            _emit(progress_cb, log, step.id, "skipped", None, step.message)
+            self._emit(step, "skipped", None, step.message)
+            self._moderation(step, True)
             if step.id == "moderation":
-                result.moderation_enabled = True
-                if rid:
-                    _mark(state, log, rid, moderation_on=True)
-            continue
-        entry = _undo_entry(plan, step)
-        if entry and step.read_first:
-            _set_script_undo(entry, before, str(step.rollback.get("setting") or ""))
-        if entry:
-            entry["pending"] = True
-            objects.append(entry)
-            try:
-                if rid:
-                    state.mark_rollback(rid, objects=objects)   # not _mark: it hides a failure
-                else:
-                    rid = state.add_rollback(_point(plan, objects))
-                    result.rollback_id = rid
-                    undo = " Undo: aiguard rollback %s" % rid
-                    _notify_point(on_rollback_point, rid, log)
-            except (ValueError, TypeError, OSError) as exc:
-                result.warnings.append("Could not record how to undo step %s: %s" % (step.id, exc))
-        err2 = _apply_script(client, step, progress_cb, log)
-        unknown = err2 is not None and _outcome_unknown(err2) and not _is_permission_error(err2)
-        if entry:
-            if err2 is None or unknown:
-                entry.pop("pending", None)
-                if unknown:
-                    entry["uncertain"] = True
-            else:
-                objects.remove(entry)   # the script definitely did not run
-            if rid and not objects:
-                # The point held only this script: nothing is left to undo.
-                _mark(state, log, rid, objects=objects, status="discarded",
-                      note="The gateway script did not run; nothing to undo")
-                rid = None
-                result.rollback_id = None
-                undo = ""
-            elif rid:
-                _mark(state, log, rid, objects=objects, scripts_applied=True if err2 is None else None)
-        if entry and step.read_first and not before and (err2 is None or unknown):
-            result.warnings.append("The setting from before this plan could not be read. "
-                                   "Rollback will do this: %s" % entry["describe"])
-        if err2 is None:
-            if step.id == "moderation":
-                result.moderation_enabled = True
-            continue
+                self._mark(moderation_on=True)
+            return
+        entry = self._record_script(step, before)
+        err = _apply_script(self.client, step, self.cb, self.log)
+        never_ran = err is not None and _never_ran(err)
+        now: Dict[str, str] = {}
+        if err is not None and not never_ran and err.code == "mgmt.task_failed":
+            now = _read_settings(self.client, step, self.log)
+        if never_ran or (now and now == before):
+            self._forget_script(entry)
+            never_ran = True
+        elif entry:
+            entry.pop("pending", None)
+            if err is not None:
+                entry["uncertain"] = True
+            self._mark(objects=self.objects, scripts_applied=True if err is None else None,
+                       status="installed" if self.result.installed else "published")
+            if step.read_first and not before:
+                self.result.warnings.append("The setting from before this plan could not be read. "
+                                            "Rollback will do this: %s" % entry["describe"])
+        on = err is None or bool(now) and now == _script_values(step)
+        self._moderation(step, True if on else False if never_ran else None)
+        if err is not None:
+            self._script_failed(step, err, _switches_text(now) if now else "")
+
+    def _moderation(self, step: PlanStep, on: Optional[bool]) -> None:
         if step.id == "moderation":
-            result.moderation_enabled = None if unknown else False
-        _manual_if_denied(step, err2, progress_cb, log)
-        err = _script_error(plan, step, err2, rid, installed=result.installed, unknown=unknown)
-        _log_err(log, err)
+            self.result.moderation_enabled = on
+
+    def _record_script(self, step: PlanStep, before: Dict[str, str]) -> Optional[dict]:
+        entry = _undo_entry(step)
+        if entry is None:
+            return None
+        if step.read_first:
+            _set_script_undo(entry, before, str((step.rollback or {}).get("setting") or ""))
+        entry["pending"] = True
+        self.objects.append(entry)
+        try:
+            if self.rid:
+                self.state.mark_rollback(self.rid, objects=self.objects)   # not _mark: it hides a failure
+            else:
+                self._add_point()
+        except (ValueError, TypeError, OSError) as exc:
+            self.result.warnings.append("Could not record how to undo this step: %s (%s)"
+                                        % (step.describe or step.id, exc))
+        return entry
+
+    def _forget_script(self, entry: Optional[dict]) -> None:
+        """The script changed nothing, so there is nothing to undo."""
+        if entry is None:
+            return
+        self.objects.remove(entry)
+        if self.objects:
+            self._mark(objects=self.objects)
+            return
+        # The point held only this script.
+        self._mark(objects=[], status="discarded",
+                   note="The gateway script did not run; nothing to undo")
+        self.rid = self.result.rollback_id = None
+
+    def _script_failed(self, step: PlanStep, cause: AiguardError, found: str) -> None:
+        _manual_if_denied(step, cause, self.cb, self.log)
+        err = _script_error(self.plan, step, cause, self.rid, installed=self.result.installed,
+                            found=found)
+        _log_err(self.log, err)
         # A gateway setting the user finishes by hand (or that may already be on) does not
         # undo the published and installed policy: report it as a warning with its fix.
-        result.notices.append(err.to_dict())
-        result.warnings.append(with_fixes(
+        self.result.notices.append(err.to_dict())
+        self.result.warnings.append(with_fixes(
             "%s. %s" % (err.what.rstrip("."), (err.why or "").strip()), err.fix))
 
-    for s in plan.steps:
-        if s.action == "manual" and s.status == "pending":
-            s.status = "manual"
-    manual = [s.id for s in plan.steps if s.status == "manual"]
-    if manual:
-        result.warnings.append("Do these steps by hand: %s" % ", ".join(manual))
-    result.warnings.extend(plan.warnings)
-    if result.error is None:
+    # ------------------------------------------------------------------ the end
+
+    def _finish(self) -> ApplyResult:
+        result, plan = self.result, self.plan
+        for s in plan.steps:
+            if s.action == "manual" and s.status == "pending":
+                s.status = "manual"
+        manual = [s for s in plan.steps if s.status == "manual"]
+        if manual:
+            result.warnings.append("Do these steps by hand: %s" % _titles(manual))
+        result.warnings.extend(plan.warnings)
         result.ok = True
-        bits = []
-        if result.published:
-            bits.append("Published %d change%s" % (n, "" if n == 1 else "s"))
-        else:
-            bits.append("Nothing needed publishing")
-        if result.installed:
-            bits.append("installed the policy on %s" % plan.gateway)
-        elif install_step is None and result.published:
-            bits.append("did not install the policy (install was turned off; install it in "
-                        "SmartConsole when ready)")
-        result.message = " and ".join(bits) + "." + undo
+        result.message = self._message() + self._undo_hint()
         if result.notices:
             result.message += " Still to do: %s." % "; ".join(
-                str(nt.get("what") or "") for nt in result.notices)
-    else:
-        result.message = result.error.state or ""
-    log.info("plan", "plan %s %s" % (plan.plan_id, "applied" if result.ok else "applied with errors"),
-             rollback_id=rid, published=result.published, installed=result.installed,
-             steps=["%s:%s" % (s.id, s.status) for s in plan.steps])
-    return result
+                str(notice.get("what") or "") for notice in result.notices)
+        self.log.info("plan", "plan %s applied" % plan.plan_id, rollback_id=self.rid,
+                      published=result.published, installed=result.installed,
+                      steps=["%s:%s" % (s.id, s.status) for s in plan.steps])
+        return result
+
+    def _message(self) -> str:
+        bits = ["Published %s" % _count(len(self.changed), "change") if self.result.published
+                else "Nothing needed publishing"]
+        if self.result.installed:
+            bits.append("installed the policy on %s" % self.plan.gateway)
+        elif self.install_step is None and self.result.published:
+            bits.append("did not install the policy (install was turned off; install it in "
+                        "SmartConsole when ready)")
+        return " and ".join(bits) + "."

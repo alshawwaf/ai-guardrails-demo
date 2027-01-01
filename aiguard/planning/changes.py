@@ -6,6 +6,7 @@ import copy
 from typing import Any, Dict, Iterable, List, Tuple
 
 from .. import gateways as _gateways
+from ..errors import AiguardError
 from .model import PlanStep
 from .render import _text
 
@@ -22,11 +23,30 @@ def _merge(base: dict, extra: dict) -> dict:
 
 
 def _update_payload(payload: dict) -> dict:
-    """For set-* commands: ``name`` stays the identifier; position-type fields go."""
+    """For set-* commands: ``name`` stays the identifier. A rule goes back to its place and is
+    enabled again: someone may have moved it down or switched it off since."""
     out = dict(payload)
-    for key in ("position", "set-if-exists"):
-        out.pop(key, None)
+    out.pop("set-if-exists", None)
+    if "position" in out:
+        out["new-position"] = out.pop("position")
+        out["enabled"] = True
     return out
+
+
+def _rule_place(client: Any, rule: dict, show_rule: dict) -> Any:
+    """"top" when ``rule`` is the first one of its layer, else its number; None when the
+    server does not say. ``show_rule``: the command and payload that show the rule."""
+    command = str(show_rule.get("command")) + "base"
+    try:
+        reply = client.call(command, {"name": (show_rule.get("payload") or {}).get("layer"), "limit": 1})
+    except AiguardError:
+        return None
+    first = next(iter(reply.get("rulebase") or []), {})
+    while isinstance(first, dict) and "rulebase" in first:      # a section
+        first = next(iter(first["rulebase"] or []), {})
+    if not first.get("uid"):
+        return None
+    return "top" if first["uid"] == rule.get("uid") else rule.get("rule-number") or "not at the top"
 
 
 def _already_set(current: dict, payload: dict, _top: bool = True) -> bool:
@@ -56,6 +76,7 @@ _SETTING_NAMES = {
     "ips": "IPS", "anti-bot": "Anti-Bot", "anti-virus": "Anti-Virus",
     "threat-emulation": "Threat Emulation", "threat-extraction": "Threat Extraction",
     "action": "profile", "protected-scope": "scope", "install-on": "install on",
+    "new-position": "position", "enabled": "rule enabled",
 }
 
 

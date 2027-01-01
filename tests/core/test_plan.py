@@ -109,9 +109,6 @@ def read_only_calls(srv) -> list:
     return [c for c in srv.call_names() if not (c.startswith("show-") or c.startswith("test-"))]
 
 
-# --------------------------------------------------------------------------- source rules
-
-
 # --------------------------------------------------------------------------- templates
 
 
@@ -556,8 +553,8 @@ def test_connection_lost_during_publish_keeps_rollback_point(connect, runlog, st
     plan = build_plan(client, opts(), secrets={"lakera_api_key": guard_key()}, log=runlog)
     real_publish = client.publish
 
-    def publish_then_drop(progress_cb=None):
-        real_publish(progress_cb=progress_cb)          # it went through ...
+    def publish_then_drop(progress_cb=None, on_submit=None):
+        real_publish(progress_cb=progress_cb, on_submit=on_submit)          # it went through ...
         raise ConnectError("Connection to the management server was lost")  # ... but we never heard
 
     monkeypatch.setattr(client, "publish", publish_then_drop)
@@ -935,7 +932,7 @@ def test_publish_timeout_is_uncertain_only_when_it_was_sent(connect, runlog, sta
     srv, client = connect()
     plan = build_plan(client, opts(), secrets={"lakera_api_key": guard_key()}, log=runlog)
 
-    def publish(progress_cb=None):
+    def publish(progress_cb=None, on_submit=None):
         raise client._connect_error("timeout", TimeoutError("timed out"), 5, command="publish",
                                     sent=sent)
 
@@ -1453,7 +1450,7 @@ def test_an_undo_that_cannot_be_recorded_is_reported(connect, runlog, state, mon
 
     monkeypatch.setattr(state, "mark_rollback", mark)
     applied = apply_ok(client, demo_plan(client, runlog, moderation=True), runlog, state)
-    assert any(w.startswith("Could not record how to undo step moderation")
+    assert any(w.startswith("Could not record how to undo this step: ")
                for w in applied.warnings)
 
 
@@ -1474,5 +1471,5 @@ def test_expired_session_mid_rollback_does_not_claim_a_discard(connect, runlog, 
     assert not result.ok and err.code == "mgmt.session_expired"
     assert err.state.startswith("Nothing was published by the rollback; the demo objects are "
                                 "still in place. aiguard could not discard")
-    assert "(undo-rule)" in err.state and "discard the session aiguard-demo" in err.state
+    assert "Delete threat rule" in err.state and "discard the session aiguard-demo" in err.state
     assert not any("so nothing is left to publish" in f for f in err.fix)

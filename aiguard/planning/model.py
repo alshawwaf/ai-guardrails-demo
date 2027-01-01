@@ -111,6 +111,7 @@ class Plan:
     is_cluster: bool = False
     install_access: bool = False
     install_threat_prevention: bool = True
+    gateway_uid: Optional[str] = None       # finds the server again under another address
     options: Dict[str, Any] = field(default_factory=dict)
 
     def step(self, step_id: str) -> Optional[PlanStep]:

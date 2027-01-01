@@ -12,8 +12,8 @@ from ..errors import PlanError
 from ..mgmt import api_version_tuple, release_for_api
 from ..steps import Step
 from ..templates import load_template
-from .changes import (_already_set, _changes, _merge, _not_restored, _restore_for, _settings_text,
-                      _shown, _update_payload)
+from .changes import (_already_set, _changes, _merge, _not_restored, _restore_for, _rule_place,
+                      _settings_text, _shown, _update_payload)
 from .common import _is_ours, _log_of, _now, _probe, _short, _state_or_default
 from .model import Plan, PlanOptions, PlanStep, client_host_name, compute_plan_id
 from .options import _clean_name, _clean_track, _option, _options_dict
@@ -138,8 +138,7 @@ def build_plan(client: Any, options: PlanOptions, *, secrets: Optional[Dict[str,
             ctx.set("ai." + key, value)
 
     install_def = next((s for s in tpl["steps"] if s.get("kind") == "install"), None) or {}
-    recorded = _recorded_uids(state, str(getattr(client, "server", "") or ""),
-                              getattr(client, "domain", None))
+    recorded = _recorded_uids(state, client)
     steps: List[PlanStep] = []
     for raw in tpl["steps"]:
         if not _when_ok(raw.get("when"), flags):
@@ -163,6 +162,7 @@ def build_plan(client: Any, options: PlanOptions, *, secrets: Optional[Dict[str,
         https_layer=ctx.peek("https_layer"), protected_scope=ctx.peek("protected_scope"),
         client_host_name=ctx.peek("client_host_name") if flags["scope_is_client"] else None,
         field_variant=variant[0] if variant else None, is_cluster=bool(gw.is_cluster),
+        gateway_uid=gw.uid or None,
         install_access=bool(install_def.get("access", False)),
         install_threat_prevention=bool(install_def.get("threat_prevention", True)),
         options=_options_dict(options),
@@ -291,8 +291,10 @@ def _build_step(client: Any, raw: dict, ctx: _Context, secrets: Dict[str, str], 
             step.action = "update"
             step.payload = _update_payload(step.payload)
             step.display_payload = _update_payload(step.display_payload)
-            step.changes = _changes(current, {k: v for k, v in step.display_payload.items()
-                                              if payload[k] == v})
+            shown = {k: v for k, v in step.display_payload.items() if step.payload[k] == v}
+            if "new-position" in shown:
+                current = dict(current, **{"new-position": _rule_place(client, current, exists)})
+            step.changes = _changes(current, shown)
         else:
             step.action = "none"
             step.message = "Already exists (created by AI Guard Demo Kit); kept as it is"

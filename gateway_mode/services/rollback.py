@@ -6,7 +6,7 @@ from typing import Any, Dict, List
 
 from .. import store as _store
 from ..jobs import Job, JobFailure, result_error
-from ..webtext import web_text
+from ..webtext import person_text, web_text
 
 
 class RollbackRun(object):
@@ -41,6 +41,7 @@ class RollbackRun(object):
         self.sess.log.info("approval", "rollback started in the web console",
                            rollback_id=self.rollback_id, install=self.install,
                            gateway=self.point.get("gateway"), **self.who)
+        self.sess.used_by = person_text(self.who)
         self.entry.change_starts()
         res = self.sess.rollback(self.rollback_id, progress_cb=job.progress_cb,
                                  install=self.install)

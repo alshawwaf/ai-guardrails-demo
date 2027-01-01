@@ -10,7 +10,7 @@ from typing import Any, List, Optional
 from .. import __version__
 from .. import redact as _redact
 from ..errors import AiguardError
-from ..state import DONE_STATUSES, moderation_in_place
+from ..state import DONE_STATUSES, moderation_in_place, same_server
 from .exitcodes import EXIT_BLOCKED, EXIT_MISMATCH, EXIT_OK
 from .helpers import _Stop, _preview, _unique, _write_atomic
 
@@ -37,7 +37,7 @@ class _Demo(object):
         except Exception:  # noqa: BLE001 - informational
             return False
         for point in reversed(points):
-            if server and point.get("server") not in (None, server):
+            if server and point.get("server") and not same_server(point, server):
                 continue
             if gateway and point.get("gateway") not in (None, gateway):
                 continue

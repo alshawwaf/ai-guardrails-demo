@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Optional, Sequence
 
-from ..state import DONE_STATUSES
+from ..state import DONE_STATUSES, made_here
 from ..steps import Step
 from .changes import _SETTING_NAMES, _shown
 from .model import PlanStep
@@ -12,12 +12,11 @@ from .options import _NAME_FIELDS
 from .render import _Context
 
 
-def _recorded_uids(state: Any, server: str, domain: Optional[str]) -> set:
+def _recorded_uids(state: Any, client: Any) -> set:
     """UIDs of the kit objects that rollback points in this state file still cover."""
     out = set()
     for point in state.list_rollbacks():
-        if (point.get("status") in DONE_STATUSES or point.get("server") != server
-                or (point.get("domain") or "").lower() != (domain or "").lower()):
+        if point.get("status") in DONE_STATUSES or not made_here(point, client):
             continue
         out.update(str(o["uid"]) for o in point.get("objects") or []
                    if isinstance(o, dict) and o.get("uid"))

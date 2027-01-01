@@ -11,25 +11,28 @@ from .failures import _is_permission_error
 from .model import Plan, PlanStep, ProgressCb
 
 
-def _settle_installs(state: Any, log: Any, plan: Plan, step: PlanStep) -> None:
-    """This installation also finishes earlier rollbacks that only waited for one."""
+def _settle_installs(state: Any, log: Any, plan: Plan, step: PlanStep, started: str) -> None:
+    """This installation also finishes earlier rollbacks that only waited for one, and brings
+    earlier published changes to the gateway."""
     try:
         done = state.settle_installs(
             server=plan.server, domain=plan.domain, gateway=plan.gateway, package=plan.package,
             access=bool(step.payload.get("access")),
-            threat_prevention=bool(step.payload.get("threat-prevention", True)))
+            threat_prevention=bool(step.payload.get("threat-prevention", True)),
+            started=started, gateway_uid=plan.gateway_uid)
     except (ValueError, TypeError, OSError) as exc:
         log.warn("plan", "could not update earlier rollback points", error=str(exc))
         return
     if done:
-        log.info("plan", "earlier rollbacks are complete now", rollback_ids=done)
+        log.info("plan", "earlier rollback points were waiting for this installation", rollback_ids=done)
 
 
 def _forget_moderation(state: Any, log: Any, point: dict) -> None:
     try:
         state.moderation_turned_off(server=str(point.get("server") or ""),
                                     domain=point.get("domain"),
-                                    gateway=str(point.get("gateway") or ""))
+                                    gateway=str(point.get("gateway") or ""),
+                                    gateway_uid=point.get("gateway_uid"))
     except (ValueError, TypeError, OSError) as exc:
         log.warn("plan", "could not update other rollback points", error=str(exc))
 

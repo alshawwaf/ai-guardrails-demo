@@ -1448,7 +1448,7 @@ def test_reaper_keeps_management_sessions_alive(monkeypatch, tmp_path):
 
 def test_https_fix_is_reverified_and_applied(logged_in_client, clean_store, engine_factory,
                                              mgmt, pki):
-    # without an outbound CA the fix is refused, with buttons instead of CLI commands
+    # without an outbound CA the fix is refused; no button can help before the CA exists
     srv0 = mgmt(scenario="https_off")
     c = Recorder(logged_in_client)
     _connect(c, srv0, pki)
@@ -1456,7 +1456,7 @@ def test_https_fix_is_reverified_and_applied(logged_in_client, clean_store, engi
     resp = c.post("/gateway/api/plan", {"template": "https-inspection"})
     err = resp.get_json()["error"]
     assert resp.status_code == 400 and err["code"] == "plan.no_outbound_ca"
-    assert {a["id"] for a in err["actions"]} >= {"https_fix", "outbound_ca"}
+    assert err["actions"] == []
     assert not any("aiguard " in f for f in err["fix"])
     assert c.post("/gateway/api/disconnect").status_code == 200
 
@@ -1938,7 +1938,8 @@ def test_consent_names_scripts_and_manual_steps():
         {"kind": "add", "action": "add"}, {"kind": "add", "action": "none"},
         {"kind": "script", "action": "script"}, {"kind": "manual", "action": "manual"}]})
     text = " ".join(consent["text"])
-    assert consent["changes"] == 1 and "1 change in policy package Std on mgmt is" in text
+    assert consent["changes"] == 1 and text.startswith(
+        "1 change on the management server mgmt is published.")
     assert "1 script runs on gateway GW." in text and "1 step must be done by hand" in text
 
 

@@ -71,7 +71,9 @@ export function pathText(report, gateway) {
 // ------------------------------------------------------------------ rollback points
 
 const POINT_STATES = {
-  recorded: { label: "Saved, nothing published", tone: "neutral", canRollBack: true },
+  // The server shows these two only while the apply runs.
+  recorded: { label: "Being applied", tone: "neutral", canRollBack: true },
+  publishing: { label: "Being published", tone: "neutral", canRollBack: true },
   published: { label: "Published, not installed", tone: "warn", canRollBack: true },
   installed: { label: "Installed", tone: "ok", canRollBack: true },
   "publish-unknown": {
