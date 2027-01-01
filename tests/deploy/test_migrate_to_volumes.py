@@ -154,6 +154,23 @@ def test_it_stops_when_the_folder_was_already_replaced(shell, old_app):
     assert list((old_app.parent / "volumes").iterdir()) == []
 
 
+def test_a_relative_database_path_starts_at_the_instance_folder(shell, old_app):
+    """The old app read it so. The new one does not, so the line has to go."""
+    (old_app / ".env").write_text("DB_PATH=demo_logs.db\n")
+    result = shell.run("bash", SCRIPT)
+    assert result.returncode == 0, result.stderr
+    assert "DB_PATH is set to demo_logs.db" in result.stdout and "Remove that line" in result.stdout
+    assert rows(volume(old_app, "instance") / "demo_logs.db", "logs") == 25
+
+
+def test_a_database_in_a_folder_below_the_instance_folder_is_not_taken_for_the_usual_one(shell, old_app):
+    (old_app / ".env").write_text("DB_PATH=instance/demo_logs.db\n")
+    result = shell.run("bash", SCRIPT)
+    assert result.returncode == 1
+    assert "Copy it by hand" in result.stderr
+    assert list((old_app.parent / "volumes").iterdir()) == []
+
+
 def test_it_stops_when_the_data_is_in_another_place(shell, old_app):
     (old_app / ".env").write_text("DATABASE_URL=sqlite:////srv/elsewhere.db\n")
     result = shell.run("bash", SCRIPT)

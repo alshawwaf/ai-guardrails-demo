@@ -63,10 +63,12 @@ except ImportError:
     pass
 def setting(name):
     return (os.environ.get(name) or saved.get(name) or "").strip()
-db = os.path.join(app, "instance", "demo_logs.db")
-same = lambda path, usual: os.path.normpath(os.path.join(app, path)) == os.path.normpath(usual)
-for name, usual in (("DB_PATH", db), ("INSTANCE_DIR", os.path.join(app, "instance")), ("LOGS_DIR", os.path.join(app, "logs"))):
-    if setting(name) and not same(setting(name), usual):
+instance, logs = os.path.join(app, "instance"), os.path.join(app, "logs")
+db = os.path.join(instance, "demo_logs.db")
+same = lambda path, usual: os.path.normpath(path) == os.path.normpath(usual)
+# The old version counted a relative DB_PATH from the instance folder, the other two from its own.
+for name, usual, start in (("DB_PATH", db, instance), ("INSTANCE_DIR", instance, app), ("LOGS_DIR", logs, app)):
+    if setting(name) and not same(os.path.join(start, setting(name)), usual):
         fail("%s is set to %s, so the data is not in the usual folder. Copy it by hand." % (name, setting(name)))
 if setting("DATABASE_URL"):
     fail("DATABASE_URL is set, so the database is not in the usual folder. Copy it by hand.")
@@ -102,6 +104,10 @@ with tempfile.TemporaryDirectory() as scratch:
         if changed:
             print("  note: data/triggers.json was changed on this host. The new version brings its own library;")
             print("        your copy is kept as triggers-before-volumes.json in the backups volume.")
+            print("        If git pull stops because of this file, run after the copy: git checkout -- data/triggers.json")
+        if setting("DB_PATH") and not os.path.isabs(setting("DB_PATH")):
+            print("  note: DB_PATH is set to %s. The new version looks for it in another folder." % setting("DB_PATH"))
+            print("        Remove that line before you deploy, or the app starts with an empty database.")
         # Only .env counts: the old Compose file set this itself, whatever .env said.
         if (saved.get("RATE_LIMIT_STORAGE") or "").strip().startswith("redis"):
             print("  note: .env sets RATE_LIMIT_STORAGE to Redis, which the new version does not start by itself.")
