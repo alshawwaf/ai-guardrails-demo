@@ -137,6 +137,20 @@ def test_the_server_type_with_the_arrow_keys(gateway_page):
     assert page.is_visible("#gw-domain")
 
 
+def test_a_multi_domain_server_asks_for_the_domain_once(gateway_page, lab):
+    page = gateway_page(server_type="MDS")
+    page.get_by_text("Multi-Domain", exact=True).click()
+    page.fill("#gw-server", "127.0.0.1")
+    page.fill("#gw-port", str(lab.mgmt.port))
+    page.fill("#gw-api-key", lab.mgmt_key)
+    page.click("#gw-connect-btn")
+    see(page, "No domain is chosen")
+    assert page.get_by_text("Pick the domain that manages your gateway").count() == 1
+    page.fill("#gw-domain-pick", "Corp-EMEA")
+    page.click("text=Show the gateways of this domain")
+    see(page, "Run preflight on HQ-GW")
+
+
 def test_the_current_step_is_in_view_on_a_phone(lab, open_page):
     page = open_page("/gateway/diagnostics", viewport={"width": 390, "height": 844})
     box = page.locator("[data-step-link=diagnostics]").bounding_box()
@@ -357,6 +371,7 @@ def test_the_https_fix_names_its_own_policies_and_keeps_the_demo_plan(gateway_pa
     go(page, lab, "preflight")
     see(page, "Check again", ".verdict__word")  # the checks are older than the installation
     page.click("#gw-pf-run")
+    see(page, "1 thing blocks the demo", ".verdict__word")  # the buttons of the old report are gone
     page.click("[data-action=https_fix]")
     see(page, re.compile("Access Control"), "[data-gw=pf-fix] .gw-consent")
     go(page, lab, "demo")

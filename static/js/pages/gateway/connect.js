@@ -181,7 +181,7 @@ export function startConnect() {
       forgetSecrets();
       wantsNewLogin = false;
       fillDomains((data.connect || {}).domains);
-      setStatus(data);
+      setStatus({ ...data, warnings: [] }); // here these are about the login: showNotes has them
       showNotes(data);
       input("gw-connected-title").focus();
     } catch (error) {
