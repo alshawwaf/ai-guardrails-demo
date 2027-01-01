@@ -161,6 +161,8 @@ jobs:
           docker compose --profile debug config --quiet
           python scripts/check_deploy_config.py --self-test --base-json "$RUNNER_TEMP/base.json" \
             --local-json "$RUNNER_TEMP/local.json" --prod-json "$RUNNER_TEMP/prod.json"
+      - name: nginx accepts its settings
+        run: docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm --no-deps nginx nginx -t
 
   # Builds without a cache, so that the security fixes of Debian are never old ones.
   image:
@@ -216,7 +218,8 @@ jobs:
   publish:
     name: Publish the image
     needs: all-checks
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    # A fork has no right to push here; without the first condition its own main would stay red.
+    if: github.repository == 'alshawwaf/ai-guardrails-demo' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

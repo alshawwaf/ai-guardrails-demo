@@ -25,8 +25,6 @@ services:
     depends_on:
       web:
         condition: service_healthy
-        # nginx looks up the address of "web" once, when it starts.
-        restart: true
     labels:
       com.aiguardrails.demo: "true"
       com.aiguardrails.service: nginx

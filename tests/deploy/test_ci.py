@@ -54,7 +54,9 @@ def test_one_check_stands_for_every_job(workflow):
 def test_only_a_tested_commit_of_main_or_a_version_is_published(workflow):
     publish = workflow["jobs"]["publish"]
     assert publish["needs"] == "all-checks"
-    assert "github.event_name == 'push'" in publish["if"]
+    assert publish["if"] == (
+        "github.repository == 'alshawwaf/ai-guardrails-demo' && github.event_name == 'push' && "
+        "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))")
     triggers = workflow[True]  # YAML reads the key "on" as true
     assert triggers["push"] == {"branches": ["main"], "tags": ["v*"]}
     assert set(triggers) == {"push", "pull_request"}  # no manual run that skips the tests

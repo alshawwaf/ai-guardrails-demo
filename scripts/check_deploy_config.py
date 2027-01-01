@@ -332,6 +332,9 @@ def nginx_problems(conf, locations):
             problems.append("nginx: %d of %d expected servers forward to the app (%s)."
                             % (len(forwarding), servers, label))
         _check_headers(tree, {}, problems)
+    if not re.search(r"^\s*server web:9000 resolve;", conf, re.M) or not re.search(r"^\s*resolver 127\.0\.0\.11\b", conf, re.M):
+        problems.append("nginx: the app's address must be looked up again (resolver, resolve); it changes when "
+                        "the container is stopped and started.")
     return sorted(set(problems))
 
 
@@ -365,6 +368,10 @@ def dockerfile_problems(text):
     if torch is None or others is None or torch >= others:
         problems.append("Dockerfile: install requirements-torch first, in a step of its own; otherwise pip "
                         "downloads the GPU libraries.")
+    copied = next((n for n, s in enumerate(steps) if s.startswith("COPY . ")), len(steps))
+    if not any("chmod a+rX" in s for s in steps[copied:]):
+        problems.append("Dockerfile: make the copied code readable (chmod a+rX), or a strict umask on the "
+                        "building computer hides it from the app's user.")
     for step in steps:
         if "pip install" in step and not ("--require-hashes" in step and "--no-deps" in step):
             problems.append("Dockerfile: pip must install from the lock files only (--no-deps --require-hashes).")
@@ -485,6 +492,8 @@ def self_test():
     expect("one location with a header of its own",
            nginx_problems(conf, locations.replace("location / {", "location / {\n    proxy_set_header X-Extra 1;")),
            "location / must send Host")
+    expect("address looked up once",
+           nginx_problems(changed("nginx/nginx.conf", "web:9000 resolve;", "web:9000;"), locations), "looked up again")
     https = uncomment_https(conf)
     expect("HTTPS server that forwards nothing",
            nginx_problems(conf.replace("    #     include /etc/nginx/locations.conf;\n", ""), locations), "(HTTPS)")
@@ -498,6 +507,7 @@ def self_test():
         ("root user", "USER app", "USER root", "as root"),
         ("no health check", "HEALTHCHECK", "LABEL", "health check"),
         ("torch not first", "-r requirements-torch.txt", "--upgrade pip", "GPU libraries"),
+        ("code only root can read", "chmod a+rX", "chmod u+r", "readable"),
         ("no hashes", "--no-deps --require-hashes -r requirements.txt", "-r requirements.txt", "lock files only"),
     ):
         expect(label, dockerfile_problems(changed("Dockerfile", old, new)), needle)

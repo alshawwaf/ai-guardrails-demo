@@ -50,7 +50,11 @@ RUN groupadd --gid 10001 app \
     && install -d -o app -g app -m 0700 instance logs backups models_cache
 
 COPY . .
-RUN chmod 0755 scripts/*.sh
+# Files keep the mode they have on the computer that builds. With a strict umask there,
+# only root could read the code, so open what is closed.
+RUN find . -path ./instance -prune -o -path ./logs -prune -o -path ./backups -prune -o -path ./models_cache -prune \
+      -o \( ! -perm -o=r -o -type d ! -perm -o=x \) -exec chmod a+rX {} + \
+    && chmod 0755 scripts/*.sh
 
 # The commit this image was built from (.github/workflows/ci.yml).
 ARG GIT_SHA=dev
