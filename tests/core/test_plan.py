@@ -23,13 +23,16 @@ if _HERE not in sys.path:
 from fakes import (LAB_DATA_TYPES_ERROR, FakeMgmtServer, make_cluster,  # noqa: E402
                    make_gateway, make_test_pki)
 
+from aiguard import cli  # noqa: E402
+from aiguard import plan as plan_mod  # noqa: E402
 from aiguard import redact  # noqa: E402
 from aiguard.errors import ApprovalError, PlanError  # noqa: E402
 from aiguard.mgmt import MgmtClient  # noqa: E402
 from aiguard.plan import (Plan, PlanOptions, apply_plan, build_plan,  # noqa: E402
-                          client_host_name, compute_plan_id, render_value, rollback)
+                          client_host_name, compute_plan_id, render_value, rollback,
+                          undo_preview)
 from aiguard.runlog import RunLog  # noqa: E402
-from aiguard.state import State  # noqa: E402
+from aiguard.state import State, moderation_in_place  # noqa: E402
 from aiguard.templates import list_templates, load_template, validate_template  # noqa: E402
 
 AIGUARD_DIR = Path(__file__).resolve().parents[2] / "aiguard"
@@ -258,7 +261,10 @@ def test_build_plan_is_read_only_and_display_safe(connect, runlog):
     calls = plan.api_calls()
     assert key not in d and key not in json.dumps(calls) and key not in repr(plan)
     assert [c["command"] for c in calls] == ["add-host", "add-threat-profile", "add-threat-rule",
-                                             "publish", "install-policy", "run-script"]
+                                             "publish", "install-policy", "run-script", "run-script"]
+    # the first script only reads the setting, so that rollback can put it back
+    assert "confp_cli get" in calls[5]["payload"]["script"]
+    assert "confp_cli set" not in calls[5]["payload"]["script"]
     assert key not in log_text(runlog)
 
     # stable for identical input, different when any payload changes
@@ -454,7 +460,7 @@ def test_apply_happy_path_with_moderation(connect, runlog, state, aiguard_home):
     assert result.published and result.installed and result.moderation_enabled is True
     assert re.fullmatch(r"[0-9a-f]{6}", result.rollback_id)
     assert names(srv) == ["add-host", "add-threat-profile", "show-threat-profile", "add-threat-rule",
-                          "publish", "install-policy", "run-script"]
+                          "publish", "install-policy", "run-script", "run-script"]
     assert [s.status for s in result.steps] == ["done"] * 6
     assert "aiguard rollback %s" % result.rollback_id in result.message
 
@@ -471,7 +477,8 @@ def test_apply_happy_path_with_moderation(connect, runlog, state, aiguard_home):
     assert srv.state.published and srv.state.installs[-1] == {
         "policy-package": "Standard", "targets": ["HQ-GW"], "access": False, "threat-prevention": True}
     assert srv.state.moderation == {"HQ-GW": True}
-    assert srv.state.scripts[0]["script-type"] == "one time" and CONFP in srv.state.scripts[0]["script"]
+    assert "confp_cli get" in srv.state.scripts[0]["script"]
+    assert srv.state.scripts[1]["script-type"] == "one time" and CONFP in srv.state.scripts[1]["script"]
 
     point = state.get_rollback(result.rollback_id)
     assert point["status"] == "installed" and point["plan_id"] == plan.plan_id
@@ -1065,7 +1072,7 @@ def test_interrupted_script_can_still_be_rolled_back(connect, runlog, state, mon
     real_wait = client.wait_task
 
     def wait(task_id, **kw):
-        if kw.get("command") == "run-script":
+        if kw.get("command") == "run-script" and "reading" not in kw.get("what"):
             raise KeyboardInterrupt
         return real_wait(task_id, **kw)
 
@@ -1146,3 +1153,289 @@ def test_override_that_cannot_be_read_is_an_error(aiguard_home):
     assert ei.value.state == "Nothing was changed."
     path.rmdir()
     assert load_template("ai-agent-security")["id"] == "ai-agent-security"
+
+
+# --------------------------------------------------------------------------- rollback restores
+
+
+def apply_ok(client, plan, runlog, state, **kw):
+    result = apply_plan(client, plan, approved_plan_id=plan.plan_id, log=runlog, state=state, **kw)
+    assert result.ok, result.error and result.error.to_dict()
+    return result
+
+
+def https_plan(client, runlog, **kw):
+    return build_plan(client, opts(template="https-inspection", lakera_project_id=None, **kw),
+                      log=runlog)
+
+
+def demo_plan(client, runlog, **kw):
+    return build_plan(client, opts(**kw), secrets={"lakera_api_key": guard_key()}, log=runlog)
+
+
+def https_state(srv):
+    gw = srv.gateway("HQ-GW")
+    return gw["enable-https-inspection"], gw["https-inspection"]["deployment-mode"]
+
+
+@pytest.mark.parametrize("before", [(True, "learning"), (False, "full"), (False, "learning")])
+def test_rollback_restores_https_inspection(connect, runlog, state, before):
+    srv, client = connect()
+    gw = srv.gateway("HQ-GW")
+    gw["enable-https-inspection"], gw["https-inspection"]["deployment-mode"] = before
+    plan = https_plan(client, runlog)
+    assert plan.warnings == []
+    applied = apply_ok(client, plan, runlog, state)
+    assert https_state(srv) == (True, "full")
+    result = rollback(client, applied.rollback_id, log=runlog, state=state)
+    assert result.ok and result.complete
+    assert https_state(srv) == before
+
+
+def test_plan_and_preview_say_what_happens_to_https_inspection(connect, runlog, state):
+    srv, client = connect(scenario="https_learning")
+    plan = https_plan(client, runlog)
+    step = plan.step("https_gateway")
+    assert step.describe == "Turn on HTTPS Inspection on HQ-GW: deployment mode learning -> full"
+    assert step.to_dict()["changes"] == [
+        {"setting": "https-inspection.deployment-mode", "before": "learning", "after": "full"}]
+    # the plan does not change the main switch, so the rollback does not touch it
+    assert step.rollback["payload"] == {"name": "HQ-GW",
+                                        "https-inspection": {"deployment-mode": "learning"}}
+    applied = apply_ok(client, plan, runlog, state)
+    assert undo_preview(state.get_rollback(applied.rollback_id)) == [{
+        "step": "https_gateway", "command": "set-simple-gateway", "note": None,
+        "describe": "Put these settings of HQ-GW back: deployment mode learning"}]
+
+
+def test_rollback_does_not_guess_a_setting_it_could_not_read(connect, runlog, state):
+    srv, client = connect()
+    gw = srv.gateway("HQ-GW")
+    del gw["enable-https-inspection"]
+    plan = https_plan(client, runlog)
+    assert any("Rollback cannot put this back on HQ-GW" in w and "HTTPS Inspection" in w
+               for w in plan.warnings)
+    applied = apply_ok(client, plan, runlog, state)
+    assert undo_preview(state.get_rollback(applied.rollback_id))[0]["note"]
+    srv.reset_calls()
+    result = rollback(client, applied.rollback_id, log=runlog, state=state)
+    assert result.ok and result.steps[0].status == "manual"
+    assert "set-simple-gateway" not in srv.call_names()
+    assert any("Rollback cannot put this back" in w for w in result.warnings)
+
+
+def test_preview_flags_a_point_without_the_earlier_setting():
+    point = {"gateway": "HQ-GW", "objects": [
+        {"step": "https_gateway", "kind": "set", "describe": "Turn off HTTPS Inspection on HQ-GW",
+         "rollback": {"command": "set-simple-gateway",
+                      "payload": {"name": "HQ-GW", "enable-https-inspection": False}}}]}
+    assert "earlier version" in undo_preview(point)[0]["note"]
+
+
+# --------------------------------------------------------------------------- unfinished rollbacks
+
+
+def test_rollback_with_an_object_in_use_can_be_finished_later(connect, runlog, state):
+    srv, client = connect()
+    first = apply_ok(client, demo_plan(client, runlog), runlog, state)
+    client.call("add-threat-rule", {"layer": LAYER, "position": "bottom", "name": "Mine",
+                                    "action": "AIGuard-Demo", "protected-scope": HOST})
+    result = rollback(client, first.rollback_id, log=runlog, state=state)
+    assert result.ok and not result.complete and "Not finished yet" in result.message
+    point = state.get_rollback(first.rollback_id)
+    assert point["status"] == "rollback-partial" and point["install_pending"] is False
+    assert sorted(o["step"] for o in point["objects"]) == ["client_host", "profile"]
+    client.call("delete-threat-rule", {"layer": LAYER, "name": "Mine"})
+    client.publish()
+    again = rollback(client, first.rollback_id, log=runlog, state=state)
+    assert again.ok and again.complete
+    assert srv.find("host", HOST) is None and srv.find("threat-profile", "AIGuard-Demo") is None
+    assert state.get_rollback(first.rollback_id)["status"] == "rolled-back"
+
+
+def test_rollback_without_install_is_not_final(connect, runlog, state):
+    srv, client = connect()
+    applied = apply_ok(client, demo_plan(client, runlog), runlog, state)
+    result = rollback(client, applied.rollback_id, install=False, log=runlog, state=state)
+    assert result.ok and not result.complete
+    assert any("HQ-GW may still enforce the demo policy" in w for w in result.warnings)
+    point = state.get_rollback(applied.rollback_id)
+    assert point["status"] == "rollback-partial" and point["install_pending"] is True
+    assert point["objects"] == []
+    # without an installation there is nothing more to do for it, so it is not the default ...
+    assert state.latest_rollback(server=client.server, install=False) is None
+    # ... and with one it is finished
+    assert state.latest_rollback(server=client.server)["id"] == applied.rollback_id
+    installs = srv.state.install_count
+    final = rollback(client, applied.rollback_id, log=runlog, state=state)
+    assert final.ok and final.complete and srv.state.install_count == installs + 1
+    assert state.get_rollback(applied.rollback_id)["status"] == "rolled-back"
+
+
+def test_a_later_install_finishes_a_rollback_that_waited_for_one(connect, runlog, state):
+    srv, client = connect()
+    first = apply_ok(client, demo_plan(client, runlog), runlog, state)
+    rollback(client, first.rollback_id, install=False, log=runlog, state=state)
+    apply_ok(client, demo_plan(client, runlog), runlog, state)
+    assert state.get_rollback(first.rollback_id)["status"] == "rolled-back"
+
+
+def test_an_install_without_access_control_does_not_finish_an_https_rollback(connect, runlog,
+                                                                             state):
+    srv, client = connect(scenario="https_learning")
+    https = apply_ok(client, https_plan(client, runlog), runlog, state)
+    rollback(client, https.rollback_id, install=False, log=runlog, state=state)
+    apply_ok(client, demo_plan(client, runlog), runlog, state)     # Threat Prevention only
+    assert state.get_rollback(https.rollback_id)["status"] == "rollback-partial"
+
+
+# --------------------------------------------------------------------------- scope Any, take-over
+
+
+def test_scope_any_is_always_warned_about(connect, aiguard_home, runlog):
+    srv, client = connect()
+    plan = https_plan(client, runlog, scope="any", add_https_rule=True)
+    assert any("inspect all HTTPS traffic" in w and "Bypass" in w for w in plan.warnings)
+    plan = https_plan(client, runlog, add_https_rule=True)
+    assert not any("inspect all HTTPS traffic" in w for w in plan.warnings)
+    # also when the profile turns nothing off: the customer's own rules stop applying
+    tpl = load_template("ai-agent-security")
+    tpl.pop("_source")
+    step = next(s for s in tpl["steps"] if s["id"] == "profile")
+    step["payload"].update({"threat-emulation": True, "threat-extraction": True})
+    (aiguard_home / "templates").mkdir()
+    (aiguard_home / "templates" / "ai-agent-security.json").write_text(json.dumps(tpl),
+                                                                       encoding="utf-8")
+    plan = demo_plan(client, runlog, scope="any")
+    assert any("Your own rules in " + LAYER in w for w in plan.warnings)
+
+
+def test_profile_step_lists_its_protections(connect, runlog):
+    srv, client = connect()
+    text = demo_plan(client, runlog).step("profile").describe
+    assert "IPS on" in text and "Threat Emulation off" in text and "Threat Extraction off" in text
+
+
+def test_a_colleagues_objects_are_not_taken_over_silently(connect, runlog, state, tmp_path):
+    srv, client = connect()
+    colleague = State(tmp_path / "colleague.json")
+    apply_ok(client, demo_plan(client, runlog, lakera_project_id="proj-theirs"), runlog, colleague)
+    plan = demo_plan(client, runlog, lakera_project_id="proj-mine", track="Alert")
+    by_name = {name: [w for w in plan.warnings if w.startswith(name + " already exists")]
+               for name in (HOST, "AIGuard-Demo", "AI Guard Demo")}
+    assert all(len(found) == 1 for found in by_name.values()), plan.warnings
+    profile = by_name["AIGuard-Demo"][0]
+    for part in ("may belong to a colleague", "last changed by", "project proj-theirs -> proj-mine",
+                 "the API key", "Rollback deletes it", "--profile-name"):
+        assert part in profile, part
+    assert "track Log -> Alert" in by_name["AI Guard Demo"][0]
+    applied = apply_ok(client, plan, runlog, state)
+    notes = [u["note"] for u in undo_preview(state.get_rollback(applied.rollback_id))]
+    assert all("colleague" in n for n in notes)
+
+
+def test_own_recorded_objects_give_no_take_over_warning(connect, runlog, state):
+    srv, client = connect()
+    apply_ok(client, demo_plan(client, runlog), runlog, state)
+    plan = demo_plan(client, runlog)
+    assert plan.step("profile").action == "update"
+    assert not any("already exists" in w for w in plan.warnings)
+
+
+# --------------------------------------------------------------------------- content moderation
+
+
+def test_rollback_leaves_moderation_on_when_it_was_on_before(connect, runlog, state):
+    srv, client = connect()
+    srv.state.moderation["HQ-GW"] = True
+    plan = demo_plan(client, runlog, moderation=True)
+    assert "back to what it was before" in plan.step("moderation").rollback["describe"]
+    applied = apply_ok(client, plan, runlog, state)
+    assert applied.moderation_enabled is True
+    assert plan.step("moderation").status == "skipped" and len(srv.state.scripts) == 1
+    assert moderation_in_place(state.get_rollback(applied.rollback_id))
+    result = rollback(client, applied.rollback_id, log=runlog, state=state)
+    assert result.ok and srv.state.moderation == {"HQ-GW": True}
+
+
+def test_moderation_that_cannot_be_read_is_reported(connect, runlog, state):
+    srv, client = connect(scenario="script_no_read")
+    applied = apply_ok(client, demo_plan(client, runlog, moderation=True), runlog, state)
+    assert any("could not be read" in w and w.endswith("Set content moderation on HQ-GW to off")
+               for w in applied.warnings)
+    preview = undo_preview(state.get_rollback(applied.rollback_id))[0]
+    assert preview["step"] == "moderation" and "could not be read" in preview["note"]
+    result = rollback(client, applied.rollback_id, log=runlog, state=state)
+    assert result.moderation_enabled is False and srv.state.moderation == {"HQ-GW": False}
+
+
+def test_settings_are_restored_one_by_one():
+    v4, v6 = ("firewall.%s.prompt_injection.enable" % v for v in ("ipv4", "ipv6"))
+    payload = {"script": "confp_cli set -p %s -v true && confp_cli set -p %s -v true" % (v4, v6)}
+    read = plan_mod._parse_settings(payload, ["aiguard %s=true\naiguard %s=value:false" % (v4, v6)])
+    assert read == {v4: "true", v6: "false"}
+    entry = {"describe": "Put it back", "manual_steps": ["run: confp_cli set -p %s -v false" % v4],
+             "rollback": {"payload": {"script": payload["script"].replace("true", "false")}}}
+    plan_mod._set_script_undo(entry, read, "moderation")
+    assert entry["rollback"]["payload"]["script"] == (
+        "confp_cli set -p %s -v true && confp_cli set -p %s -v false" % (v4, v6))
+    assert entry["manual_steps"] == ["run: confp_cli set -p %s -v true" % v4]
+    assert entry["describe"] == "Set moderation to ipv4 on, ipv6 off"
+    # members that disagree, or a value that is missing: not known
+    assert plan_mod._parse_settings(payload, ["aiguard %s=true" % v4]) == {}
+    assert plan_mod._parse_settings(payload, ["aiguard %s=true\naiguard %s=true" % (v4, v6),
+                                              "aiguard %s=false" % v4]) == {}
+
+
+# --------------------------------------------------------------------------- logging and state
+
+
+def test_a_full_disk_for_the_log_does_not_stop_an_apply(connect, runlog, state, monkeypatch):
+    srv, client = connect()
+    plan = demo_plan(client, runlog)
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(runlog, "_ensure_open", full)
+    result = apply_ok(client, plan, runlog, state)
+    assert result.installed and result.rollback_id
+    assert "could not be written" in runlog.problem and "No space left" in runlog.problem
+
+
+def test_another_sessions_short_password_does_not_block_an_apply(connect, runlog, state):
+    srv, client = connect()
+    plan = demo_plan(client, runlog)
+    for word in ("Standard", "admin", "Demo"):
+        redact.register_secret(word, keep_tail=False)
+    result = apply_ok(client, plan, runlog, state)
+    assert state.get_rollback(result.rollback_id)["package"] == "Standard"
+
+
+@pytest.mark.parametrize("shorten", [plan_mod._short, cli._preview])
+def test_text_is_redacted_before_it_is_shortened(shorten):
+    secret = "fakeword" + secrets.token_hex(20)
+    redact.register_secret(secret, keep_tail=False)
+    assert secret[:12] not in shorten("x" * 20 + " " + secret + " more text", 50)
+
+
+def test_the_default_point_is_one_that_was_not_rolled_back_yet(state):
+    fresh = state.add_rollback({"server": "192.0.2.1", "status": "installed", "objects": []})
+    partial = state.add_rollback({"server": "192.0.2.1", "status": "rollback-partial",
+                                  "objects": [{"step": "client_host"}]})
+    assert state.latest_rollback(server="192.0.2.1")["id"] == fresh
+    state.mark_rollback(fresh, status="rolled-back")
+    assert state.latest_rollback(server="192.0.2.1")["id"] == partial
+
+
+def test_a_rollback_whose_install_failed_installs_on_the_next_run(connect, runlog, state):
+    srv, client = connect()
+    applied = apply_ok(client, demo_plan(client, runlog), runlog, state)
+    srv.scenarios = set(srv.scenarios) | {"install_fails"}
+    failed = rollback(client, applied.rollback_id, log=runlog, state=state)
+    assert not failed.ok and srv.find("threat-rule", "AI Guard Demo") is None
+    srv.scenarios = set(srv.scenarios) - {"install_fails"}
+    installs = srv.state.install_count
+    again = rollback(client, applied.rollback_id, log=runlog, state=state)
+    assert again.ok and again.complete and srv.state.install_count == installs + 1
+    assert state.get_rollback(applied.rollback_id)["status"] == "rolled-back"

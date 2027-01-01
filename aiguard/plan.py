@@ -1,4 +1,4 @@
-"""Change plans: build (read-only), apply (with approval), roll back (spec 4.1, 4.2).
+"""Change plans: build (read-only), apply (with approval), roll back.
 
 A plan is built from a data-driven template (:mod:`aiguard.templates`):
 
@@ -21,6 +21,9 @@ A plan is built from a data-driven template (:mod:`aiguard.templates`):
   has to finish by hand is a warning (``ApplyResult.notices``), not a failed apply.
 * :func:`rollback` undoes a rollback point in reverse order, publishes and installs.
   Objects that are already gone are skipped with a note, so running it twice is safe.
+  Created objects are deleted. Changed settings (HTTPS Inspection, content moderation) go
+  back to the values they had before the plan, as far as those could be read;
+  :func:`undo_preview` says what a rollback point will do.
 
 Template rendering: ``{var}`` inside a string is replaced by the variable's text; a
 string that is exactly ``"{var}"`` is replaced by the value itself (list, bool, dict).
@@ -46,10 +49,12 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import gateways as _gateways
+from . import paths as _paths
 from . import redact as _redact
 from .errors import AiguardError, ApprovalError, ConnectError, MgmtApiError, PlanError
 from .mgmt import api_version_tuple, failing_rule, release_for_api, show_outbound_certificate
 from .runlog import NullLog
+from .state import DONE_STATUSES, PARTIAL_STATUS, State
 from .templates import MARKER, load_template
 
 __all__ = [
@@ -60,6 +65,7 @@ __all__ = [
     "build_plan",
     "apply_plan",
     "rollback",
+    "undo_preview",
     "compute_plan_id",
     "client_host_name",
     "render_value",
@@ -146,6 +152,11 @@ class PlanStep:
     existing_uid: Optional[str] = None      # uid of the object found by the exists probe
     exists: Optional[dict] = None           # rendered read-only probe {"command", "payload"}
     secret_keys: List[str] = field(default_factory=list)   # names of secrets in payload
+    # What an update or set changes: [{"setting", "before", "after"}]; before None: unknown.
+    changes: List[dict] = field(default_factory=list)
+    # A gateway script sent first, which only reads the settings the step changes.
+    read_first: Optional[dict] = None
+    taken_over: bool = False                # a kit object this computer did not record
 
     def to_dict(self) -> dict:
         """Display-safe (no secrets)."""
@@ -160,6 +171,7 @@ class PlanStep:
             "manual_steps": list(self.manual_steps), "status": self.status,
             "message": self.message, "ms": self.ms, "result_uid": self.result_uid,
             "existing_uid": self.existing_uid, "secret_keys": list(self.secret_keys),
+            "changes": [dict(c) for c in self.changes], "taken_over": self.taken_over,
         })
 
 
@@ -202,8 +214,22 @@ class Plan:
         for s in self.steps:
             if not s.command or s.action in ("manual", "none"):
                 continue
+            if s.read_first:
+                out.append({"step": s.id, "command": s.command, "payload": s.read_first})
             out.append({"step": s.id, "command": s.command, "payload": s.display_payload})
         return _redact.redact_obj(out)
+
+    def forget_secrets(self) -> None:
+        """Replace the secret values in this plan by their masked form (the plan can then no
+        longer be applied)."""
+        self._secrets = {}  # type: ignore[attr-defined]
+        for s in self.steps:
+            if s.secret_keys:
+                s.payload = copy.deepcopy(s.display_payload)
+
+    def uses_secret(self, name: str, value: Optional[str]) -> bool:
+        """True when the plan was built with this value of the secret ``name``."""
+        return bool(value) and (getattr(self, "_secrets", None) or {}).get(name) == value
 
     @property
     def published(self) -> bool:
@@ -251,6 +277,9 @@ class ApplyResult:
     # Steps the user must finish by hand (e.g. a gateway script the administrator may not
     # run): five-field error dicts, shown as warnings; they do not make ``ok`` False.
     notices: List[dict] = field(default_factory=list)
+    # Rollback only: False when something is left (an object in use, a policy that was not
+    # installed) and the same id has to be rolled back again. ``ok`` stays True.
+    complete: bool = True
 
     @property
     def state_text(self) -> str:
@@ -261,7 +290,8 @@ class ApplyResult:
 
     def to_dict(self) -> dict:
         return _redact.redact_obj({
-            "ok": self.ok, "kind": self.kind, "plan_id": self.plan_id,
+            "ok": self.ok, "complete": self.complete, "kind": self.kind,
+            "plan_id": self.plan_id,
             "rollback_id": self.rollback_id, "published": self.published,
             "installed": self.installed, "message": self.message,
             "state": self.state_text, "warnings": list(self.warnings),
@@ -358,7 +388,8 @@ def _task_ids(resp: Any) -> List[str]:
 
 
 def _short(text: str, limit: int = 80) -> str:
-    text = " ".join(str(text or "").split())
+    # Redact first: a secret cut in half by the limit is no longer recognised.
+    text = " ".join(_redact.redact(str(text or "")).split())
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
@@ -890,6 +921,196 @@ def _already_set(current: dict, payload: dict, _top: bool = True) -> bool:
     return True
 
 
+# What the payload fields are called in text for people.
+_SETTING_NAMES = {
+    "enable-https-inspection": "HTTPS Inspection",
+    "https-inspection.deployment-mode": "deployment mode",
+    "ip-address": "address", "ipv4-address": "address", "ipv6-address": "address",
+    "ai-agent-security": "AI Agent Security", "ai-guard": "AI Agent Security",
+    "ai-agent-security-settings.project-id": "project",
+    "ai-guard-settings.project-id": "project",
+    "ips": "IPS", "anti-bot": "Anti-Bot", "anti-virus": "Anti-Virus",
+    "threat-emulation": "Threat Emulation", "threat-extraction": "Threat Extraction",
+    "action": "profile", "protected-scope": "scope", "install-on": "install on",
+}
+
+
+def _shown(value: Any) -> str:
+    """A setting's value in words."""
+    if value is None:
+        return "unknown"
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    return _text(value)
+
+
+def _settings_text(pairs: Iterable[Tuple[str, str]]) -> str:
+    return ", ".join("%s %s" % (_SETTING_NAMES.get(name, name), text) for name, text in pairs)
+
+
+def _comparable(value: Any) -> Any:
+    """Objects as the server shows them -> their names, as a payload writes them."""
+    if isinstance(value, list):
+        names = sorted(str(_comparable(v)) for v in value)
+        return names[0] if len(names) == 1 else names
+    if isinstance(value, dict):
+        return _gateways.object_name(value) or value
+    return value
+
+
+def _changes(current: dict, payload: dict, _prefix: str = "") -> List[dict]:
+    """``[{"setting", "before", "after"}]`` for each field of ``payload`` that differs from
+    ``current`` (the object as the server shows it). ``before`` None: not in the reply."""
+    out: List[dict] = []
+    for key, value in payload.items():
+        if not _prefix and key in ("name", "uid", "layer", "comments"):
+            continue
+        if isinstance(value, dict):
+            sub = current.get(key)
+            out.extend(_changes(sub if isinstance(sub, dict) else {}, value, _prefix + key + "."))
+            continue
+        before = current.get(key)
+        if key == "ip-address" and before is None:      # shown as ipv4-address / ipv6-address
+            before = current.get("ipv4-address") or current.get("ipv6-address")
+        if before is None or _comparable(before) != _comparable(value):
+            out.append({"setting": _prefix + key, "before": _comparable(before),
+                        "after": _comparable(value)})
+    return out
+
+
+def _restore_for(step: PlanStep, current: dict) -> dict:
+    """The rollback of a ``set`` step: write back the values the server had when the plan was
+    built, and only for the settings the plan changes. (The template cannot know them: a
+    fixed "off" turned HTTPS Inspection off on gateways that had it on before the demo.)
+
+    ``unknown`` lists settings the server did not report; rollback leaves those alone."""
+    base = step.rollback or {}
+    payload: Dict[str, Any] = {"name": step.payload.get("name")}
+    known = [c for c in step.changes if c["before"] is not None]
+    for change in known:
+        *parents, leaf = change["setting"].split(".")
+        target = payload
+        for part in parents:
+            target = target.setdefault(part, {})
+        target[leaf] = copy.deepcopy(change["before"])
+    describe = str(base.get("describe") or "Undo " + step.id)
+    if known:
+        describe += ": " + _settings_text((c["setting"], _shown(c["before"])) for c in known)
+    return dict(base, payload=payload, describe=describe,
+                unknown=[c["setting"] for c in step.changes if c["before"] is None])
+
+
+# ---- gateway scripts that set confp parameters (content moderation)
+
+_CONFP_SET_RE = re.compile(r"confp_cli set -p (\S+) -v (\S+)")
+
+
+def _read_first_payload(payload: dict) -> Optional[dict]:
+    """For a script made of ``confp_cli set`` commands: the payload of a script that only
+    prints the present values, one ``aiguard <parameter>=<value>`` line each. Else None."""
+    params = [p for p, _value in _CONFP_SET_RE.findall(str(payload.get("script") or ""))]
+    if not params:
+        return None
+    lines = ["echo \"aiguard %s=$(confp_cli get -p %s 2>/dev/null | tr -d '[:space:]')\"" % (p, p)
+             for p in params]
+    return dict(payload, **{"script-name": "AI Guard Demo Kit: read the present setting",
+                            "script": "; ".join(lines)})
+
+
+def _parse_settings(payload: dict, texts: Iterable[str]) -> Dict[str, str]:
+    """``{parameter: "true" | "false"}`` from the output of :func:`_read_first_payload`.
+    Empty unless every parameter was read and all cluster members agree."""
+    out: Dict[str, str] = {}
+    text = "\n".join(str(t) for t in texts)
+    for param, _value in _CONFP_SET_RE.findall(str(payload.get("script") or "")):
+        seen = set()
+        for reply in re.findall(r"aiguard %s=([^\r\n]*)" % re.escape(param), text):
+            m = re.search(r"(true|false)\W*$", reply.strip(), re.I)
+            seen.add(m.group(1).lower() if m else None)
+        if len(seen) != 1 or None in seen:
+            return {}
+        out[param] = seen.pop()
+    return out
+
+
+def _with_settings(text: str, values: Dict[str, str]) -> str:
+    return _CONFP_SET_RE.sub(lambda m: "confp_cli set -p %s -v %s" % (
+        m.group(1), values.get(m.group(1), m.group(2))), text)
+
+
+def _switches_text(values: Dict[str, str]) -> str:
+    """"off", or "ipv4 on, ipv6 off" when the two differ."""
+    words = {param: "on" if value == "true" else "off" for param, value in values.items()}
+    if len(set(words.values())) == 1:
+        return next(iter(words.values()))
+    return ", ".join("%s %s" % (p.split(".")[1] if p.count(".") > 1 else p, w)
+                     for p, w in sorted(words.items()))
+
+
+def _read_settings(client: Any, step: PlanStep, log: Any) -> Dict[str, str]:
+    """The present values of what the script ``step`` sets, or {} when they cannot be read."""
+    if not step.read_first:
+        return {}
+    try:
+        _resp, task = _call_and_wait(client, str(step.command), step.read_first,
+                                     what="reading the present setting")
+    except AiguardError as exc:
+        log.info("plan", "could not read the present setting of step %s" % step.id, error=exc.what)
+        return {}
+    values = _parse_settings(step.payload, (task or {}).get("messages") or [])
+    log.info("plan", "present setting of step %s" % step.id, values=values or "not readable")
+    return values
+
+
+def _set_script_undo(entry: dict, before: Dict[str, str], setting: str) -> None:
+    """Make a script's undo entry write back ``before``. When that is not known ({}), the
+    values in the template stay. ``setting``: what the script sets, for the text."""
+    payload = entry["rollback"]["payload"]
+    payload["script"] = _with_settings(str(payload.get("script") or ""), before)
+    entry["manual_steps"] = [_with_settings(m, before) for m in entry["manual_steps"]]
+    entry["describe"] = "Set %s to %s" % (
+        setting or "the gateway setting",
+        _switches_text(dict(_CONFP_SET_RE.findall(payload["script"]))))
+    entry["before"] = before or None
+
+
+def _recorded_uids(state: Any, server: str, domain: Optional[str]) -> set:
+    """UIDs of the kit objects that rollback points in this state file still cover."""
+    out = set()
+    for point in state.list_rollbacks():
+        if (point.get("status") in DONE_STATUSES or point.get("server") != server
+                or (point.get("domain") or "").lower() != (domain or "").lower()):
+            continue
+        out.update(str(o["uid"]) for o in point.get("objects") or []
+                   if isinstance(o, dict) and o.get("uid"))
+    return out
+
+
+_RENAME_FLAGS = {"profile": "--profile-name", "rule": "--rule-name"}
+
+
+def _take_over_warning(step: PlanStep, current: dict) -> str:
+    """The kit recognises its objects by their comment, and everybody's copy of the kit
+    writes the same one: say that this object is probably a colleague's."""
+    name = step.payload.get("name") or current.get("name")
+    who = (current.get("meta-info") or {}).get("last-modifier")
+    parts = ["%s already exists. It was made with AI Guard Demo Kit, but there is no record of "
+             "it on this computer, so it may belong to a colleague%s."
+             % (name, " (last changed by %s)" % who if who else "")]
+    if step.action == "update":
+        changes = ["%s %s -> %s" % (_SETTING_NAMES.get(c["setting"], c["setting"]),
+                                    _shown(c["before"]), _shown(c["after"]))
+                   for c in step.changes if c["before"] is not None]
+        if step.secret_keys:
+            changes.append("the API key")
+        parts.append("This plan changes it: %s." % ", ".join(changes) if changes else
+                     "This plan writes the same settings again.")
+    parts.append("Rollback deletes it.")
+    if step.id in _RENAME_FLAGS:
+        parts.append("To leave it alone, choose another name: %s" % _RENAME_FLAGS[step.id])
+    return " ".join(parts)
+
+
 def _options_dict(options: PlanOptions) -> Dict[str, Any]:
     return {k: getattr(options, k) for k in PlanOptions.__dataclass_fields__}
 
@@ -898,15 +1119,19 @@ def _options_dict(options: PlanOptions) -> Dict[str, Any]:
 
 
 def build_plan(client: Any, options: PlanOptions, *, secrets: Optional[Dict[str, str]] = None,
-               log: Any = None, gateway_info: Any = None, home: Any = None) -> Plan:
+               log: Any = None, gateway_info: Any = None, home: Any = None,
+               state: Any = None) -> Plan:
     """Build a plan. Makes read-only calls only (``show-*``).
 
     ``secrets``: ``{"lakera_api_key": "..."}`` when the template needs it.
     ``gateway_info``: the :class:`~aiguard.gateways.GatewayInfo` the caller already has
     (saves a discovery call); otherwise the gateway is looked up by ``options.gateway``.
     ``home``: aiguard home for lab template overrides (``<home>/templates``).
+    ``state``: where rollback points are kept; a kit object that none of them covers gets a
+    warning before the plan takes it over.
     """
     log = _log_of(client, log)
+    state = _state_or_default(state, home)
     t0 = time.monotonic()
     secrets = {str(k): str(v) for k, v in (secrets or {}).items() if v}
     for value in secrets.values():
@@ -1003,15 +1228,17 @@ def build_plan(client: Any, options: PlanOptions, *, secrets: Optional[Dict[str,
             ctx.set("ai." + key, value)
 
     install_def = next((s for s in tpl["steps"] if s.get("kind") == "install"), None) or {}
+    recorded = _recorded_uids(state, str(getattr(client, "server", "") or ""),
+                              getattr(client, "domain", None))
     steps: List[PlanStep] = []
     for raw in tpl["steps"]:
         if not _when_ok(raw.get("when"), flags):
             continue
-        steps.append(_build_step(client, raw, ctx, secrets, package, gw, warnings))
+        steps.append(_build_step(client, raw, ctx, secrets, package, gw, warnings, recorded))
 
-    lost = _lost_protection(steps, ctx, gw.name, everything=scope_low == "any")
-    if lost:
-        warnings.append(lost)
+    warnings.extend(w for w in (
+        _lost_protection(steps, ctx, gw.name, everything=scope_low == "any"),
+        _inspect_everything(steps, ctx, gw.name) if scope_low == "any" else None) if w)
 
     used = []
     for s in steps:
@@ -1055,10 +1282,13 @@ def _lost_protection(steps: Sequence[PlanStep], ctx: _Context, gateway: str, *,
     if profile is None or not any((s.command or "").endswith("-threat-rule") for s in steps):
         return None
     off = [label for key, label in _BLADES if profile.payload.get(key) is False]
-    if not off:
-        return None
-    blades = " and ".join([", ".join(off[:-1]), off[-1]]) if len(off) > 1 else off[0]
+    blades = " and ".join([", ".join(off[:-1]), off[-1]]) if len(off) > 1 else "".join(off)
     layer, name = ctx.peek("threat_layer"), profile.payload.get("name")
+    if not off:
+        return ("Your own rules in %s no longer apply to traffic through %s until you roll back: "
+                "the demo rule is the first rule, its scope is Any, and it uses the profile %s. "
+                "Use scope Any only on a lab gateway; otherwise limit the rule to this computer."
+                % (layer, gateway, name)) if everything else None
     if everything:
         return ("All traffic through %s loses %s, and your own rules in %s no longer apply to "
                 "it, until you roll back: the demo rule is the first rule, its scope is Any, and "
@@ -1069,8 +1299,24 @@ def _lost_protection(steps: Sequence[PlanStep], ctx: _Context, gateway: str, *,
             % (blades, ctx.peek("protected_scope"), layer, name))
 
 
+def _inspect_everything(steps: Sequence[PlanStep], ctx: _Context, gateway: str) -> Optional[str]:
+    """Warning for an HTTPS Inspection rule for all traffic at the top of its layer, or None."""
+    if not any((s.command or "").endswith("-https-rule") for s in steps):
+        return None
+    return ("%s will inspect all HTTPS traffic until you roll back: the demo rule is the first "
+            "rule in %s and its source is Any, so your own rules there, including Bypass rules, "
+            "no longer apply. Computers that do not trust the outbound CA will see certificate "
+            "errors. Use scope Any only on a lab gateway." % (gateway, ctx.peek("https_layer")))
+
+
+def _blade_text(payload: dict) -> str:
+    """"IPS on, Threat Emulation off" ... for the protections a threat profile sets."""
+    return ", ".join("%s %s" % (label, _shown(payload[key])) for key, label in _BLADES
+                     if isinstance(payload.get(key), bool))
+
+
 def _build_step(client: Any, raw: dict, ctx: _Context, secrets: Dict[str, str], package: str,
-                gw: Any, warnings: List[str]) -> PlanStep:
+                gw: Any, warnings: List[str], recorded: set) -> PlanStep:
     sid = raw["id"]
     kind = raw["kind"]
     r = _Renderer(ctx, secrets, sid)
@@ -1105,6 +1351,8 @@ def _build_step(client: Any, raw: dict, ctx: _Context, secrets: Dict[str, str], 
             payload = _merge(payload, r.render(extra, display=False))
             display = _merge(display, r.render(extra, display=True))
     secret_keys = list(r.used_secrets)
+    if command.endswith("-threat-profile") and _blade_text(payload):
+        describe += ". Protections: " + _blade_text(payload)
 
     rollback_def = None
     if raw.get("rollback"):
@@ -1115,6 +1363,7 @@ def _build_step(client: Any, raw: dict, ctx: _Context, secrets: Dict[str, str], 
             "payload": rr.render(rb.get("payload") or {}),
             "describe": rr.render(rb["describe"]) if rb.get("describe") else "Undo: " + (describe or sid),
             "manual_steps": [str(x) for x in rr.render(rb.get("manual_steps") or [])],
+            "setting": rr.render(rb.get("setting") or ""),
         }
     exists = None
     if raw.get("exists"):
@@ -1150,6 +1399,7 @@ def _build_step(client: Any, raw: dict, ctx: _Context, secrets: Dict[str, str], 
                             if release_for_api(have) else ""))
         return step
     if kind == "script":
+        step.read_first = _read_first_payload(payload) if step.rollback else None
         return step
 
     current = _probe(client, exists, warnings) if exists else None
@@ -1168,15 +1418,20 @@ def _build_step(client: Any, raw: dict, ctx: _Context, secrets: Dict[str, str], 
                 details={"step": sid, "command": (exists or {}).get("command"),
                          "uid": current.get("uid"), "type": current.get("type")})
         step.existing_uid = str(current.get("uid")) if current.get("uid") else None
+        step.taken_over = step.existing_uid not in recorded
         update = r.render(raw["update_command"]) if raw.get("update_command") else None
         if update and client.has(update):
             step.command = update
             step.action = "update"
             step.payload = _update_payload(step.payload)
             step.display_payload = _update_payload(step.display_payload)
+            step.changes = _changes(current, {k: v for k, v in step.display_payload.items()
+                                              if payload[k] == v})
         else:
             step.action = "none"
             step.message = "Already exists (created by AI Guard Demo Kit); kept as it is"
+        if step.taken_over:
+            warnings.append(_take_over_warning(step, current))
         return step
     # kind == "set"
     if exists and current is None:
@@ -1188,7 +1443,25 @@ def _build_step(client: Any, raw: dict, ctx: _Context, secrets: Dict[str, str], 
     if current is not None and not secret_keys and _already_set(current, payload):
         step.action = "none"
         step.message = "Already in place"
+        return step
+    if current is not None:
+        step.changes = _changes(current, {k: v for k, v in display.items() if payload[k] == v})
+        if step.changes:
+            step.describe += ": " + _settings_text(
+                (c["setting"], "%s -> %s" % (_shown(c["before"]), _shown(c["after"])))
+                for c in step.changes)
+        if step.rollback:
+            step.rollback = _restore_for(step, current)
+            if step.rollback["unknown"]:
+                warnings.append(_not_restored(step.rollback["unknown"], gw.name)
+                                + " Write down the present value before you apply the plan.")
     return step
+
+
+def _not_restored(settings: Iterable[str], gateway: str) -> str:
+    return ("Rollback cannot put this back on %s, because the management server did not say "
+            "what it was before: %s."
+            % (gateway, ", ".join(_SETTING_NAMES.get(s, s) for s in settings)))
 
 
 # --------------------------------------------------------------------------- apply
@@ -1245,6 +1518,11 @@ def _undo_entry(plan: Plan, step: PlanStep) -> Optional[dict]:
         "probe": copy.deepcopy(step.exists) if step.exists else None,
         "manual_steps": list(step.rollback.get("manual_steps") or []),
     }
+    if step.kind == "set":
+        entry["before"] = {c["setting"]: c["before"] for c in step.changes}
+        entry["unknown"] = list(step.rollback.get("unknown") or [])
+    if step.taken_over:
+        entry["taken_over"] = True
     return entry
 
 
@@ -1279,11 +1557,8 @@ def _notify_point(cb: Optional[Callable[[str], None]], rid: Optional[str], log: 
             pass
 
 
-def _state_or_default(state: Any) -> Any:
-    if state is not None:
-        return state
-    from .state import State
-    return State()
+def _state_or_default(state: Any, home: Any = None) -> Any:
+    return state if state is not None else State(_paths.state_path(home))
 
 
 def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
@@ -1521,6 +1796,7 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
         result.install_status = {k: "installed" for k, on in (
             ("access", install_step.payload.get("access")),
             ("threat_prevention", install_step.payload.get("threat-prevention", True))) if on}
+        _settle_installs(state, log, plan, install_step)
         if rid:
             _mark(state, log, rid, status="installed", installed_at=_now())
 
@@ -1534,7 +1810,20 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
             continue
         # Record how to undo the script before it runs (the gateway changes at once and
         # cannot be discarded): an interrupted or uncertain run can still be rolled back.
+        before = _read_settings(client, step, log)
+        if before and before == dict(_CONFP_SET_RE.findall(str(step.payload.get("script") or ""))):
+            # Nothing to change, so nothing for the rollback to undo either.
+            step.status = "skipped"
+            step.message = "Already %s; left as it is" % _switches_text(before)
+            _emit(progress_cb, log, step.id, "skipped", None, step.message)
+            if step.id == "moderation":
+                result.moderation_enabled = True
+                if rid:
+                    _mark(state, log, rid, moderation_on=True)
+            continue
         entry = _undo_entry(plan, step)
+        if entry and step.read_first:
+            _set_script_undo(entry, before, str(step.rollback.get("setting") or ""))
         if entry:
             entry["pending"] = True
             objects.append(entry)
@@ -1566,6 +1855,9 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
                 undo = ""
             elif rid:
                 _mark(state, log, rid, objects=objects, scripts_applied=True if err2 is None else None)
+        if entry and step.read_first and not before and (err2 is None or unknown):
+            result.warnings.append("The setting from before this plan could not be read. "
+                                   "Rollback will do this: %s" % entry["describe"])
         if err2 is None:
             if step.id == "moderation":
                 result.moderation_enabled = True
@@ -1610,6 +1902,20 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
              rollback_id=rid, published=result.published, installed=result.installed,
              steps=["%s:%s" % (s.id, s.status) for s in plan.steps])
     return result
+
+
+def _settle_installs(state: Any, log: Any, plan: Plan, step: PlanStep) -> None:
+    """This installation also finishes earlier rollbacks that only waited for one."""
+    try:
+        done = state.settle_installs(
+            server=plan.server, domain=plan.domain, gateway=plan.gateway, package=plan.package,
+            access=bool(step.payload.get("access")),
+            threat_prevention=bool(step.payload.get("threat-prevention", True)))
+    except (ValueError, TypeError, OSError) as exc:
+        log.warn("plan", "could not update earlier rollback points", error=str(exc))
+        return
+    if done:
+        log.info("plan", "earlier rollbacks are complete now", rollback_ids=done)
 
 
 def _after_discard_fix(fix: Iterable[str], again: str) -> List[str]:
@@ -1815,7 +2121,7 @@ def _apply_script(client: Any, step: PlanStep, cb: Optional[ProgressCb], log: An
         return exc
     step.ms = int((time.monotonic() - t0) * 1000)
     step.status = "done"
-    out = "; ".join((task or {}).get("messages") or [])[:300]
+    out = _short("; ".join((task or {}).get("messages") or []), 300)
     step.message = "Done" + (": " + out if out else "")
     log.info("plan", "script %s done" % step.id, targets=targets, output=out, ms=step.ms)
     _emit(cb, log, step.id, "done", 100, "Done")
@@ -1884,13 +2190,47 @@ def _script_error(plan: Plan, step: PlanStep, exc: AiguardError, rid: Optional[s
 # --------------------------------------------------------------------------- rollback
 
 
+def undo_preview(point: dict) -> List[dict]:
+    """What :func:`rollback` will do with a rollback point, in order: ``[{"step", "command",
+    "describe", "note"}]``. ``note`` (text or None) is something to check first."""
+    out = []
+    for entry in reversed(point.get("objects") or []):
+        if not isinstance(entry, dict):
+            continue
+        undo = entry.get("rollback") or {}
+        note = None
+        if entry.get("unknown"):
+            note = _not_restored(entry["unknown"], str(point.get("gateway") or "the gateway"))
+        elif entry.get("kind") == "set" and "before" not in entry:
+            note = ("an earlier version of the kit made this rollback point and did not record "
+                    "the setting from before the demo: check that this is what you want")
+        elif entry.get("kind") == "script" and "before" in entry and not entry["before"]:
+            note = "the setting from before the demo could not be read"
+        elif entry.get("taken_over"):
+            note = "existed before this plan and may belong to a colleague"
+        out.append(_redact.redact_obj({
+            "step": entry.get("step"), "command": undo.get("command"),
+            "describe": entry.get("describe") or "Undo %s" % entry.get("step"), "note": note}))
+    return out
+
+
+def _nothing_to_restore(entry: dict) -> bool:
+    """True for a changed setting whose earlier value is not known at all."""
+    payload = (entry.get("rollback") or {}).get("payload") or {}
+    return entry.get("kind") == "set" and bool(entry.get("unknown")) and not set(payload) - {"name"}
+
+
 def rollback(client: Any, rollback_id: str, *, install: bool = True,
              progress_cb: Optional[ProgressCb] = None, log: Any = None,
              state: Any = None) -> ApplyResult:
     """Undo a rollback point: scripts (e.g. moderation off) and object changes in reverse
     order, publish, then install (Threat Prevention; plus Access Control when the plan
-    installed it). Objects already gone are skipped with a note. On success the point is
-    marked ``rolled-back``; running it again does nothing."""
+    installed it). Objects already gone are skipped with a note. When everything is undone
+    the point is marked ``rolled-back``; running it again does nothing.
+
+    When an object is still in use, or ``install`` is False (the gateway then goes on
+    enforcing the demo policy), the point becomes ``rollback-partial``, keeps only what is
+    left, and the same id can be rolled back again (``ApplyResult.complete`` is False)."""
     log = _log_of(client, log)
     state = _state_or_default(state)
     point = state.get_rollback(rollback_id)
@@ -1942,13 +2282,16 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
         if cmd.startswith("delete-") and e.get("uid"):
             payload.pop("name", None)
             payload["uid"] = e["uid"]
-        action = ("script" if e.get("kind") == "script" else
+        action = ("manual" if _nothing_to_restore(e) else
+                  "script" if e.get("kind") == "script" else
                   "delete" if cmd.startswith("delete-") else "update")
         steps.append(PlanStep(id="undo-%s" % e.get("step"), kind=str(e.get("kind") or ""),
                               command=cmd, describe=str(e.get("describe") or "Undo %s" % e.get("step")),
                               payload=payload, display_payload=copy.deepcopy(payload), rollback=None,
                               manual_steps=list(e.get("manual_steps") or []), action=action,
                               exists=e.get("probe")))
+    undo_of = {id(s): e for s, e in zip(steps, entries)}
+    left: List[dict] = []       # entries that are still to undo after this run
     inst_def = point.get("install") or {}
     publish_step = PlanStep(id="publish", kind="publish", command="publish",
                             describe="Publish the session", payload={}, display_payload={},
@@ -1988,16 +2331,28 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
             if step is publish_step:
                 break
             current = step
+            entry = undo_of[id(step)]
+            if entry.get("unknown"):
+                result.warnings.append(_not_restored(entry["unknown"], str(gateway)))
+            if step.action == "manual":
+                step.status, step.message = "manual", "You do this: the earlier value is not known"
+                _emit(progress_cb, log, step.id, "manual", None, step.message)
+                continue
             if step.action == "script":
                 err2 = _apply_script(client, step, progress_cb, log)
                 if err2 is None:
                     scripts_done.append(step.id)
+                    if entry.get("step") == "moderation":
+                        result.moderation_enabled = bool(re.search(
+                            r"-v true\b", str(step.payload.get("script") or "")))
                 else:
+                    left.append(entry)
                     _manual_if_denied(step, err2, progress_cb, log)
                     script_errors.append(_script_error(None, step, err2, rid,  # type: ignore[arg-type]
                                                        installed=False, undoing=True))
                 continue
-            _undo_one(client, step, progress_cb, log, result.warnings)
+            if _undo_one(client, step, progress_cb, log, result.warnings):
+                left.append(entry)
             if step.status == "done":
                 changed += 1
         current = publish_step
@@ -2045,10 +2400,11 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
         result.message = err.state
         return result
 
+    left.reverse()      # back to the order in which they were applied
     _mark(state, log, rid, status="rollback-published" if result.published else status,
-          rollback_published_at=_now() if result.published else None)
+          rollback_published_at=_now() if result.published else None, objects=left)
     if install_step is not None:
-        fake_plan = Plan(plan_id=plan_id, server=p_server, domain=point.get("domain"),
+        fake_plan = Plan(plan_id=plan_id, server=c_server or p_server, domain=point.get("domain"),
                          gateway=str(gateway), package=str(package), threat_layer=None, steps=[],
                          warnings=[], created_at="")
         err3, task3 = _apply_install(client, fake_plan, install_step, progress_cb, log)
@@ -2075,6 +2431,7 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
         result.install_status = {k: "installed" for k, on in (
             ("access", ipayload.get("access")),
             ("threat_prevention", ipayload.get("threat-prevention", True))) if on}
+        _settle_installs(state, log, fake_plan, install_step)
     if script_errors:
         err4 = script_errors[0]
         err4.state = ("The demo objects were removed%s. Only this gateway setting is left; run the "
@@ -2085,7 +2442,16 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
         result.message = err4.state
         _mark(state, log, rid, status="rollback-incomplete", script_error=_short(err4.what, 200))
         return result
-    _mark(state, log, rid, status="rolled-back", rolled_back_at=_now(),
+    # Without an installation the gateway goes on enforcing the demo policy. Only a later run
+    # of a point that was installed after its changes has nothing to install.
+    install_pending = bool(package and gateway) and not result.installed and (
+        changed > 0 or point.get("install_pending") is not False)
+    result.complete = not left and not install_pending
+    if install_pending:
+        result.warnings.append("The policy was not installed, so %s may still enforce the demo "
+                               "policy. Install the policy to finish the rollback." % gateway)
+    _mark(state, log, rid, status="rolled-back" if result.complete else PARTIAL_STATUS,
+          rolled_back_at=_now() if result.complete else None, install_pending=install_pending,
           rollback_installed=bool(result.installed))
     result.ok = True
     skipped = [s.id for s in steps if s.status == "skipped" and s.kind not in ("publish", "install")]
@@ -2095,12 +2461,17 @@ def rollback(client: Any, rollback_id: str, *, install: bool = True,
         if scripts_done else "",
         ", installed the policy on %s" % gateway if result.installed else "",
         (" (skipped: %s)" % ", ".join(skipped)) if skipped else "")
+    if not result.complete:
+        result.message += " Not finished yet. Run aiguard rollback %s again%s." % (
+            rid, " when %s is no longer in use" % ", ".join(
+                str(e.get("name") or e.get("step")) for e in left) if left else "")
     log.info("plan", result.message, steps=["%s:%s" % (s.id, s.status) for s in steps])
     return result
 
 
 def _undo_one(client: Any, step: PlanStep, cb: Optional[ProgressCb], log: Any,
-              warnings: List[str]) -> None:
+              warnings: List[str]) -> bool:
+    """Undo one object change. True when the object is still there because it is in use."""
     t0 = time.monotonic()
     step.status = "running"
     _emit(cb, log, step.id, "running", None, step.describe)
@@ -2111,13 +2482,13 @@ def _undo_one(client: Any, step: PlanStep, cb: Optional[ProgressCb], log: Any,
         if obj is None:
             step.status, step.message = "skipped", "Already gone"
             _emit(cb, log, step.id, "skipped", None, step.message)
-            return
+            return False
         if not _is_ours(obj):
             step.status = "skipped"
             step.message = "Kept: this object was not created by AI Guard Demo Kit"
             warnings.append("%s: %s" % (step.describe, step.message))
             _emit(cb, log, step.id, "skipped", None, step.message)
-            return
+            return False
     try:
         _call_and_wait(client, cmd, step.payload, what=step.describe or cmd,
                        on_progress=lambda pct, st, msg: _emit(cb, log, step.id, "running", pct,
@@ -2128,17 +2499,18 @@ def _undo_one(client: Any, step: PlanStep, cb: Optional[ProgressCb], log: Any,
             step.ms = int((time.monotonic() - t0) * 1000)
             log.info("plan", "%s: already gone" % step.id, command=cmd)
             _emit(cb, log, step.id, "skipped", None, step.message)
-            return
+            return False
         said = " ".join(str(x or "") for x in (exc.server_said, exc.what))
         if cmd.startswith("delete-") and exc.api_code in _VALIDATION_CODES and _IN_USE_RE.search(said):
             step.status = "skipped"
             step.message = "Kept: still in use (%s)" % _short(exc.server_said or exc.what, 160)
             warnings.append("%s: %s" % (step.describe, step.message))
             _emit(cb, log, step.id, "skipped", None, step.message)
-            return
+            return True
         raise
     step.ms = int((time.monotonic() - t0) * 1000)
     step.status = "done"
     step.message = "Deleted" if cmd.startswith("delete-") else "Done"
     log.info("plan", "undo %s done" % step.id, command=cmd, ms=step.ms)
     _emit(cb, log, step.id, "done", 100, step.message)
+    return False

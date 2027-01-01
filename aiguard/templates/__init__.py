@@ -1,4 +1,4 @@
-"""Data-driven policy templates (spec 4.1).
+"""Data-driven policy templates.
 
 Built-in templates are JSON files next to this module (package data):
 
@@ -10,6 +10,12 @@ Built-in templates are JSON files next to this module (package data):
 Optional per-step keys: ``min_api_version`` (the step becomes a "You do this" manual step
 on an older Management API) and ``api_payload`` (``{"2": {...}}``: fields merged into the
 payload when the server's API is at least that version).
+
+The ``rollback`` of a ``set`` step gives only the command and the text: the values to write back
+are the ones the server reports when the plan is built. The ``rollback`` of a script made of
+``confp_cli set`` commands gets the values read just before the script runs; the ones in the
+template are used when they cannot be read. Its ``setting`` names what the script sets
+("content moderation on {gateway}"), for the text of the rollback point.
 
 The lab can adjust a template without code changes: a file
 ``<aiguard home>/templates/<id>.json`` (same format) overrides the built-in one with
