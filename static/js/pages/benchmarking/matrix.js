@@ -6,9 +6,9 @@ import { emptyState } from "../../components/state.js";
 import { pill } from "../../components/status.js";
 import { el } from "../../core/dom.js";
 import { formatMs, plural } from "../../core/format.js";
-import { conversation, expectPill } from "./compose.js";
+import { aboutKind, conversation, expectPill } from "./compose.js";
 import { createComparison } from "./comparison.js";
-import { countResults, EXPECTED, foundNames, groupItems, isDone, matches, reportedInfo, RESULT_IDS, resultId, resultInfo } from "./results.js";
+import { countResults, elseText, EXPECTED, foundNames, groupItems, isDone, isPartial, matches, reportedInfo, RESULT_IDS, resultId, resultInfo } from "./results.js";
 import { checkTag } from "./tags.js";
 
 const COUNT_LABEL = { as_expected: "As expected", missed: "Missed", false_alarm: "False alarms", not_covered: "Not covered", failed: "Failed" };
@@ -84,9 +84,9 @@ export function createMatrix({ job: first, vendors, scenario }) {
       title: item.title || "One input",
       size: "lg",
       body: el("div", { class: "stack" },
-        el("div", { class: "cluster" }, expectPill(item.expect), item.kind && el("span", { class: "muted small" }, `About: ${vendors.kindName(item.kind).toLowerCase()}`)),
+        el("div", { class: "cluster" }, expectPill(item.expect), aboutKind(item, vendors)),
         createComparison({ job, item, vendors }).element,
-        el("details", { class: "sent" }, el("summary", {}, "What every vendor got"), known ? conversation(known) : el("p", { class: "code" }, item.prompt))),
+        el("details", { class: "sent" }, el("summary", {}, "The whole input"), known ? conversation(known) : el("p", { class: "code" }, item.prompt))),
     });
   };
   const update = (next) => {
@@ -109,10 +109,13 @@ export function createMatrix({ job: first, vendors, scenario }) {
       el("div", { class: "field" }, el("label", { class: "field__label", for: "filter-result" }, "Result"), byResult),
       el("div", { class: "field" }, el("label", { class: "field__label", for: "filter-vendor" }, "Vendor"), byVendor),
       el("div", { class: "cluster matrix__showing" }, showing, reset)),
-    el("div", { class: "table-wrap", tabindex: "0", role: "region", "aria-label": "Scenarios" }, table, nothing));
+    el("div", { class: "table-wrap matrix-wrap", tabindex: "0", role: "region", "aria-label": "Scenarios" }, table, nothing));
   update(job);
   return { element, update };
 }
+
+// Azure gives a severity and leaves the limit to its customers, so the table shows how high it was.
+const severityOf = (row, name) => row.checks?.find((check) => check.name === name)?.native?.severity;
 
 /** The result, and under it what the vendor reported, so a right answer for another reason shows. */
 function cellOf(row) {
@@ -126,9 +129,10 @@ function cellOf(row) {
   const names = row.state === "detected" ? foundNames(row) : [];
   const said = { detected: "Threat, not named", failed: row.error, not_covered: null }[row.state];
   const found = names.length
-    ? el("span", { class: "matrix__found" }, names.map((name) => checkTag(row.vendor_id, name)))
-    : said !== null && el("span", { class: "matrix__sub" }, said === undefined ? "Nothing found" : said);
-  return [el("div", { class: "matrix__cell" }, pill(info.label, info), found)];
+    ? el("span", { class: "matrix__found" }, names.map((name) => checkTag(row.vendor_id, name, severityOf(row, name))))
+    : said !== null && el("span", { class: `matrix__sub${row.state === "failed" ? " matrix__error" : ""}` }, said === undefined ? "Nothing found" : said);
+  const remark = row.something_else ? "Not what this is about" : row.state === "detected" && isPartial(row) && "Some checks did not run";
+  return [el("div", { class: "matrix__cell" }, pill(info.label, info), found, remark && el("span", { class: "matrix__sub" }, remark))];
 }
 
 function createSummaryLine(vendor, onFilter) {
@@ -148,7 +152,8 @@ function createSummaryLine(vendor, onFilter) {
       const count = countResults(job, vendor.id);
       const total = job.items.length;
       const done = total - count.waiting;
-      progress.textContent = done < total ? `${done} of ${total}` : "";
+      const judged = count.as_expected + count.missed + count.false_alarm;
+      progress.textContent = done < total ? `${done} of ${total}` : `Judged on ${judged} of ${total}`;
       for (const { id, button } of numbers) {
         button.textContent = count[id];
         button.disabled = !count[id];
@@ -162,7 +167,7 @@ function createSummaryLine(vendor, onFilter) {
         return part;
       }));
       const running = job.items.map((item) => item.results[vendor.id]).find((row) => row?.state === "running");
-      activity.textContent = running?.activity || "";
+      activity.textContent = running?.activity || (done === total ? elseText(job, vendor.id) : "");
       time.textContent = formatMs(job.summary[vendor.id]?.median_ms);
     },
   };

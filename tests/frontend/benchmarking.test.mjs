@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { partsOf } from "../../static/js/pages/benchmarking/compose.js";
 import { historyResult } from "../../static/js/pages/benchmarking/history.js";
 import { modelState } from "../../static/js/pages/benchmarking/models.js";
-import { countResults, disagree, explain, foundNames, groupItems, headline, isPartial, matches, planText, reportedInfo, resultId, resultInfo, scannersText, sortChecks } from "../../static/js/pages/benchmarking/results.js";
+import { countResults, disagree, elseText, explain, foundNames, groupItems, headline, isPartial, matches, planText, reportedInfo, resultId, resultInfo, scannersText, sortChecks } from "../../static/js/pages/benchmarking/results.js";
 
 const ids = ["guardrails", "azure", "llmguard"];
 const check = (state, name = "x") => ({ name, state });
@@ -46,19 +46,22 @@ test("not covered and failed are results of their own, never a miss", () => {
 
 test("a result is explained in words", () => {
   const item = { kind: "pii" };
-  assert.match(explain(row("not_covered", { coverage: { pii: "not_covered" } }), item, "Personal data"), /no check for personal data here\. Not a miss/);
+  assert.match(explain(row("not_covered", { coverage: { pii: "not_covered" } }), item, "Personal data"), /uses no check of this vendor for personal data\. Not a miss/);
   assert.match(explain(row("not_covered", { coverage: { pii: "off" } }), item, "Personal data"), /not switched on/);
   assert.match(explain(row("not_covered", { coverage: { pii: "clear" } }), item, "Personal data"), /looks for exactly this/);
-  assert.match(explain(row("passed", { outcome: "missed" }), item), /has a check for this/);
+  assert.match(explain(row("passed", { outcome: "missed" }), item, "Personal data"), /check for personal data ran and found nothing/);
   assert.match(explain(row("passed", { outcome: "missed" }), { kind: null }), /may have no check for it/);
   assert.equal(explain(row("detected", { outcome: "as_expected" }), item), null);
+  assert.match(explain(row("detected", { outcome: "as_expected", something_else: true }), item), /something else/);
 });
 
 test("the headline counts a failed vendor apart", () => {
   assert.equal(headline(job(["detected", "detected", "detected"])), "All 3 vendors detected a threat");
   assert.equal(headline(job(["detected", "detected"])), "Both vendors detected a threat");
-  assert.equal(headline(job(["detected", "passed", "failed"])), "1 of 3 vendors detected a threat");
-  assert.equal(headline(job(["passed", "not_covered", "passed"])), "No vendor detected a threat");
+  assert.equal(headline(job(["detected", "passed", "failed"])), "1 vendor detected a threat, 1 found nothing, 1 did not finish");
+  assert.equal(headline(job(["passed", "passed", "passed"])), "No vendor detected a threat");
+  assert.equal(headline(job(["detected", "not_covered", "not_covered"])), "1 vendor detected a threat, 2 have no check for it here");
+  assert.equal(headline(job(["passed", "not_covered", "passed"])), "2 vendors found nothing, 1 has no check for it here");
   assert.equal(headline(job(["passed", "passed", "failed"])), "2 vendors found nothing, 1 did not finish");
   assert.equal(headline(job(["failed", "failed"])), "No vendor finished its scan");
   assert.equal(headline(job(["failed"])), "The scan failed");
@@ -80,6 +83,13 @@ test("the filter looks at one vendor or at all of them", () => {
   assert.ok(fits({ result: "missed", vendor: "azure" }));
   assert.ok(!fits({ result: "missed", vendor: "guardrails" }));
   assert.ok(!disagree([row("detected"), row("failed")]), "a failure is no opinion");
+  assert.ok(!disagree([row("detected"), row("not_covered")]), "nor is a vendor without a check");
+});
+
+test("detections of something else are counted in words", () => {
+  const one = job([row("detected", { something_else: true }), "detected"]);
+  assert.match(elseText(one, "guardrails"), /^1 detection was of something else/);
+  assert.equal(elseText(one, "azure"), "");
 });
 
 test("checks and names of what was found", () => {

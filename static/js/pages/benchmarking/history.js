@@ -103,7 +103,8 @@ export function createHistory({ onOpen, onCleared }) {
     if (!sure) return;
     try {
       const { deleted } = await api.post("/api/benchmark/clear");
-      toast(`${plural(deleted, "benchmark run")} deleted. Playground and Gateway Mode runs are still there.`, "success");
+      if (!deleted) toast("There were no benchmark runs to delete.");
+      else toast(`${plural(deleted, "benchmark run")} deleted. Playground and Gateway Mode runs are still there.`, "success");
       page = 1;
       onCleared();
     } catch (error) {

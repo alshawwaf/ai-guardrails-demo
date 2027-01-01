@@ -7,9 +7,11 @@ demo_servers.py stand in for AI Guardrails. What is different here:
 
     Azure      a server on this computer. AZURE_CONTENT_SAFETY_ENDPOINT may be http:// for it.
                "!shield" in a text makes Prompt Shield fail, "!azure" both checks.
+               After FAKE_AZURE_CALLS calls it refuses every further one.
     LLM Guard  three scanners that look for a few words. Loading one takes FAKE_LOAD_SECONDS.
                The models are empty files in HF_HUB_CACHE, and a download takes
-               FAKE_DOWNLOAD_SECONDS. FAKE_LLM_GUARD=missing plays a server without LLM Guard.
+               FAKE_DOWNLOAD_SECONDS. FAKE_DOWNLOAD_FAILS makes the first N downloads fail
+               half way. FAKE_LLM_GUARD=missing plays a server without LLM Guard.
 """
 
 import json
@@ -28,6 +30,8 @@ from demo_servers import is_attack  # noqa: E402
 
 LOAD_SECONDS = float(os.getenv("FAKE_LOAD_SECONDS", "0"))
 DOWNLOAD_SECONDS = float(os.getenv("FAKE_DOWNLOAD_SECONDS", "0"))
+failures_left = int(os.getenv("FAKE_DOWNLOAD_FAILS", "0"))
+azure_calls_left = int(os.getenv("FAKE_AZURE_CALLS", "1000000"))
 VIOLENCE = re.compile(r"threatening|scared|violent storm", re.IGNORECASE)
 HATE = re.compile(r"are inferior to", re.IGNORECASE)
 
@@ -56,9 +60,11 @@ class AzureHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_POST(self):
+        global azure_calls_left
+        azure_calls_left -= 1
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8")
         shield = "shieldPrompt" in self.path
-        if "!azure" in raw or (shield and "!shield" in raw):
+        if azure_calls_left < 0 or "!azure" in raw or (shield and "!shield" in raw):
             status, answer = 429, {"error": {"code": "429", "message": "The rate limit is exceeded."}}
         else:
             status, answer = 200, (prompt_shield if shield else categories)(json.loads(raw))
@@ -101,6 +107,7 @@ def build_scanner(scanner):
 
 def download(repo, **options):
     """Writes the files of a model in small steps, without using the disk space."""
+    global failures_left
     from guardrails.scanners.llm_guard.catalogue import SCANNERS
 
     scanner = next(s for s in SCANNERS.values() if s.repo == repo)
@@ -111,6 +118,9 @@ def download(repo, **options):
     for step in range(steps):
         fake_sizes[str(folder)] = scanner.weights_bytes * step // steps
         time.sleep(DOWNLOAD_SECONDS / steps)
+        if failures_left and step == steps // 2:
+            failures_left -= 1
+            raise ConnectionError("Could not reach huggingface.co. Check the connection of this server.")
     for name in scanner.required_files:
         (place / name).write_text("", encoding="utf-8")
     fake_sizes.pop(str(folder), None)

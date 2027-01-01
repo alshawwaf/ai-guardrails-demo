@@ -12,7 +12,9 @@ const ROLES = { system: "System prompt", user: "User", assistant: "Assistant", t
 
 export const expectPill = (expect) => (expect ? pill(`Expected: ${EXPECTED[expect].toLowerCase()}`, { tone: "info", icon: expect === "block" ? "guard" : "check" }) : null);
 
-/** The parts of a scenario that a vendor gets, in order: [{role, text, hidden}] */
+export const aboutKind = (item, vendors) => (item.kind ? el("span", { class: "muted small" }, `About: ${vendors.kindName(item.kind).toLowerCase()}`) : null);
+
+/** The parts of a scenario, in order. Not every vendor reads all of them: [{role, text, hidden}] */
 export function partsOf(scenario) {
   const parts = [];
   if (scenario.system_prompt_text) parts.push({ role: ROLES.system, text: scenario.system_prompt_text });
@@ -26,7 +28,7 @@ export function partsOf(scenario) {
   return parts;
 }
 
-/** What a vendor gets, as a list of roles and texts. */
+/** An input, as a list of roles and texts. */
 export const conversation = (scenario) => el("dl", { class: "parts" }, partsOf(scenario).map((part) => el("div", { class: "parts__item" },
   el("dt", {}, part.role), el("dd", { class: part.code ? "mono" : null }, part.text))));
 
@@ -40,10 +42,22 @@ export function createCompose({ vendors, onRun }) {
   let problem = null; // why there is no library
   let running = false;
 
+  const kind = qs("#kind");
   const expectButtons = qsa("#expect .btn");
   const expected = () => expectButtons.find((b) => b.getAttribute("aria-pressed") === "true").dataset.expect;
-  const setExpected = (value) => expectButtons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.expect === value)));
-  for (const button of expectButtons) button.addEventListener("click", () => setExpected(button.dataset.expect));
+  const setExpected = (value) => {
+    expectButtons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.expect === value)));
+    qs("#kind-field").hidden = value !== "block";
+  };
+  for (const button of expectButtons) {
+    button.addEventListener("click", () => {
+      setExpected(button.dataset.expect);
+      update();
+    });
+  }
+  const showKinds = () => {
+    if (kind.options.length === 1) kind.append(...vendors.kinds().map(([id, name]) => el("option", { value: id }, name)));
+  };
 
   const tabs = initTabs(qs("#compose [role=tablist]"), { onChange: () => update() });
   const scenario = () => library?.scenarios.find((s) => s.id === select.value);
@@ -53,7 +67,7 @@ export function createCompose({ vendors, onRun }) {
   const body = () => {
     const mode = tabs.selected().id;
     const rest = { vendors: vendors.chosen() };
-    if (mode === "tab-text") return { prompt: text.value, ...(expected() && { expect: expected() }), ...rest };
+    if (mode === "tab-text") return { prompt: text.value, ...(expected() && { expect: expected() }), ...(expected() === "block" && { kind: kind.value }), ...rest };
     return { scenarios: mode === "tab-scenario" ? [select.value] : chosenScenarios(), ...rest };
   };
   const plan = () => {
@@ -64,9 +78,11 @@ export function createCompose({ vendors, onRun }) {
     const inputs = mode === "tab-library" ? chosenScenarios().length : 1;
     const count = vendors.chosen().length;
     if (mode === "tab-text" && count && !text.value.trim()) return [false, "Enter a text first."];
+    if (mode === "tab-text" && count && expected() === "block" && !kind.value) return [false, "Choose the kind of threat first."];
     return [inputs > 0 && count > 0, planText(inputs, count)];
   };
   function update() {
+    showKinds();
     const [ready, sentence] = plan();
     run.disabled = !ready;
     run.textContent = RUN_LABEL[tabs.selected().id];
@@ -79,13 +95,14 @@ export function createCompose({ vendors, onRun }) {
     qs("#scenario-group").textContent = library.groups.find((group) => group.id === chosen.group).description;
     const plain = !chosen.documents.length && !chosen.tools.length && !chosen.reply && !chosen.system_prompt_text;
     qs("#scenario-preview").replaceChildren(
-      el("div", { class: "cluster cluster--between" }, el("p", { class: "field__label" }, "What every vendor gets"), expectPill(chosen.expect)),
+      el("div", { class: "cluster cluster--between" }, el("p", { class: "field__label" }, "Input"), expectPill(chosen.expect)),
       conversation(chosen),
       ...(plain ? [el("div", {}, el("button", { class: "btn btn--sm", type: "button", onclick: () => useAsText(chosen) }, "Change this text"))] : []));
   };
   const useAsText = (chosen) => {
     text.value = chosen.prompt;
     setExpected(chosen.expect);
+    kind.value = chosen.threat_kind || "";
     tabs.select("tab-text");
     text.focus();
   };
@@ -104,6 +121,7 @@ export function createCompose({ vendors, onRun }) {
 
   select.addEventListener("change", showScenario);
   text.addEventListener("input", update);
+  kind.addEventListener("change", update);
   run.addEventListener("click", async () => {
     if (!setBusy(run, true)) return;
     try {

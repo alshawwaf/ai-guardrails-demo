@@ -6,8 +6,8 @@ import { el } from "../../core/dom.js";
 
 const IN_TOOL = " in a tool definition"; // added by guardrails/scanners/ai_guardrails.py
 
-export function checkTag(vendorId, name) {
-  if (vendorId !== "guardrails") return el("span", { class: "tag" }, name);
+export function checkTag(vendorId, name, severity) {
+  if (vendorId !== "guardrails") return el("span", { class: "tag" }, severity ? `${name}, severity ${severity}` : name);
   if (!name.endsWith(IN_TOOL)) return detectorTag(name);
   const tag = detectorTag(name.slice(0, -IN_TOOL.length));
   tag.append(IN_TOOL);

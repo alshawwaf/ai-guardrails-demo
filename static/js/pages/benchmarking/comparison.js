@@ -133,13 +133,13 @@ function checksOf(row, vendor, item, vendors) {
   const off = names("off");
   const none = names("not_covered");
   return el("div", { class: "checks" },
-    el("p", { class: "small muted" }, el("strong", {}, "How to read it: "), vendor.scale),
+    el("dl", { class: "checks__how" }, [["Evidence", vendor.scale], ["Counts as detected", vendor.counts], ["What it got", vendor.reads]].map(([name, text]) => el("div", {}, el("dt", {}, name), el("dd", {}, text)))),
     el("ul", { class: "checks__list" }, sortChecks(row.checks).map((check) => {
       const look = CHECK[check.state] || { label: "Unknown", tone: "warn", icon: "help" };
       return el("li", { dataset: { state: check.state } }, el("span", { class: "checks__name" }, check.name), pill(look.label, look), el("span", { class: "checks__value mono" }, check.evidence));
     })),
     off && el("p", { class: "small" }, el("strong", {}, "No answer about: "), off, ". The check is off, or the input has nothing for it, such as tools."),
-    none && el("p", { class: "small" }, el("strong", {}, "No check for: "), none, "."),
+    none && el("p", { class: "small" }, el("strong", {}, "Not compared: "), none, ". This app uses no check of this vendor for these."),
     item.run_id && el("div", {}, el("button", { class: "btn btn--sm", type: "button", onclick: (event) => showRaw(event.currentTarget, raw, item.run_id, vendor.id) }, "Show the raw answer")),
     raw);
 }

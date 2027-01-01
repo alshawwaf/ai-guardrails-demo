@@ -7,7 +7,7 @@ import { api, ApiError, isSignedOut } from "../../core/api.js";
 import { announce, el, qs, setBusy } from "../../core/dom.js";
 import { plural } from "../../core/format.js";
 import { poll } from "../../core/poll.js";
-import { conversation, expectPill } from "./compose.js";
+import { aboutKind, conversation, expectPill } from "./compose.js";
 import { createComparison } from "./comparison.js";
 import { createMatrix } from "./matrix.js";
 import { formatWhen, headline } from "./results.js";
@@ -68,9 +68,9 @@ export function createResult({ vendors, scenario, onState }) {
     const known = item.id && scenario(item.id);
     const comparison = createComparison({ job, item, vendors });
     const input = el("div", { class: "result__input" },
-      el("div", { class: "cluster" }, el("span", { class: "field__label" }, item.title || "Your own text"), expectPill(item.expect)),
+      el("div", { class: "cluster" }, el("span", { class: "field__label" }, item.title || "Your own text"), expectPill(item.expect), aboutKind(item, vendors)),
       el("p", { class: "result__prompt" }, item.prompt),
-      known && conversationIsLonger(known) && el("details", { class: "sent" }, el("summary", {}, "What every vendor got"), conversation(known)));
+      known && conversationIsLonger(known) && el("details", { class: "sent" }, el("summary", {}, "The whole input"), conversation(known)));
     return {
       element: el("div", {}, common.head, common.bar, common.notices, input, comparison.element),
       update(next) {

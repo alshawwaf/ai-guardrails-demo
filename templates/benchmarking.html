@@ -17,6 +17,21 @@
   <section aria-labelledby="vendors-title">
     <h2 class="sr-only" id="vendors-title">Vendors</h2>
     <div class="vendors" id="vendors"></div>
+    <details class="method" id="method" hidden>
+      <summary>How this comparison works, and its limits</summary>
+      <div class="card method__body">
+        <div class="table-wrap" tabindex="0" role="region" aria-label="What each vendor gets">
+          <table class="table method__vendors" id="method-vendors"></table>
+        </div>
+        <ul class="method__limits">
+          <li>The kinds of threats are the ones AI Guardrails has detectors for. Azure and LLM Guard have checks that this app does not use.</li>
+          <li>“Not covered” means that this app ran no check of the vendor for the threat. It is never counted as a miss.</li>
+          <li>The scenarios and their expected results were written for this app, around what AI Guardrails detects. They are not a neutral test set. Test your own texts as well.</li>
+          <li>A detection counts as expected also when the vendor found something else. The result then says so.</li>
+          <li>Every input is scanned once. The time is measured on this server. It has the network in it for a cloud service, and the speed of this server for LLM Guard.</li>
+        </ul>
+      </div>
+    </details>
   </section>
 
   <section class="card card--flush" id="compose" aria-labelledby="compose-title">
@@ -42,6 +57,13 @@
         </div>
         <p class="help" id="expect-help">With “Detect it” or “Let it pass”, the result says who missed it and who raised a false alarm.</p>
       </div>
+      <div class="field compose__kind" id="kind-field" hidden>
+        <label class="field__label" for="kind">What kind of threat is it?</label>
+        <select class="select" id="kind">
+          <option value="">Choose a kind</option>
+        </select>
+        <p class="help">A vendor without a check for this kind is “Not covered”, not “Missed”.</p>
+      </div>
     </div>
 
     <div class="compose__panel compose__panel--split" role="tabpanel" id="panel-scenario" hidden>
@@ -58,7 +80,7 @@
         <legend class="field__label">Groups to run</legend>
         <div class="groups" id="groups"></div>
       </fieldset>
-      <p class="help">The scenarios come with this app, and so does the expected result of each one. Test your own texts as well.</p>
+      <p class="help">The scenarios and their expected results were written for this app, around what AI Guardrails detects. Test your own texts as well.</p>
     </div>
 
     <div class="compose__run">

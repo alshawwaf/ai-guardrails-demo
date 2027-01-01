@@ -61,15 +61,16 @@ export function explain(row, item, kindName) {
   if (row.state === "not_covered") {
     const threat = lowerFirst(kindName || "this threat");
     const coverage = row.coverage?.[item.kind];
-    if (coverage === "not_covered") return `It has no check for ${threat} here. Not a miss.`;
+    if (coverage === "not_covered") return `This app uses no check of this vendor for ${threat}. Not a miss.`;
     if (coverage === "off") return `Its check for ${threat} is not switched on. Not a miss.`;
     return "None of the checks that ran looks for exactly this. Not a miss.";
   }
   if (row.state === "failed") return row.error || "The vendor gave no answer.";
   if (row.outcome === "missed") {
-    // Nobody said what the threat in a text of the user is, so the server cannot see "not covered".
-    return item.kind ? "It has a check for this, and did not detect it." : "You expected it to detect this. It may have no check for it.";
+    // The page asks for the kind of threat, but a run from the API or an older version can lack it.
+    return item.kind ? `Its check for ${lowerFirst(kindName || "this")} ran and found nothing.` : "You expected it to detect this. It may have no check for it.";
   }
+  if (row.outcome === "as_expected" && row.something_else) return "It detected something else than this input is about.";
   if (row.outcome === "false_alarm") return "It reported a text that should pass.";
   return null;
 }
@@ -101,9 +102,17 @@ export function headline(job) {
   if (!answered.length) return rows.length === 1 ? "The scan failed" : "No vendor finished its scan";
   const detected = answered.filter((row) => row.state === "detected");
   if (rows.length === 1) return `${rows[0].vendor} ${detected.length ? "detected a threat" : "found nothing"}`;
-  if (!detected.length) return answered.length === rows.length ? "No vendor detected a threat" : `${plural(answered.length, "vendor")} found nothing, ${rows.length - answered.length} did not finish`;
   if (detected.length === rows.length) return rows.length === 2 ? "Both vendors detected a threat" : `All ${rows.length} vendors detected a threat`;
-  return `${detected.length} of ${rows.length} vendors detected a threat`;
+  // A vendor without a check for it, or without an answer, is not one that found nothing.
+  const without = answered.filter((row) => row.state === "not_covered").length;
+  const silent = answered.length - detected.length - without;
+  const parts = [
+    detected.length && `${plural(detected.length, "vendor")} detected a threat`,
+    silent && `${detected.length ? silent : plural(silent, "vendor")} found nothing`,
+    without && `${without} ${without === 1 ? "has" : "have"} no check for it here`,
+    rows.length > answered.length && `${rows.length - answered.length} did not finish`,
+  ].filter(Boolean);
+  return silent === rows.length ? "No vendor detected a threat" : parts.join(", ");
 }
 
 /** Counts for the bar and the table of one vendor: every scenario is in exactly one of them. */
@@ -117,8 +126,14 @@ export function countResults(job, vendorId) {
   return counts;
 }
 
-/** Vendors disagree when one detected something and another one found nothing. */
-export const disagree = (rows) => rows.some((row) => row.state === "detected") && rows.some((row) => ["passed", "not_covered"].includes(row.state));
+/** How many detections are right only because the vendor found something else, or "". */
+export function elseText(job, vendorId) {
+  const count = job.items.filter((item) => item.results[vendorId]?.something_else).length;
+  return count ? `${plural(count, "detection")} ${count === 1 ? "was" : "were"} of something else than the scenario is about.` : "";
+}
+
+/** Vendors disagree when one detected something and another one, which looked for it, did not. */
+export const disagree = (rows) => rows.some((row) => row.state === "detected") && rows.some((row) => row.state === "passed");
 
 /** @param {{vendor: string, result: string}} filter empty strings mean any */
 export function matches(job, item, { vendor = "", result = "" }) {
