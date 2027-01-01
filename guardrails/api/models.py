@@ -6,9 +6,11 @@ from flask import Blueprint, jsonify
 
 from guardrails.api.helpers import ApiError, as_bool, json_body
 from guardrails.scanners.llm_guard import (
+    NOT_INSTALLED_MSG,
     active_scanner_names,
     download_scanner,
     find_llm_guard_model,
+    llm_guard_installed,
     models_status,
     switch_scanner,
 )
@@ -48,6 +50,8 @@ def toggle_model():
 def download_model():
     """Trigger a download for a specific LLM Guard model."""
     model_id, scanner, option = _requested_model(json_body())
+    if not llm_guard_installed():
+        raise ApiError(NOT_INSTALLED_MSG, 503)
     logging.info("Model download requested: %s", clean_log_text(model_id, 100))
     try:
         download_scanner(scanner, option)

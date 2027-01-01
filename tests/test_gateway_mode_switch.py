@@ -17,7 +17,6 @@ import json, os, signal, sys, threading
 sys.path.insert(0, os.path.join(os.environ["CHECK_REPO"], "tests"))
 import conftest
 
-conftest.install_stubs(force_ml=True)  # the real transformers takes seconds to load
 value = os.environ["CHECK_VALUE"]
 os.environ.pop("GATEWAY_MODE_ENABLED")
 if value:

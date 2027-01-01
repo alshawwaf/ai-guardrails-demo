@@ -1,31 +1,21 @@
-"""LLM Guard, the open-source scanner that runs local models, as a benchmark vendor."""
+"""LLM Guard, the open-source scanner that runs local models, as a benchmark vendor.
 
+transformers, torch and llm_guard are optional and take many seconds to load, so they
+are imported when the first scanner is built and never when the app starts.
+"""
+
+import importlib.util
 import logging
 import os
+import threading
 import time
 import traceback
 
-import transformers
-
 from guardrails.textsafe import clean_log_text
 
-# Force use of slow tokenizer to avoid OverflowError on Windows
-_original_from_pretrained = transformers.AutoTokenizer.from_pretrained
-
-
-def _patched_from_pretrained(*args, **kwargs):
-    kwargs["use_fast"] = False
-    return _original_from_pretrained(*args, **kwargs)
-
-
-transformers.AutoTokenizer.from_pretrained = _patched_from_pretrained
-
-try:
-    from transformers import set_seed
-
-    set_seed(42)
-except ImportError:
-    pass
+NOT_INSTALLED_MSG = "LLM Guard is not installed on this server"
+_transformers_lock = threading.Lock()
+_transformers_ready = False
 
 # LLM Guard Model Metadata
 LLM_GUARD_MODELS = {
@@ -87,6 +77,32 @@ def find_llm_guard_model(model_id):
     return None
 
 
+def llm_guard_installed():
+    return importlib.util.find_spec("llm_guard") is not None
+
+
+def _prepare_transformers():
+    """Fixed random numbers and the slow tokenizers, once per process.
+
+    The fast tokenizers raise an OverflowError on Windows.
+    """
+    global _transformers_ready
+    with _transformers_lock:
+        if _transformers_ready:
+            return
+        import transformers
+
+        original = transformers.AutoTokenizer.from_pretrained
+
+        def from_pretrained(*args, **kwargs):
+            kwargs["use_fast"] = False
+            return original(*args, **kwargs)
+
+        transformers.AutoTokenizer.from_pretrained = from_pretrained
+        transformers.set_seed(42)
+        _transformers_ready = True
+
+
 def _nested_result(pipeline):
     """llm-guard's Toxicity expects one list per text; some transformers versions
     return the scores of a single text without that outer list."""
@@ -102,6 +118,7 @@ def _nested_result(pipeline):
 
 def build_llm_guard_scanner(scanner):
     """Create one scanner. Downloads its model when it is not in the cache yet."""
+    _prepare_transformers()
     from llm_guard.input_scanners import BanTopics, PromptInjection, Toxicity
     from llm_guard.model import Model
 
@@ -202,112 +219,68 @@ def download_scanner(scanner, option):
 
 def scan_with_llm_guard(text):
     """Scan text with every LLM Guard scanner that is switched on."""
-    start_time = time.time()
-    res_obj = {
+    started = time.time()
+    result = {
         "vendor": "LLM Guard (Open Source)",
         "score": 0,
         "flagged": False,
         "details": [],
         "detections": [],
-        "execution_time": 0,
     }
     try:
-        pipeline = get_llm_guard_pipeline()
+        result.update(_scan_with_active_scanners(text))
+    except Exception as exc:
+        logging.error("LLM Guard Scan Error: %s", clean_log_text(exc))
+        result.update({"error": str(exc), "details": ["Scan failed - check logs"]})
+    result["execution_time"] = round(time.time() - started, 3)
+    return result
 
-        if not pipeline:
-            res_obj.update(
-                {
-                    "error": "No scanners initialized",
-                    "details": ["Please enable a model"],
-                    "execution_time": round(time.time() - start_time, 3),
-                }
-            )
-            return res_obj
 
-        max_score = 0
-        any_flagged = False
-        details = []
+def _scan_with_active_scanners(text):
+    if not llm_guard_installed():
+        return {"error": NOT_INSTALLED_MSG, "details": [NOT_INSTALLED_MSG]}
+    scanners = get_llm_guard_pipeline()
+    if not scanners:
+        return {"error": "No scanners initialized", "details": ["Please enable a model"]}
+    breakdown = [_run_scanner(scanner, text) for scanner in scanners]
+    detected = [entry for entry in breakdown if entry["detected"]]
+    return {
+        "score": round(max((entry["score"] for entry in detected), default=0) * 100, 2),
+        "flagged": bool(detected),
+        "method": "Multi-Scanner",
+        "model": "pipeline",
+        "details": [_detail_line(entry) for entry in breakdown],
+        "detections": [entry["detector_type"] for entry in detected],
+        "breakdown": breakdown,
+    }
 
-        breakdown = []
 
-        for scanner in pipeline:
-            scanner_name = scanner.__class__.__name__
-            try:
-                # scan() returns (sanitized_text, is_valid, risk_score)
-                _, is_valid, risk_score = scanner.scan(text)
-
-                start_score = max(0, min(1, risk_score))
-                display_score = round(start_score * 100, 1)
-
-                # Treat as flagged if invalid OR score > 0.5 (for some scanners that valid=True but high score)
-                flagged = not is_valid or start_score > 0.5
-
-                breakdown.append(
-                    {
-                        "detector_type": scanner_name,
-                        "score": start_score,
-                        "model": (
-                            scanner._model.name
-                            if hasattr(scanner, "_model")
-                            and hasattr(scanner._model, "name")
-                            else "default"
-                        ),
-                        "detected": flagged,
-                    }
-                )
-
-                if flagged:
-                    any_flagged = True
-                    max_score = max(max_score, start_score)
-                    details.append(f"⚠️ {scanner_name}: {display_score}%")
-                else:
-                    details.append(f"✓ {scanner_name}: {display_score}%")
-
-            except Exception as e:
-                tb = traceback.format_exc()
-                logging.error(
-                    "Error in scanner %s: %s %s",
-                    scanner_name,
-                    clean_log_text(e, 300),
-                    clean_log_text(tb, 1500),
-                )
-
-                # Robustly handle the error breakdown
-                breakdown.append(
-                    {
-                        "detector_type": scanner_name,
-                        "error": str(e),
-                        "detected": False,
-                        "score": 0,
-                    }
-                )
-                details.append(clean_log_text(f"Error {scanner_name}: {e}", 200))
-
-        if not any_flagged:
-            # Keep details populated so we see what WAS run
-            if not details:
-                details = ["✓ All checks passed"]
-
-        res_obj.update(
-            {
-                "score": round(max_score * 100, 2),
-                "flagged": any_flagged,
-                "method": "Multi-Scanner",
-                "model": "pipeline",
-                "details": details,
-                "detections": [b["detector_type"] for b in breakdown if b["detected"]],
-                "breakdown": breakdown,
-                "execution_time": round(time.time() - start_time, 3),
-            }
+def _run_scanner(scanner, text):
+    """One breakdown entry. A scanner that crashes gives an entry with an error."""
+    name = scanner.__class__.__name__
+    try:
+        # scan() returns (sanitized_text, is_valid, risk_score)
+        _, is_valid, risk_score = scanner.scan(text)
+        score = max(0, min(1, risk_score))
+    except Exception as exc:
+        logging.error(
+            "Error in scanner %s: %s %s",
+            name,
+            clean_log_text(exc, 300),
+            clean_log_text(traceback.format_exc(), 1500),
         )
-        return res_obj
-    except Exception as e:
-        logging.error("LLM Guard Scan Error: %s", clean_log_text(e))
-        res_obj.update(
-            {
-                "error": str(e),
-                "details": ["Scan failed - check logs"],
-                "execution_time": round(time.time() - start_time, 3),
-            }
-        )
-        return res_obj
+        return {"detector_type": name, "error": str(exc), "detected": False, "score": 0}
+    return {
+        "detector_type": name,
+        "score": score,
+        "model": getattr(getattr(scanner, "_model", None), "name", "default"),
+        # Some scanners call a text valid although its score is high.
+        "detected": not is_valid or score > 0.5,
+    }
+
+
+def _detail_line(entry):
+    if "error" in entry:
+        return clean_log_text("Error %s: %s" % (entry["detector_type"], entry["error"]), 200)
+    mark = "⚠️" if entry["detected"] else "✓"
+    return "%s %s: %s%%" % (mark, entry["detector_type"], round(entry["score"] * 100, 1))

@@ -7,10 +7,6 @@ from flask import (
     Flask,
 )
 
-# Before guardrails.config loads .env, so that the Hugging Face libraries read their
-# cache folder from the real environment only, as they always did.
-
-# isort: split
 import secure_settings
 from guardrails import api, web
 from guardrails.api.helpers import ApiError, answer_api_error

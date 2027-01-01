@@ -2,6 +2,7 @@
 
 import copy
 import os
+import sys
 
 import pytest
 
@@ -116,3 +117,32 @@ def test_unknown_model(logged_in_client, model_manager, path):
 def test_model_id_is_required(logged_in_client, model_manager, path):
     for body in ({}, {"id": ""}, {"id": 5}, {"id": "x" * 101}):
         assert logged_in_client.post(path, json=body).status_code == 400
+
+
+def test_scanners_are_built_with_slow_tokenizers(model_manager, monkeypatch):
+    import transformers
+
+    used = []
+    monkeypatch.setattr(transformers.AutoTokenizer, "from_pretrained",
+                        lambda *args, **options: used.append(options))
+    monkeypatch.setattr(llm_guard, "_transformers_ready", False)
+    for _ in range(2):  # the second scanner must not wrap it again
+        llm_guard.build_llm_guard_scanner("PromptInjection")
+    transformers.AutoTokenizer.from_pretrained("some-model")
+    assert used == [{"use_fast": False}]
+
+
+def test_without_llm_guard_the_answers_say_so(logged_in_client, model_manager, monkeypatch):
+    monkeypatch.setitem(sys.modules, "llm_guard", None)
+    result = logged_in_client.post("/api/scan/llmguard", json={"prompt": "hello"}).get_json()
+    assert result["error"] == "LLM Guard is not installed on this server"
+    assert result["flagged"] is False
+    response = logged_in_client.post("/api/models/download", json={"id": "BanTopics"})
+    assert response.status_code == 503
+    assert response.get_json() == {"error": "LLM Guard is not installed on this server"}
+
+
+def test_a_test_that_reaches_for_a_real_model_fails(logged_in_client, clean_settings):
+    with pytest.raises(BaseException) as caught:
+        logged_in_client.post("/api/scan/llmguard", json={"prompt": "hello"})
+    assert type(caught.value).__name__ == "MlStackUsed"

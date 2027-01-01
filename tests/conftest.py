@@ -1,8 +1,9 @@
 """Shared pytest setup for the Flask app.
 
-1. Stubs heavy optional modules (transformers, llm_guard, azure, google.genai,
-   flasgger, flask_cors) with ``types.ModuleType`` ONLY when they are not
-   installed, so ``import app`` works on a laptop without torch.
+1. Replaces the ML stack (transformers, llm_guard) with stubs, also when it is
+   installed: no test may load a real model, and a test that reaches for one
+   fails. Other packages (azure, google.genai, flasgger, flask_cors) are stubbed
+   only when they are not installed.
 2. Points the app at throw-away locations and random credentials BEFORE any
    test module imports ``app`` (tests/test_migration.py imports it at
    collection time): DATABASE_URL, LOGS_DIR, INSTANCE_DIR, AIGUARD_HOME,
@@ -70,13 +71,6 @@ def _stub(name, **attrs):
     return module
 
 
-def _unavailable(what):
-    def _raise(*_args, **_kwargs):
-        raise RuntimeError("%s is not installed (test stub)" % what)
-
-    return _raise
-
-
 class _StubCallable:
     """Constructible placeholder that fails loudly if a test actually uses it."""
 
@@ -90,25 +84,32 @@ def _stub_class(qualname):
     return type(qualname.rsplit(".", 1)[-1], (_StubCallable,), {"_what": qualname})
 
 
-def install_stubs(force_ml=False):
-    """Stub what is not installed; ``force_ml`` also stubs an installed transformers."""
-    if force_ml or _is_missing("transformers"):
+class MlStackUsed(BaseException):
+    """A test reached for a real model.
 
-        class AutoTokenizer:
-            @classmethod
-            def from_pretrained(cls, *args, **kwargs):
-                raise RuntimeError("transformers is not installed (test stub)")
+    Not an Exception: the app turns most of those into an error result, which
+    would hide the mistake.
+    """
 
-        class AutoModel(AutoTokenizer):
-            pass
 
-        _stub(
-            "transformers",
-            AutoTokenizer=AutoTokenizer,
-            AutoModel=AutoModel,
-            set_seed=lambda seed: None,
-        )
+def _ml_stub(name):
+    def refuse(*_args, **_kwargs):
+        raise MlStackUsed("%s is a test stub: replace it with a fake in this test" % name)
 
+    return refuse
+
+
+def install_ml_stubs():
+    # from_pretrained gets wrapped by the app, so it needs a class to live on.
+    tokenizer = type("AutoTokenizer", (), {"from_pretrained": _ml_stub("AutoTokenizer")})
+    _stub("transformers", AutoTokenizer=tokenizer, set_seed=lambda seed: None)
+    _stub("llm_guard")
+    _stub("llm_guard.input_scanners", **{
+        name: _ml_stub(name) for name in ("PromptInjection", "Toxicity", "BanTopics")})
+    _stub("llm_guard.model", Model=_ml_stub("Model"))
+
+
+def install_stubs():
     if _is_missing("google.genai"):
         _stub("google.genai", Client=_stub_class("google.genai.Client"))
 
@@ -167,18 +168,8 @@ def install_stubs(force_ml=False):
 
         _stub("azure.core.exceptions", HttpResponseError=HttpResponseError)
 
-    if _is_missing("llm_guard"):
-        _stub("llm_guard")
-        _stub(
-            "llm_guard.input_scanners",
-            PromptInjection=_stub_class("llm_guard.input_scanners.PromptInjection"),
-            Toxicity=_stub_class("llm_guard.input_scanners.Toxicity"),
-            BanTopics=_stub_class("llm_guard.input_scanners.BanTopics"),
-        )
-        _stub("llm_guard.vault", Vault=_stub_class("llm_guard.vault.Vault"))
-        _stub("llm_guard.model", Model=_stub_class("llm_guard.model.Model"))
 
-
+install_ml_stubs()
 install_stubs()
 
 
