@@ -145,3 +145,12 @@ def test_every_vendor_says_where_it_is_set_up(signed_in, monkeypatch):
         "guardrails": "guardrails", "azure": "azure-cs", "llmguard": "models"}
     assert (vendors["azure"]["state"], vendors["llmguard"]["state"]) == ("not_set_up", "no_models")
     assert all(vendor.ABOUT for vendor in VENDORS.values())
+
+
+def test_the_list_names_a_vendor_that_detected_something_else(signed_in, fakes):  # noqa: F811
+    """The three fakes report a prompt attack, and the text is about personal data."""
+    finished(signed_in, prompt="attack", expect="block", kind="personal_data")
+    finished(signed_in, prompt="attack", expect="block", kind="prompt_attack")
+    newest, older = signed_in.get("/api/benchmark/runs").get_json()["jobs"]
+    assert older["something_else"] == ["guardrails", "azure", "llmguard"]
+    assert newest["something_else"] == []
