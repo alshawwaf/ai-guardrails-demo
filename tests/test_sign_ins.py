@@ -1,6 +1,9 @@
 """A sign-in is kept on the server: it can end, and then every copy of its cookie ends."""
 
+import html
+import re
 import time
+from urllib.parse import unquote, urlencode
 
 import pytest
 
@@ -71,6 +74,31 @@ def test_a_changed_account_signs_everybody_out(app, signed_in, monkeypatch, name
     assert sign_ins(app) == []
 
 
+@pytest.mark.parametrize("page", ["/logs?verdict=blocked&q=a%20b", "/runs/some-id", "/#override", "/settings"])
+def test_sign_in_goes_to_the_page_that_was_asked_for(app, admin_credentials, page):
+    client = app.test_client()
+    asked = client.get(page)
+    login = asked.headers.get("Location")
+    if "#" in page:  # only the browser knows this part, so the script of the page sends it
+        login = "/login?" + urlencode({"ended": "1", "next": page})
+    form = client.get(login).get_data(as_text=True)
+    assert ("You were signed out." in form) is ("#" in page)
+    action = html.unescape(re.search(r'action="([^"]+)"', form).group(1))
+    assert client.post(action, data={**admin_credentials, "password": "wrong"}).status_code == 401
+    answer = client.post(action, data=admin_credentials)
+    assert answer.status_code == 302 and unquote(answer.headers["Location"]) == unquote(page)
+    assert unquote(client.get(action).headers["Location"]) == unquote(page)  # signed in already
+
+
+@pytest.mark.parametrize("target", [
+    "https://evil.example/", "//evil.example/logs", "/\\evil.example", "/\t/evil.example", "logs", "",
+    "javascript:alert(1)", "/login", "/logout", "/api/logs", "/static/js/core/api.js", "/nothing-here",
+    "/logs?" + "x" * 3000])
+def test_sign_in_never_leaves_the_pages_of_this_app(app, admin_credentials, target):
+    answer = app.test_client().post("/login", query_string={"next": target}, data=admin_credentials)
+    assert answer.headers["Location"] == "/playground"
+
+
 def test_an_idle_sign_in_ends_with_an_explanation(signed_in, monkeypatch):
     move_clock(monkeypatch, 8 * 3600 - 120)
     assert status(signed_in) == 200  # this request starts the idle time again
@@ -78,7 +106,7 @@ def test_an_idle_sign_in_ends_with_an_explanation(signed_in, monkeypatch):
     assert status(signed_in) == 200
     move_clock(monkeypatch, 24 * 3600 + 60)
     answer = signed_in.get("/logs")
-    assert answer.status_code == 302 and answer.headers["Location"].endswith("/login")
+    assert answer.status_code == 302 and answer.headers["Location"] == "/login?next=/logs"
     page = signed_in.get("/login").get_data(as_text=True)
     assert "You were signed out: nothing happened for 8 hours. Sign in again." in page
 

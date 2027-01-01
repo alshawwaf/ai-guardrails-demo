@@ -1,9 +1,11 @@
 """The gate in front of every route: same origin for changes, then sign-in."""
 
 import logging
+from urllib.parse import urlsplit
 
 from flask import Response, current_app, jsonify, redirect, request, url_for
 from flask_login import current_user
+from werkzeug.exceptions import HTTPException
 
 from guardrails.extensions import login_manager
 from guardrails.security.origin import (
@@ -12,7 +14,7 @@ from guardrails.security.origin import (
     origin_label,
     request_origin,
 )
-from guardrails.textsafe import clean_log_text
+from guardrails.textsafe import CONTROL_CHARS, clean_log_text
 
 # Paths that answer JSON (401 instead of a redirect to the login page).
 API_PATH_PREFIXES = ("/api/", "/gateway/api/")
@@ -20,6 +22,7 @@ API_EXACT_PATHS = frozenset({"/api", "/gateway/api", "/apispec_1.json"})
 # Endpoints reachable without signing in. Everything else, including 404s and
 # blueprint routes registered later (gateway mode), requires a signed-in user.
 PUBLIC_ENDPOINTS = frozenset({"auth.login", "static", "system.health_check"})
+NEXT_MAX_LENGTH = 2000
 STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
@@ -34,7 +37,23 @@ def unauthorized():
     """401 as JSON for the API, the sign-in page for everything else."""
     if is_api_path(request.path):
         return jsonify({"error": "Sign in required"}), 401
-    return redirect(url_for("auth.login"))
+    page = request.full_path.rstrip("?") if request.method == "GET" else ""
+    return redirect(url_for("auth.login", next=page if page != "/" and is_own_page(page) else None))
+
+
+def is_own_page(address):
+    """True for the address of a page of this app, as a path. Sign-in goes there afterwards,
+    so a link must not be able to name another site, an API path or a file."""
+    if not address.startswith("/") or address.startswith("//") or len(address) > NEXT_MAX_LENGTH:
+        return False
+    if "\\" in address or CONTROL_CHARS.search(address):
+        return False
+    path = urlsplit(address).path
+    try:
+        endpoint, _values = current_app.url_map.bind("").match(path, method="GET")
+    except HTTPException:  # unknown, not for GET, or only a redirect
+        return False
+    return endpoint not in PUBLIC_ENDPOINTS and not is_api_path(path)
 
 
 def _cross_origin_refused(sent):

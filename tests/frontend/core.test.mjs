@@ -67,11 +67,11 @@ test("no connection is status 0, an abort stays an abort", async () => {
 
 test("a 401 goes to the sign-in page once", async () => {
   const visited = [];
-  globalThis.window = { location: { assign: (url) => visited.push(url) } };
+  globalThis.window = { location: { pathname: "/logs", search: "?verdict=blocked", hash: "#x", assign: (url) => visited.push(url) } };
   answer(401, "{}");
   await assert.rejects(api.get("/x"), isSignedOut);
   await assert.rejects(api.get("/y"), isSignedOut);
-  assert.deepEqual(visited, ["/login"]);
+  assert.deepEqual(visited, ["/login?ended=1&next=%2Flogs%3Fverdict%3Dblocked%23x"]);
   delete globalThis.window;
 });
 

@@ -124,7 +124,7 @@ def test_every_route_requires_login(app_module, client):
                 assert response.get_json() == {"error": "Sign in required"}, (method, path)
             else:
                 assert response.status_code == 302, (method, path, response.status_code)
-                assert response.headers["Location"].endswith("/login"), (method, path)
+                assert response.headers["Location"].split("?")[0] == "/login", (method, path)
     assert checked >= 25  # the app has ~30 routes; guard against an empty url_map
 
     with app_module.app.app_context():
@@ -1640,7 +1640,7 @@ def _js(relative):
 
 def test_frontend_redirects_to_login_on_401():
     """Every call goes through the two modules in core/ that go to the sign-in page on a 401."""
-    assert 'window.location.assign("/login")' in _js("core/api.js")
+    assert "window.location.assign(`/login?" in _js("core/api.js")
     callers = {p.relative_to(JS).as_posix() for p in JS.rglob("*.js")
                if re.search(r"(?<![\w.])fetch\(", p.read_text(encoding="utf-8"))}
     assert callers == {"core/api.js", "core/download.js"}

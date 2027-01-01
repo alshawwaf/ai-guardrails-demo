@@ -20,12 +20,15 @@
     {% for category, message in messages %}
     {% call callout("bad" if category in ("error", "message") else "info") %}<p>{{ message }}</p>{% endcall %}
     {% endfor %}
+    {% if request.args.get("ended") and not messages and not login_problem %}
+    {% call callout("info") %}<p>You were signed out. Sign in again to go on where you were.</p>{% endcall %}
+    {% endif %}
     {% if login_problem and not messages %}
     {% call callout("bad") %}<p>Sign-in is disabled until the administrator account is configured. {{ login_problem }}</p>{% endcall %}
     {% endif %}
     {% endwith %}
 
-    <form class="stack" method="POST" action="{{ url_for('auth.login') }}">
+    <form class="stack" method="POST" action="{{ url_for('auth.login', next=request.args.get('next')) }}">
       <div class="field">
         <label class="field__label" for="email">Email</label>
         <input class="input" type="email" id="email" name="email" required maxlength="320" autocomplete="username"

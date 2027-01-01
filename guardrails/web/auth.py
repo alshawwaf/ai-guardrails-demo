@@ -5,6 +5,7 @@ import hmac
 from flask import Blueprint, flash, make_response, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
+from guardrails.api.helpers import answer_http_error
 from guardrails.config import PLACEHOLDER_PASSWORDS
 from guardrails.limits import WRONG_PASSWORDS, WRONG_PASSWORDS_FROM_ONE_ADDRESS, limiter
 from guardrails.security.audit import audit
@@ -15,6 +16,7 @@ from guardrails.security.auth import (
     sign_in,
     sign_out,
 )
+from guardrails.security.gate import is_own_page
 from guardrails.security.visitors import (
     remember_browser,
     sign_in_key,
@@ -24,6 +26,8 @@ from guardrails.security.visitors import (
 
 EMAIL_MAX_LENGTH = 320
 PASSWORD_MAX_LENGTH = 1024
+TOO_MANY = ("Too many sign-in attempts. Wait a minute and try again. Until then, the right password "
+            "is refused too.")
 
 bp = Blueprint("auth", __name__)
 
@@ -34,8 +38,19 @@ def _count_wrong_passwords(limit, key_func):
         key_func=key_func,
         methods=["POST"],
         deduct_when=lambda response: response.status_code == 401,
-        error_message="Too many sign-in attempts. Wait a minute and try again.",
+        error_message=TOO_MANY,
     )
+
+
+@bp.errorhandler(429)
+def too_many_requests(error):
+    """The sign-in page again, for the limits above. Other limits have the general page."""
+    return _refuse(TOO_MANY, 429) if error.description == TOO_MANY else answer_http_error(error)
+
+
+def _page_after_sign_in():
+    wanted = request.args.get("next", "")
+    return redirect(wanted if is_own_page(wanted) else url_for("pages.playground"))
 
 
 @bp.route("/login", methods=["GET", "POST"])
@@ -44,7 +59,7 @@ def _count_wrong_passwords(limit, key_func):
 def login():
     """The sign-in page, and the answer to its form."""
     if current_user.is_authenticated:
-        return redirect(url_for("pages.playground"))
+        return _page_after_sign_in()
     if request.method == "POST":
         return _try_to_sign_in()
     return render_template("login.html", login_problem=admin_login_config()[3])
@@ -72,7 +87,7 @@ def _try_to_sign_in():
         return _refuse("Invalid email or password.", 401)
     sign_in()
     audit("Signed in")
-    return remember_browser(make_response(redirect(url_for("pages.playground"))))
+    return remember_browser(make_response(_page_after_sign_in()))
 
 
 def _refuse(message, status):

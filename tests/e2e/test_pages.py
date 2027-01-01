@@ -115,7 +115,7 @@ def test_theme_switch_is_kept(open_page, path, signed_in):
 
 def test_sign_in_and_out(open_page, app):
     page = open_page("/settings", signed_in=False)
-    assert page.url.endswith("/login")
+    assert page.url.endswith("/login?next=/settings")
     page.watch.expected = ["401"]  # the refused sign-in below
     page.keyboard.type(app.email)  # the field has the focus
     page.keyboard.press("Tab")
@@ -126,12 +126,12 @@ def test_sign_in_and_out(open_page, app):
     page.wait_for_selector("#password:focus")  # the browser sets it after loading
     page.keyboard.type(app.password)
     page.keyboard.press("Enter")
-    page.wait_for_url("**/playground")
+    page.wait_for_url("**/settings")
     page.wait_for_load_state("networkidle")  # a request that is still on its way would get a 401
     page.get_by_role("button", name="Sign out").click()
     page.wait_for_url("**/login")
     page.goto(app.url + "/settings")
-    assert page.url.endswith("/login")
+    assert page.url.endswith("/login?next=/settings")
 
 
 # ---- settings --------------------------------------------------------------------
