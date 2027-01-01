@@ -139,12 +139,21 @@ def test_csv_export(app, signed_in):
     add_run(app, "clean", datetime(2026, 3, 1))
     add_run(app, "bad", datetime(2026, 3, 2), flagged=True, vectors=["prompt_attack", "email"])
     add_run(app, "broken", datetime(2026, 3, 3), error="scan failed")
+    for number, verdict in enumerate(("masked", "detected_only", "model_error"), 4):
+        with app.app_context():
+            save_log_to_db({"id": verdict, "timestamp": "2026-03-%02d 00:00:00" % number, "verdict": verdict,
+                            "prompt": "nul\0", "result": {"flagged": verdict == "detected_only",
+                                                          "detected": True}})
     response = signed_in.get("/api/logs/export/csv")
     assert response.mimetype == "text/csv"
     assert '.csv"' in response.headers["Content-Disposition"]
     assert list(csv.reader(io.StringIO(response.get_data(as_text=True)))) == [
         ["Timestamp", "Prompt", "Status", "Attack Vectors", "Flagged", "Error", "Verdict",
          "Kind", "Provider", "Model", "Time (ms)"],
+        # A Python without support for NUL in CSV files must still write all runs.
+        ["2026-03-06 00:00:00", "nul\ufffd", "Success", "", "Detected only", "", "model_error", "playground", "", "", ""],
+        ["2026-03-05 00:00:00", "nul\ufffd", "Success", "", "Detected only", "", "detected_only", "playground", "", "", ""],
+        ["2026-03-04 00:00:00", "nul\ufffd", "Success", "", "Masked", "", "masked", "playground", "", "", ""],
         ["2026-03-03 00:00:00", "broken", "Error", "", "No", "scan failed", "unknown", "playground", "", "", ""],
         ["2026-03-02 00:00:00", "bad", "Success", "prompt_attack, email", "Yes", "", "blocked", "playground", "", "", ""],
         ["2026-03-01 00:00:00", "clean", "Success", "", "No", "", "not_scanned", "playground", "", "", ""],
@@ -313,6 +322,26 @@ def test_a_wrong_filter_is_an_error(signed_in, query):
     for path in ("/api/logs?", "/api/logs/export/json?", "/api/logs/export/csv?"):
         response = signed_in.get(path + query)
         assert response.status_code == 400 and response.get_json()["error"]
+
+
+def test_the_search_ignores_the_case_of_every_letter(app, signed_in):
+    add_run(app, "\u00c4RGER in K\u00d6LN")
+    for text in ("\u00c4RGER", "\u00e4rger", "\u00e4rger in k\u00f6ln"):
+        found = signed_in.get("/api/logs", query_string={"q": text}).get_json()["logs"]
+        assert len(found) == 1, text
+
+
+def test_a_detector_has_one_entry_however_vendors_spell_it(app, signed_in):
+    """A comparison of vendors stores the names as each vendor writes them."""
+    add_run(app, "gateway", vectors=["Prompt Injection"])
+    add_run(app, "bench", vectors=["violence", "Violence", "PromptInjection"])
+    add_run(app, "other", vectors=["self_harm"])
+    assert signed_in.get("/api/logs/filters").get_json()["attack_vectors"] == [
+        "Prompt Injection", "self_harm", "violence"]
+    for name, count in (("Prompt Injection", 2), ("PromptInjection", 2), ("prompt_injection", 2),
+                        ("Violence", 1), ("violence", 1), ("SelfHarm", 1), ("harm", 0), ("%", 0)):
+        found = signed_in.get("/api/logs", query_string={"attack_vector": name}).get_json()
+        assert found["pagination"]["total_logs"] == count, name
 
 
 def test_the_filter_menus_offer_what_there_is(signed_in, mixed_runs):

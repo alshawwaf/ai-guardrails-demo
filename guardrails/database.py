@@ -1,4 +1,5 @@
-"""Care for the SQLite file: its folder, its mode, and no deleted keys left in it."""
+"""Care for the SQLite file: its folder, its mode, no deleted keys left in it, and a search
+that knows every alphabet."""
 
 import logging
 import os
@@ -12,13 +13,17 @@ from guardrails.textsafe import clean_log_text
 
 def ensure_sqlite_parent_dir(uri):
     """Flask-SQLAlchemy only creates the folder for relative SQLite paths."""
+    url = make_url(uri)
+    # Not for ":memory:" or an empty name, which are not absolute either.
+    if url.get_backend_name() != "sqlite" or not os.path.isabs(url.database or ""):
+        return
+    folder = os.path.dirname(url.database)
     try:
-        url = make_url(uri)
-        # Not for ":memory:" or an empty name, which are not absolute either.
-        if url.get_backend_name() == "sqlite" and os.path.isabs(url.database or ""):
-            os.makedirs(os.path.dirname(url.database), exist_ok=True)
-    except Exception:
-        pass
+        os.makedirs(folder, exist_ok=True)
+    except OSError as exc:
+        # The start fails a moment later, with an error that does not name the folder.
+        logging.error("The folder of the database, %s, cannot be created: %s",
+                      clean_log_text(folder), clean_log_text(exc))
 
 
 def _sqlite_engine():
@@ -47,6 +52,20 @@ def enable_sqlite_secure_delete():
     event.listen(engine, "connect", _sqlite_secure_delete_on_connect)
     engine.dispose()  # connections opened before the listener get it on reconnect
     return True
+
+
+def _sqlite_lower_on_connect(dbapi_connection, _record):
+    dbapi_connection.create_function(
+        "lower", 1, lambda text: text.lower() if isinstance(text, str) else text, deterministic=True)
+
+
+def enable_unicode_search():
+    """Let lower() of SQLite know more than a to z, so a search ignores the case of every letter."""
+    engine = _sqlite_engine()
+    if engine is None or event.contains(engine, "connect", _sqlite_lower_on_connect):
+        return
+    event.listen(engine, "connect", _sqlite_lower_on_connect)
+    engine.dispose()  # as above
 
 
 def scrub_sqlite_free_space():

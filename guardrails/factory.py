@@ -29,6 +29,7 @@ from guardrails.config import (
 )
 from guardrails.database import (
     enable_sqlite_secure_delete,
+    enable_unicode_search,
     ensure_sqlite_parent_dir,
     restrict_sqlite_file_mode,
 )
@@ -148,6 +149,7 @@ def _add_routes(app):
 
 def _prepare_database():
     enable_sqlite_secure_delete()
+    enable_unicode_search()
     db.create_all()
     upgrade_logs_table()
     restrict_sqlite_file_mode()

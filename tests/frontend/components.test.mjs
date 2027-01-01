@@ -8,7 +8,7 @@ import { ICON_NAMES } from "../../static/js/components/icons.js";
 import { nextIndex } from "../../static/js/components/menu.js";
 import { stageLook, STAGE_STATUSES, stopIndex } from "../../static/js/components/pipeline.js";
 import { tabTarget } from "../../static/js/components/tabs.js";
-import { detectorInfo } from "../../static/js/domain/detectors.js";
+import { detectorInfo, distinctDetectors } from "../../static/js/domain/detectors.js";
 import { PROVIDER_IDS, providerLabel } from "../../static/js/domain/providers.js";
 import { VERDICT_IDS, verdictInfo } from "../../static/js/domain/verdicts.js";
 
@@ -31,6 +31,9 @@ test("detector names, full and short", () => {
   assert.deepEqual(detectorInfo("prompt_attack"), { type: "prompt_attack", label: "Prompt attack", family: "attack", known: true });
   assert.equal(detectorInfo("moderated_content/hate").label, "Hate");
   assert.equal(detectorInfo("Self-Harm").label, "Self-harm");
+  assert.equal(detectorInfo("SelfHarm").label, "Self-harm"); // Azure
+  assert.deepEqual(distinctDetectors(["violence", "jailbreak", "Violence", "PromptInjection", "Prompt Injection"]),
+    ["violence", "jailbreak", "PromptInjection"]);
   assert.equal(detectorInfo("pii/credit_card").label, "PII: credit card");
   assert.equal(detectorInfo("credit_card").family, "pii");
   assert.equal(detectorInfo("pii/new_thing").label, "PII: new thing");

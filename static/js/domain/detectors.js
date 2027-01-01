@@ -1,6 +1,6 @@
 // Detector names as Guard sends them, as people read them, and the family that gives the colour.
 
-const CONTENT = { crime: "Crime", hate: "Hate", profanity: "Profanity", sexual: "Sexual", violence: "Violence", weapons: "Weapons", self_harm: "Self-harm", custom: "Custom" };
+const CONTENT = { crime: "Crime", hate: "Hate", profanity: "Profanity", sexual: "Sexual", violence: "Violence", weapons: "Weapons", self_harm: "Self-harm", selfharm: "Self-harm", custom: "Custom" };
 
 const PII = {
   name: "name", phone_number: "phone number", email: "email", ip_address: "IP address", address: "address",
@@ -23,6 +23,12 @@ const own = (object, key) => Object.hasOwn(object, key);
 
 // "Self-Harm", "self harm" -> "self_harm"
 const normalize = (text) => text.trim().toLowerCase().replace(/[\s-]+/g, "_");
+
+/** The names without those that read the same, such as "violence" and "Violence" of two vendors. */
+export function distinctDetectors(names) {
+  const labels = names.map((name) => detectorInfo(name).label);
+  return names.filter((_, index) => labels.indexOf(labels[index]) === index);
+}
 
 /**
  * Accepts full types ("moderated_content/hate", "pii/credit_card") and the short names that older
