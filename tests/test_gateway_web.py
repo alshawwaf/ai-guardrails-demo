@@ -549,6 +549,7 @@ def test_full_flow_against_fake_servers(logged_in_client, clean_store, engine_fa
     assert job["status"] == "done", job["error"]
     assert [r["verdict"] for r in job["result"]["results"]] == ["ALLOWED", "ALLOWED"]
     assert job["result"]["scene"]["id"] == "everyday"
+    assert job["result"]["closing_line"]
     resp = c.post("/gateway/api/scene", {"scene_id": "custom"})
     assert resp.status_code == 400
     resp = c.post("/gateway/api/scene", {"scene_id": "no-such-scene"})
@@ -571,6 +572,11 @@ def test_full_flow_against_fake_servers(logged_in_client, clean_store, engine_fa
     rep = c.get("/gateway/api/report").get_json()["report"]
     assert rep["summary"]["total"] == 4
 
+    # the page can say what a rollback will do before it is started
+    st = c.get("/gateway/api/status").get_json()
+    undo = next(p for p in st["rollbacks"] if p["id"] == applied["rollback_id"])["undo"]
+    assert any("content moderation" in u["describe"] for u in undo) and st["warnings"] == []
+
     # rollback (job) undoes everything, including content moderation
     resp = c.post("/gateway/api/rollback", {"rollback_id": applied["rollback_id"]})
     assert resp.status_code == 202
@@ -578,6 +584,7 @@ def test_full_flow_against_fake_servers(logged_in_client, clean_store, engine_fa
     assert job["status"] == "done", job["error"]
     assert srv.find("threat-profile", "AIGuard-Demo") is None
     assert srv.state.moderation == {"HQ-GW": False}
+    assert job["result"]["rollback"]["complete"] is True
 
     # disconnect: logout, session dropped, CA file deleted, log still readable
     resp = c.post("/gateway/api/disconnect")

@@ -27,6 +27,7 @@ from fakes import (FakeLakeraServer, FakeMgmtServer, FakeProviderServer,  # noqa
                    make_gateway, make_log, make_test_pki)
 
 from aiguard import engine as engine_mod  # noqa: E402
+from aiguard import redact  # noqa: E402
 from aiguard import report as report_mod  # noqa: E402
 from aiguard.engine import GUARD_KEY_WARNING, WILL_VALIDATE_LATER, Session  # noqa: E402
 from aiguard.errors import AiguardError, ApprovalError, LakeraError  # noqa: E402
@@ -1144,3 +1145,138 @@ def test_errors_carry_machine_readable_actions(make_session, mgmt, pki):
         session.outbound_ca()
     assert ei.value.code == "plan.no_outbound_ca"
     assert ei.value.details["action"]["id"] == "outbound-ca"
+
+
+# --------------------------------------------------------------------------- audit: engine
+
+
+def test_close_that_comes_while_the_lock_is_released_still_closes(make_session, mgmt, pki):
+    """close() gives up waiting, and the operation ends before close() sets its flag."""
+    srv = mgmt()
+    session = make_session(busy_timeout=0.05)
+    ready(session, srv, pki)
+    real_lock = session._lock
+
+    class LateLock:
+        """acquire() times out once, although the lock is free right after that."""
+        timed_out = False
+
+        def acquire(self, *args, **kw):
+            if not self.timed_out and (args or kw):
+                self.timed_out = True
+                return False
+            return real_lock.acquire(*args, **kw)
+
+        def release(self):
+            real_lock.release()
+
+    session._lock = LateLock()
+    session.close()
+    assert session.client is None
+    assert srv.call_names()[-1] == "logout"
+
+
+def test_close_during_keepalive_is_carried_out(make_session, mgmt, pki, monkeypatch):
+    srv = mgmt()
+    session = make_session(busy_timeout=0.05)
+    ready(session, srv, pki)
+
+    def slow(_client):
+        t = threading.Thread(target=session.close)
+        t.start()
+        t.join(5)
+
+    monkeypatch.setattr(session, "_keepalive_if_idle", slow)
+    session.keepalive()
+    assert session.client is None
+
+
+def test_close_forgets_the_ai_key_in_the_plan(make_session, mgmt, pki):
+    srv = mgmt()
+    session = make_session()
+    ready(session, srv, pki)
+    key = secrets.token_hex(32)
+    session.set_lakera(key, "project-42")
+    plan = session.build_plan(PlanOptions(gateway="HQ-GW"))
+    result = session.apply(plan.plan_id)
+    assert key in repr([s.payload for s in plan.steps])
+    session.close()
+    assert session.plan is None
+    assert key not in repr([s.payload for s in plan.steps])
+    assert key not in repr([s.payload for s in result.steps]) and not plan._secrets
+
+
+@pytest.mark.parametrize("change", ["key", "project", "nothing"])
+def test_a_new_ai_key_or_project_drops_the_plan(make_session, mgmt, pki, change):
+    srv = mgmt()
+    session = make_session()
+    ready(session, srv, pki)
+    key = secrets.token_hex(32)
+    session.set_lakera(key, "project-42")
+    session.build_plan(PlanOptions(gateway="HQ-GW"))
+    session.set_lakera(secrets.token_hex(32) if change == "key" else key,
+                       "project-43" if change == "project" else "project-42")
+    assert (session.plan is None) is (change != "nothing")
+
+
+def test_rollback_keeps_the_moderation_answer_when_a_later_step_fails(make_session, mgmt, pki):
+    srv = mgmt()
+    session = make_session()
+    ready(session, srv, pki)
+    session.set_lakera(secrets.token_hex(32), "project-42")
+    plan = session.build_plan(PlanOptions(gateway="HQ-GW", moderation=True))
+    applied = session.apply(plan.plan_id)
+    assert session.moderation_enabled is True
+    srv.scenarios = set(srv.scenarios) | {"install_fails"}
+    result = session.rollback(applied.rollback_id)
+    assert not result.ok
+    assert srv.state.moderation == {"HQ-GW": False} and session.moderation_enabled is False
+
+
+def test_status_says_what_a_rollback_does_and_what_is_wrong(make_session, mgmt, pki,
+                                                            aiguard_home):
+    (aiguard_home / "state.json").write_text("{ damaged", encoding="utf-8")
+    first = make_session()
+    first.status()                                  # the first read sets the file aside
+    srv = mgmt()
+    session = make_session()
+    ready(session, srv, pki)
+    session.set_lakera(secrets.token_hex(32), "project-42")
+    session.apply(session.build_plan(PlanOptions(gateway="HQ-GW")).plan_id)
+    status = session.status()
+    assert any("state.json.corrupt-" in w for w in status["warnings"])
+    undo = status["rollbacks"][0]["undo"]
+    assert [u["step"] for u in undo] == ["rule", "profile", "client_host"]
+    assert all(u["describe"] and u["command"].startswith("delete-") for u in undo)
+
+
+def test_closing_line_claims_a_block_only_with_proof(make_session):
+    session = make_session()
+    after = engine_mod._scenes.get_scene("injection").after
+
+
+    def result(verdict, expect, **kw):
+        values = {f.name: None for f in dataclasses.fields(ProbeResult)
+                  if f.default is dataclasses.MISSING}
+        values.update(verdict=verdict, expect=expect, inspected=True, **kw)
+        return ProbeResult(**values)
+
+    block = result("BLOCKED", "block", evidence="usercheck")
+    session._proves_enforcement = lambda r: r.evidence == "usercheck"
+    assert session.closing_line("injection", [block, block]) == after
+    unsure = dataclasses.replace(block, evidence="timeout")
+    missed = result("ALLOWED", "block")
+    for results in ([], [block, unsure], [block, missed]):
+        text = session.closing_line("injection", results)
+        assert text and text != after
+    fine = result("ALLOWED", "allow")
+    everyday = engine_mod._scenes.get_scene("everyday").after
+    assert session.closing_line("everyday", [fine]) == everyday
+    assert session.closing_line("everyday", [dataclasses.replace(fine, inspected=None)]) != everyday
+
+
+def test_report_redacts_a_prompt_before_it_shortens_it():
+    key = "fakeword" + secrets.token_hex(20)
+    redact.register_secret(key, keep_tail=False)
+    for pad in range(report_mod.PROMPT_CHARS - 40, report_mod.PROMPT_CHARS, 7):
+        assert key[:12] not in report_mod._short_prompt("x" * pad + " " + key)

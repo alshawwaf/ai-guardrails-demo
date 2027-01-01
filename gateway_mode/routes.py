@@ -1,4 +1,4 @@
-"""Gateway Mode web console: pages and JSON API (spec 9.2).
+"""Gateway Mode web console: pages and JSON API.
 
 Pages (all extend base.html): ``/gateway/`` (redirects to the current step),
 ``/gateway/connect``, ``/preflight``, ``/configure``, ``/install``, ``/demo``,
@@ -59,7 +59,7 @@ import weakref
 from collections import deque
 from functools import wraps
 from pathlib import Path
-from typing import Any, Callable, Dict, Hashable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 from flask import Blueprint, current_app, g, jsonify, redirect, render_template, request
@@ -268,9 +268,6 @@ class GatewayContext(object):
         self._reaper: Optional[threading.Thread] = None
         # Which Settings keys each engine Session already got (sha256 only, never the key).
         self._applied: "weakref.WeakKeyDictionary[Any, Dict[str, str]]" = weakref.WeakKeyDictionary()
-        # sha256 of the AI key + project last set in each engine Session (a change makes the
-        # plan built with the old one stale).
-        self.lakera_digest: "weakref.WeakKeyDictionary[Any, str]" = weakref.WeakKeyDictionary()
 
     # ------------------------------------------------------------------ settings
 
@@ -725,6 +722,7 @@ _EMPTY_STATUS: Dict[str, Any] = {
     "direct_lakera": {"configured": False}, "provider_keys": {}, "moderation_enabled": None,
     "enforcement": None, "results": [], "summary": {"total": 0}, "rollbacks": [],
     "busy": None, "step": "connect", "log_path": None, "report_path": None,
+    "warnings": [],
 }
 
 
@@ -1330,25 +1328,9 @@ def api_lakera():
     sess = entry.session
     _need_idle(owner, sess, "check the key again")
     _rate_limit("lakera", "key check")
-    digest = hashlib.sha256(("%s\n%s" % (key, project_id or "")).encode("utf-8")).hexdigest()
-    try:
-        before = ctx.lakera_digest.get(sess)
-    except TypeError:
-        before = None
+    had_plan = sess.plan is not None
     result = sess.set_lakera(key, project_id or "", direct_check=direct)
-    try:
-        ctx.lakera_digest[sess] = digest
-    except TypeError:
-        pass
-    # A plan built with another key / project would install that one: build it again.
-    plan = getattr(sess, "plan", None)
-    plan_cleared = bool(plan is not None and before != digest and
-                        (getattr(plan, "template", None) or "ai-agent-security") ==
-                        "ai-agent-security")
-    if plan_cleared:
-        sess.plan = None
-        sess.log.info("web", "the plan was cleared: the AI key or project changed",
-                      plan_id=getattr(plan, "plan_id", None))
+    plan_cleared = had_plan and sess.plan is None
     return _ok({"lakera": result, "plan_cleared": plan_cleared,
                 "status": _status_payload(owner, entry)})
 
@@ -1660,7 +1642,8 @@ def api_scene():
         for rd in out:
             ctx.record(rd, gateway=gw_name, kind="scene:%s" % scene.id, user=user,
                        diagnosis=rd.get("diagnosis"), log=sess.log)
-        return {"scene": scene.to_dict(), "results": out, "summary": sess.summary()}
+        return {"scene": scene.to_dict(), "results": out, "summary": sess.summary(),
+                "closing_line": sess.closing_line(scene.id, results)}
 
     steps = [{"id": p.id, "title": p.text if len(p.text) <= 90 else p.text[:87].rstrip() + "..."}
              for p in scene.prompts]
@@ -1736,6 +1719,16 @@ def api_job(job_id: str):
     return _safe_json(job.to_dict())
 
 
+def _log_totals(records: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """What ``RunLog.totals`` gives, for the file of a session that was closed."""
+    levels: Dict[str, int] = {}
+    for rec in records:
+        level = str(rec.get("level") or "").upper()
+        levels[level] = levels.get(level, 0) + 1
+    return {"levels": levels,
+            "components": sorted({str(r.get("component") or "") for r in records} - {""})}
+
+
 @bp.route("/api/log", methods=["GET"])
 @login_required
 @api
@@ -1752,22 +1745,18 @@ def api_log():
     if entry is not None:
         log = entry.session.log
         records = log.tail(n, level=level or None, component=component or None)
-        everything = log.tail(5000)
+        totals = log.totals()
         path = str(getattr(log, "path", "") or "") or None
     else:
         jsonl = hist.get("jsonl_path")
         records = _store.read_jsonl_tail(Path(jsonl), n, level or None,
                                          component or None) if jsonl else []
-        everything = _store.read_jsonl_tail(Path(jsonl), 5000) if jsonl else []
+        totals = _log_totals(_store.read_jsonl_tail(Path(jsonl), 5000) if jsonl else [])
         path = hist.get("log_path")
-    components = sorted({str(r.get("component") or "") for r in everything} - {""})
-    counts: Dict[str, int] = {}
-    for r in everything:
-        lvl = str(r.get("level") or "").upper()
-        counts[lvl] = counts.get(lvl, 0) + 1
     # Log lines are returned exactly as written (no web rewording).
     return _safe_json({"ok": True, "records": records, "log_path": path,
-                       "components": components, "counts": counts, "live": entry is not None},
+                       "components": totals["components"], "counts": totals["levels"],
+                       "live": entry is not None},
                       raw=True)
 
 

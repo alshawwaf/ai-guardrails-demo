@@ -1,4 +1,4 @@
-"""Shared orchestration for the CLI and the web console (spec 8).
+"""Shared orchestration for the CLI and the web console.
 
 A :class:`Session` holds one demo run: the Management API connection, the chosen
 gateway, preflight, plan / apply / rollback, the AI Agent Security key, and the
@@ -69,6 +69,7 @@ from . import plan as _plan
 from . import preflight as _preflight
 from . import probe as _probe
 from . import redact as _redact
+from . import retention as _retention
 from . import report as _report
 from . import scenes as _scenes
 from . import validate as _validate
@@ -79,7 +80,7 @@ from .plan import ApplyResult, Plan, PlanOptions
 from .preflight import PreflightReport
 from .probe import ProbeResult
 from .runlog import RunLog
-from .state import State
+from .state import DONE_STATUSES, State, moderation_in_place
 
 __all__ = ["Session", "GUARD_KEY_RE", "GUARD_KEY_WARNING", "PORTAL_FIX"]
 
@@ -216,6 +217,9 @@ class Session(object):
         self._log_notes: Dict[str, str] = {}    # result id -> why a log was not used for it
         self._diag_logged: Dict[str, Tuple[str, ...]] = {}
         self.log.info("engine", "session ready", home=str(self.home), state=str(self.state.path))
+        self._prune_old_files()
+        if self.state_warning():
+            self.log.warn("engine", str(self.state_warning()))
 
     # ------------------------------------------------------------------ plumbing
 
@@ -244,7 +248,7 @@ class Session(object):
             if err.log_line is None:
                 err.log_line = self.log.exception(err, "engine")
             raise
-        except Exception as exc:  # noqa: BLE001 - spec 8: only AiguardError leaves the engine
+        except Exception as exc:  # noqa: BLE001 - only AiguardError leaves the engine
             self.log.debug("engine", "unexpected error during %s" % name,
                            traceback="".join(traceback.format_exception(
                                type(exc), exc, exc.__traceback__)).rstrip())
@@ -259,14 +263,46 @@ class Session(object):
         finally:
             self._depth -= 1
             self._busy = previous
-            pending = self._close_pending and self._depth == 0
-            if pending:
-                self._close_pending = False
-                try:
-                    self._close_now()   # a close() that came while this operation ran
-                except Exception:  # noqa: BLE001 - close never raises
-                    pass
-            self._lock.release()
+            self._leave()
+
+    def _leave(self) -> None:
+        """Release the operation lock, running a close() that came while it was held."""
+        outermost = self._depth == 0
+        if outermost and self._close_pending:
+            self._close_now()
+        self._lock.release()
+        # close() may have given up waiting just after the check above. It tries the lock
+        # again after it set the flag, so one of the two always sees the other.
+        if outermost:
+            self._close_if_pending()
+
+    def _close_if_pending(self) -> None:
+        if self._close_pending and self._lock.acquire(blocking=False):
+            try:
+                if self._close_pending:
+                    self._close_now()
+            finally:
+                self._lock.release()
+
+    def _prune_old_files(self) -> None:
+        try:
+            removed = _retention.prune(self.home, self.state)
+        except Exception as exc:  # noqa: BLE001 - housekeeping must not stop a session
+            self.log.warn("engine", "could not remove old files", error=repr(exc))
+            return
+        if any(removed.values()):
+            self.log.info("engine", "old files removed", **removed)
+
+    def state_warning(self) -> Optional[str]:
+        """One sentence when a damaged state file was set aside (its rollback points are no
+        longer listed), else None."""
+        damaged = self.state.damaged_files()
+        if not damaged:
+            return None
+        return ("The state file could not be read and was renamed to %s. The rollback points in "
+                "it are not listed any more. Objects from those runs have the comment \"Created "
+                "by AI Guard Demo Kit\" in SmartConsole. Delete the renamed file when you no "
+                "longer need it." % damaged[-1])
 
     @property
     def busy(self) -> Optional[str]:
@@ -354,7 +390,7 @@ class Session(object):
             self.log.debug("engine", "keepalive failed", error=repr(exc))
             return False
         finally:
-            self._lock.release()
+            self._leave()
 
     def _need_gateway(self) -> GatewayInfo:
         if self.gateway is None:
@@ -586,7 +622,7 @@ class Session(object):
                       package: Optional[str] = None,
                       progress_cb: Optional[Callable[[str, str, str], None]] = None
                       ) -> PreflightReport:
-        """Run the preflight checks for the chosen gateway (spec 6)."""
+        """Run the preflight checks for the chosen gateway."""
         with self._operation("preflight"):
             client = self._need_client()
             gw = self._need_gateway()
@@ -633,7 +669,8 @@ class Session(object):
            problems become warnings. Success also enables Lakera categories for
            blocked prompts (``run_prompt(annotate=True)``).
 
-        Returns ``Session.lakera`` (display-safe). On error the previous key is kept.
+        Returns ``Session.lakera`` (display-safe). On error the previous key is kept. A
+        plan that was built with another key or project is dropped: it would install that one.
         """
         with self._operation("set AI key"):
             key = str(api_key or "").strip()
@@ -699,6 +736,7 @@ class Session(object):
                     self.log.warn("engine", "direct Lakera check failed (not blocking)",
                                   error=exc.what, code=exc.code)
             self._lakera_key = key
+            self._drop_outdated_plan(key, pid)
             if direct_ok:
                 # ca_file None: use the session's CA at call time (it can be set later)
                 self._direct = {"key": key, "project_id": pid, "url": self.lakera_url,
@@ -708,6 +746,16 @@ class Session(object):
                           validated=info["validated"], validated_by=info["validated_by"],
                           message=info["message"], format_ok=info["format_ok"])
             return _redact.redact_obj(dict(info))
+
+    def _drop_outdated_plan(self, key: str, project_id: str) -> None:
+        plan = self.plan
+        if plan is None or plan.template != "ai-agent-security" or (
+                plan.uses_secret("lakera_api_key", key)
+                and (plan.options or {}).get("lakera_project_id") == project_id):
+            return
+        self.plan = None
+        self.log.info("engine", "the plan was cleared: the AI key or project changed",
+                      plan_id=plan.plan_id)
 
     def _test_key_with_management(self, client: MgmtClient, command: str, key: str, pid: str,
                                   info: Dict[str, Any]) -> None:
@@ -840,7 +888,7 @@ class Session(object):
             gw = self.gateway if (self.gateway is not None and
                                   self.gateway.name.lower() == (opts.gateway or "").lower()) else None
             plan = _plan.build_plan(client, opts, secrets=secrets, log=self.log, gateway_info=gw,
-                                    home=self.home)
+                                    home=self.home, state=self.state)
             self.plan = plan
             return plan
 
@@ -855,7 +903,7 @@ class Session(object):
                                add_https_rule=bool(add_rule), client_ip=ip,
                                scope="client" if (ip or not add_rule) else "any")
             plan = _plan.build_plan(client, opts, secrets={}, log=self.log, gateway_info=gw,
-                                    home=self.home)
+                                    home=self.home, state=self.state)
             self.plan = plan
             return plan
 
@@ -931,7 +979,8 @@ class Session(object):
             client = self._need_client()
             rid = (rollback_id or "").strip() or None
             if rid is None:
-                point = self.state.latest_rollback(server=client.server, domain=client.domain)
+                point = self.state.latest_rollback(server=client.server, domain=client.domain,
+                                                   install=install)
                 if point is None:
                     raise PlanError(
                         "There is nothing to roll back on %s" % client.server,
@@ -946,9 +995,8 @@ class Session(object):
             point = self.state.get_rollback(rid) or {}
             res = _plan.rollback(client, rid, install=install, progress_cb=progress_cb,
                                  log=self.log, state=self.state)
-            if res.ok and any((o or {}).get("step") == "moderation"
-                              for o in point.get("objects") or []):
-                self.moderation_enabled = False
+            if res.moderation_enabled is not None:
+                self.moderation_enabled = res.moderation_enabled
             if res.ok and res.steps:
                 # The demo policy of this point is gone: the confirmed enforcement no longer
                 # holds, and its plan (already applied) has to be built again.
@@ -1033,6 +1081,18 @@ class Session(object):
                            "%s (%s)" % (r.verdict, "as expected" if r.matched else "unexpected"))
             return out
 
+    def closing_line(self, scene_id: str, results: Sequence[ProbeResult]) -> str:
+        """What the presenter can say after a scene. The scene's own sentence claims that the
+        gateway blocked or inspected each prompt, so it is given only when that is proven for
+        every result; otherwise a neutral one."""
+        scene = _scenes.get_scene(scene_id)
+        if not scene.after:
+            return ""
+        proven = bool(results) and all(
+            r.matched and (self._proves_enforcement(r) if r.verdict == "BLOCKED"
+                           else r.inspected is True) for r in results)
+        return scene.after if proven else _scenes.NOT_PROVEN
+
     def _emit(self, cb: Optional[ProgressCb], step: str, status: str, pct: Optional[int],
               message: str) -> None:
         if cb is None:
@@ -1057,9 +1117,7 @@ class Session(object):
                 continue
             if gw is not None and p.get("gateway") != gw.name:
                 continue
-            if p.get("status") in ("rolled-back", "discarded"):
-                continue
-            if any((o or {}).get("step") == "moderation" for o in p.get("objects") or []):
+            if moderation_in_place(p):
                 return True
         return False
 
@@ -1253,7 +1311,7 @@ class Session(object):
     def correlate(self) -> Optional[Dict[str, Any]]:
         """Match the results to gateway logs (``show-logs``). Fills ``log_match`` and
         category, and upgrades UNKNOWN to BLOCKED when a matching Prevent/Drop/Block log
-        exists (spec 10). Failures are not raised: they are logged and kept in
+        exists. Failures are not raised: they are logged and kept in
         :attr:`correlate_error` (five-field dict, also in :meth:`status` and
         :meth:`summary`), which is also returned (None when the logs were read)."""
         with self._operation("correlate"):
@@ -1537,21 +1595,18 @@ class Session(object):
         if not got:
             self._close_pending = True
             self._interrupt_apply("The session was closed", stop=False)
-            try:
-                self.log.info("engine", "close requested while an operation runs; closing when "
-                              "it ends", running=self._busy)
-            except Exception:  # noqa: BLE001 - close never raises
-                pass
+            self.log.info("engine", "close requested while an operation runs; closing when it "
+                          "ends", running=self._busy)
+            self._close_if_pending()
             return
         try:
             self._close_now()
-        except Exception:  # noqa: BLE001 - close never raises
-            pass
         finally:
             self._lock.release()
 
     def _close_now(self) -> None:
-        """The close itself (the caller holds the operation lock)."""
+        """The close itself (the caller holds the operation lock). Never raises."""
+        self._close_pending = False
         try:
             client, self.client = self.client, None
             if client is not None:
@@ -1573,6 +1628,7 @@ class Session(object):
             self._lakera_key = None
             self._provider_keys = {}
             self._direct = None
+            self._forget_plan_secrets()
             if self._own_log:
                 try:
                     self.log.close()
@@ -1580,6 +1636,15 @@ class Session(object):
                     pass
         except Exception:  # noqa: BLE001 - close never raises
             pass
+
+    def _forget_plan_secrets(self) -> None:
+        """The plan's payload holds the real AI key, and the last result shares its steps."""
+        plan, self.plan = self.plan, None
+        if plan is not None:
+            plan.forget_secrets()
+        for step in self.last_apply.steps if self.last_apply is not None else []:
+            if step.secret_keys:
+                step.payload = dict(step.display_payload)
 
     @property
     def closing(self) -> bool:
@@ -1627,8 +1692,11 @@ class Session(object):
                     for p in self.state.list_rollbacks()[-10:]:
                         if p.get("server") != client.server:
                             continue
-                        points.append({k: p.get(k) for k in ("id", "created_at", "status",
-                                                              "summary", "gateway", "plan_id")})
+                        item = {k: p.get(k) for k in ("id", "created_at", "status", "summary",
+                                                      "gateway", "plan_id", "install_pending")}
+                        item["undo"] = ([] if p.get("status") in DONE_STATUSES
+                                        else _plan.undo_preview(p))
+                        points.append(item)
                 except Exception:  # noqa: BLE001 - informational only
                     points = []
             out = {
@@ -1666,6 +1734,7 @@ class Session(object):
                 "busy": self._busy,
                 "step": self._step(),
                 "log_path": str(self.log.path),
+                "warnings": [w for w in (self.state_warning(), self.log.problem) if w],
                 "report_path": str(self.report_path) if self.report_path else None,
             }
             return _redact.redact_obj(out)
