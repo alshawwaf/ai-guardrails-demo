@@ -145,7 +145,7 @@ def submitted(html):
 def test_saving_the_page_as_it_is_stores_nothing(app_module, logged_in_client, settings_page, monkeypatch, provider):
     """Otherwise the shown values would win over the environment from then on."""
     monkeypatch.setenv("DEFAULT_LLM_PROVIDER", provider)
-    monkeypatch.setenv("OLLAMA_API_URL", "http://10.0.0.8:11434")
+    monkeypatch.setenv("OLLAMA_API_URL", "http://192.0.2.8:11434")
     monkeypatch.setenv("OLLAMA_TIMEOUT", "45")
     fields = submitted(settings_page())
     assert {"api_key", "ollama_api_url", "default_llm_provider", "default_llm_model"} <= set(fields)

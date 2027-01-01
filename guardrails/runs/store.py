@@ -119,7 +119,7 @@ def record_gateway_log(entry):
 
     result = e.get("result")
     result = dict(result) if isinstance(result, dict) else {}
-    # A "results" key would make the Logs page treat the row as a benchmark run.
+    # "results" is the key of the vendors in a benchmark run.
     if "results" in result:
         result["probe_results"] = result.pop("results")
 

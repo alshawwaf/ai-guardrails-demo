@@ -1,4 +1,4 @@
-"""The Benchmarking page's backend: vendor scans, compare, history, stats, clear."""
+"""The Benchmark page's backend: vendor scans, compare, history, stats, clear."""
 
 import threading
 import time
