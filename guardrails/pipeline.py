@@ -9,7 +9,7 @@ from typing import Any, List, Optional
 from guardrails.guard_client import Detection, ScanError, ScanResult, screen, short_names
 from guardrails.outbound import Exchange
 from guardrails.providers.base import ChatResult, ProviderError
-from guardrails.providers.registry import MODEL_PROVIDERS
+from guardrails.providers.registry import ask
 from guardrails.spans import Span, locate, masked_text, merge, segments
 from guardrails.textsafe import clean_log_text, prompt_fingerprint
 
@@ -169,9 +169,8 @@ def _run_stages(run, guard):
 
 def _ask_model(run, messages):
     stage, request = run.model, run.request
-    provider = MODEL_PROVIDERS[request.provider]
     try:
-        stage.result = provider.complete(messages, request.model, request.tools or None)
+        stage.result = ask(request.provider, messages, request.model, request.tools or None)
     except ProviderError as exc:
         logging.error("Model call failed (%s): %s", exc.code, exc.message)
         stage.status, stage.exchange = "error", exc.exchange

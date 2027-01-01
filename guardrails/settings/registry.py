@@ -13,7 +13,15 @@ SECRET, TEXT, HTTPS_URL, HTTP_URL, SECONDS, PROVIDER = (
 
 OLLAMA_TIMEOUT_RANGE = (1, 3600)
 # The ids of guardrails.providers.registry, which cannot be imported from here.
-PROVIDER_IDS = ("openai", "azure", "gemini", "anthropic", "ollama")
+# For each one, the settings that decide which server and account answer.
+PROVIDER_SETTINGS = {
+    "openai": ("OPENAI_API_KEY",),
+    "azure": ("AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT"),
+    "gemini": ("GEMINI_API_KEY",),
+    "anthropic": ("ANTHROPIC_API_KEY",),
+    "ollama": ("OLLAMA_API_URL",),
+}
+PROVIDER_IDS = tuple(PROVIDER_SETTINGS)
 
 
 @dataclass(frozen=True)

@@ -10,10 +10,12 @@ from typing import List, Optional
 
 from guardrails import outbound
 from guardrails.config import GUARD_TIMEOUT
+from guardrails.last_contact import Contact, remember
 from guardrails.settings.store import setting_value
 from guardrails.textsafe import clean_log_text
 
 DEFAULT_GUARD_URL = "https://api.lakera.ai/v2/guard"
+SERVICE = "guardrails"  # its name in last_contact
 
 
 def guard_credentials():
@@ -107,11 +109,24 @@ def screen(messages, api_key, project_id="", url=None, tools=None, timeout=GUARD
     Guard screens the last exchange: the last user and assistant messages, and tool
     results. Earlier messages and system messages are context.
     """
+    url = url or guard_api_url()
+    try:
+        result = _screen(messages, api_key, project_id, url, tools, timeout)
+    except ScanError as exc:
+        remember(SERVICE, (api_key, project_id, url), Contact(
+            False, exc.message, exc.details["status"], exc.exchange.ms if exc.exchange else None))
+        raise
+    remember(SERVICE, (api_key, project_id, url), Contact(
+        True, "AI Guardrails answered.", ms=result.exchange.ms,
+        details={"mode": result.mode, "detectors": [d.type for d in result.detectors]}))
+    return result
+
+
+def _screen(messages, api_key, project_id, url, tools, timeout):
     key = outbound.ApiKey("LAKERA_API_KEY", api_key, "Authorization", "Bearer ")
     body = guard_payload(messages, project_id, tools)
     try:
-        exchange = outbound.send(
-            "POST", url or guard_api_url(), body=body, key=key, timeout=timeout)
+        exchange = outbound.send("POST", url, body=body, key=key, timeout=timeout)
     except outbound.OutboundError as exc:
         logging.error("AI Guardrails request failed: %s", exc.message)
         raise ScanError("AI Guardrails could not be reached (%s)" % exc.message,

@@ -1,7 +1,9 @@
 """The model providers a prompt can be sent to, and the one used when none is named."""
 
+from guardrails.last_contact import Contact, remember
 from guardrails.providers import anthropic, azure_openai, gemini, ollama, openai
-from guardrails.settings.registry import BY_KEY
+from guardrails.providers.base import ProviderError
+from guardrails.settings.registry import BY_KEY, PROVIDER_SETTINGS
 from guardrails.settings.store import setting_value
 
 # model_provider value -> module with the contract described in base.py
@@ -12,6 +14,29 @@ MODEL_PROVIDERS = {
     "anthropic": anthropic,
     "ollama": ollama,
 }
+
+# The server answered, and only this one prompt got no reply.
+_STILL_REACHED = ("refused", "empty_reply")
+
+
+def ask(provider, messages, model=None, tools=None):
+    """A ChatResult, or ProviderError. Remembers how it went for the readiness check."""
+    try:
+        result = MODEL_PROVIDERS[provider].complete(messages, model, tools)
+    except ProviderError as exc:
+        remember(provider, provider_settings(provider), Contact(
+            exc.code in _STILL_REACHED, exc.message, exc.code,
+            exc.exchange.ms if exc.exchange else None, {"model": model}))
+        raise
+    remember(provider, provider_settings(provider), Contact(
+        True, "%s answered." % MODEL_PROVIDERS[provider].NAME, ms=result.exchange.ms,
+        details={"model": result.model}))
+    return result
+
+
+def provider_settings(provider):
+    """The values that decide which server and account answer."""
+    return [setting_value(key) for key in PROVIDER_SETTINGS[provider]]
 
 
 def default_provider():

@@ -33,6 +33,8 @@ import pytest
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
+# Not a package, because tests/core has a module "fakes" too.
+sys.path.append(os.path.join(REPO_ROOT, "tests", "fakes"))
 
 
 # ---------------------------------------------------------------------------
@@ -221,11 +223,13 @@ def app(tmp_path, monkeypatch):
     """A fresh app with its own empty database, without Gateway Mode."""
     from guardrails import extensions
     from guardrails.factory import create_app
+    from guardrails.last_contact import forget_all
     from guardrails.providers.base import MODEL_CACHE
 
     # Afterwards, background threads find the app of app.py again.
     monkeypatch.setattr(extensions, "_bound_app", None)
     MODEL_CACHE.clear()
+    forget_all()
     fresh = create_app({
         "TESTING": True,
         "GATEWAY_MODE_ENABLED": False,
@@ -320,3 +324,15 @@ def fake_http(monkeypatch):
     monkeypatch.setattr("requests.post", fake.post)
     yield fake
     assert fake.unexpected == [], "the app called URLs the test did not expect"
+
+
+@pytest.fixture
+def demo_servers(monkeypatch):
+    """The servers of tests/fakes, with the environment set so that the app uses them."""
+    from demo_servers import FakeServers
+
+    with FakeServers() as servers:
+        for name, value in servers.environment.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv("DEFAULT_LLM_PROVIDER", "openai")
+        yield servers
