@@ -102,6 +102,10 @@ with tempfile.TemporaryDirectory() as scratch:
         if changed:
             print("  note: data/triggers.json was changed on this host. The new version brings its own library;")
             print("        your copy is kept as triggers-before-volumes.json in the backups volume.")
+        # Only .env counts: the old Compose file set this itself, whatever .env said.
+        if (saved.get("RATE_LIMIT_STORAGE") or "").strip().startswith("redis"):
+            print("  note: .env sets RATE_LIMIT_STORAGE to Redis, which the new version does not start by itself.")
+            print("        Remove that line before you deploy, or no page opens. To keep Redis, see .env.example.")
         sys.exit(0)
     out = tarfile.open(fileobj=sys.stdout.buffer, mode="w|")
     def add(path, name):

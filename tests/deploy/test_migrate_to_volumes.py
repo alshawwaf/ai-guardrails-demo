@@ -106,6 +106,14 @@ def test_a_dry_run_creates_nothing(shell, old_app):
     assert list((old_app.parent / "volumes").iterdir()) == []
 
 
+@pytest.mark.parametrize("value, noted", [("redis://redis:6379/0", True), ("memory://", False)])
+def test_a_redis_setting_that_would_break_the_new_version_is_mentioned(shell, old_app, value, noted):
+    (old_app / ".env").write_text("RATE_LIMIT_STORAGE=%s\n" % value)
+    result = shell.run("bash", SCRIPT, "--dry-run", RATE_LIMIT_STORAGE="redis://redis:6379/0")
+    assert result.returncode == 0, result.stderr
+    assert ("RATE_LIMIT_STORAGE to Redis" in result.stdout) is noted
+
+
 def test_models_can_be_left_out(shell, old_app):
     assert shell.run("bash", SCRIPT, "--skip-models").returncode == 0
     assert list(volume(old_app, "models").iterdir()) == []
