@@ -44,7 +44,7 @@ A failed scan stops the run. The prompt does not go to the model, and a reply is
 | "AI Guardrails returned HTTP 401" or 403 | The key is wrong or was revoked. | Copy it again. It must be a Guard API key, not a Platform API key. |
 | "AI Guardrails returned HTTP 400", 404 or 422 | Most often the project ID. | Compare it with the one in the AI Guardrails portal. |
 | "AI Guardrails returned HTTP 429" | Too many requests for your plan. | Wait a minute. |
-| "AI Guardrails could not be reached" | No way to the internet, or a firewall or a proxy is in between. The text in brackets says more. | Allow HTTPS to the address in `DEMO_API_URL`. |
+| "AI Guardrails could not be reached" | No way to the internet, or a firewall or a proxy is in between. The text in brackets says more. | Allow HTTPS to `api.lakera.ai`, or to the address in `LAKERA_API_URL` if you set one. |
 | "an API key is only sent to an https:// address" | An address on the Settings page or in `.env` starts with `http://`. | Use `https://`. |
 | "returned a non-JSON response", or an answer without a usable "flagged" field | Something else answered. | Check the API address. Leave it empty for the normal one. |
 | An attack is reported but not stopped | The project is in Detect mode. | Set it to Enforce in the AI Guardrails portal. |

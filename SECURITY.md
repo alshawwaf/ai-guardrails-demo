@@ -21,7 +21,7 @@ It is not a service for several customers, not a place for real customer data, a
 | Topic | How |
 |---|---|
 | Sign-in | Every page and every API call needs it, except the sign-in page, `/health` and static files. Ten wrong passwords a minute, then a pause. A sign-in ends after 8 hours without use, after 72 hours at the latest, and at sign-out, also for a copied cookie. |
-| Requests from other sites | A request that changes something must come from the app's own address. |
+| Requests from other sites | A browser may change something only from the app's own pages, or through the API from a site in `CORS_ORIGINS`. Programs without a browser need the sign-in. |
 | Saved keys | Encrypted with AES-256-GCM, each tied to its own setting. Pages and API show a masked hint only. Keys are never written to logs, traces or exports. |
 | Pages | The content policy allows this server only: no inline scripts, no other host. Framing is refused unless you allow a site. |
 | Calls to AI services | One module sends them. A key goes to `https://` only (or to this computer itself), redirects are not followed, time and size are limited, and cloud metadata addresses are refused. Gateway Mode has a client of its own, which never turns certificate checks off. |

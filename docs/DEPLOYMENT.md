@@ -37,7 +37,7 @@ sections.
 | see whether it is up | `docker compose ps` | `make health` |
 | read the log | `docker compose logs -f web` | `make logs` |
 | stop it and keep the data | `docker compose down` | `make down` |
-| delete everything | | `make destroy-data CONFIRM=yes` |
+| delete everything, after one last backup to `backups/` | | `make destroy-data CONFIRM=yes` |
 
 `make help` lists all commands. Never add `-v` to `docker compose down`: it deletes the volumes.
 
@@ -87,7 +87,7 @@ Set `COMPOSE_FILE` as `.env.example` shows, so that plain `docker compose` comma
 4. Run `docker compose up -d` again, and block port 9000 in the firewall of the host.
 
 `APP_ORIGIN` is needed because the browser says `https` while the tunnel hands the app plain `http`. Without it the app can take its
-own pages for another site and refuse to save anything.
+own pages for another site and refuse every change, also the sign-in.
 
 ### Dokploy
 
@@ -276,7 +276,7 @@ Sign-in, "Cross-origin request refused", failed scans and Ollama are in [TROUBLE
 |---|---|
 | A change in `.env` has no effect | Run `docker compose up -d`, not `restart`. A value saved on the Settings page wins over `.env`. |
 | `web` stays at `health: starting` | The first start can take more than a minute on a small machine. If it becomes `unhealthy`, read `docker compose logs web`. |
-| `backup` is `unhealthy` | The newest backup is older than two days. Read `docker compose logs backup`. |
+| `backup` is `unhealthy` | There is no backup yet, or the newest is older than two days. Read `docker compose logs backup`. |
 
 ## Not confirmed on a real server
 
