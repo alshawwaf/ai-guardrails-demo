@@ -156,6 +156,13 @@ def test_a_hit_in_the_prompt_is_not_shown_as_a_hit_in_the_reply(signed_in, guard
     assert trace_of(signed_in)["stages"][2]["detectors"][1]["target"] == "reply"
 
 
+def test_a_prompt_hit_that_only_the_second_scan_reports_is_in_the_verdict(signed_in, guarded):
+    guarded.on("POST", GUARD_URL, answers(outbound=DETECT))
+    trace = trace_of(signed_in)
+    assert trace["attack_vectors"] == ["prompt_attack"]
+    assert trace["verdict"] == "detected_only"
+
+
 # -- Masking ------------------------------------------------------------------
 
 
@@ -214,6 +221,28 @@ def other_hit():
 def test_what_cannot_be_masked_is_blocked(signed_in, guarded, answer, choice):
     guarded.on("POST", GUARD_URL, answers(inbound=answer))
     trace = trace_of(signed_in, prompt=PROMPT, on_personal_data=choice)
+    assert trace["verdict"] == "blocked" and guarded.sent_to(OPENAI_CHAT_URL) == []
+
+
+def test_a_reply_with_a_tool_call_is_blocked_and_not_masked(signed_in, guarded):
+    """Only the text of a message can be masked, not the arguments of its tool calls."""
+    call = {**CALL, "function": {"name": "read_file", "arguments": '{"name": "%s"}' % MAIL}}
+    reply = "I write to " + MAIL
+    guarded.on("POST", OPENAI_CHAT_URL, {"choices": [
+        {"message": {"content": reply, "tool_calls": [call]}}]})
+    guarded.on("POST", GUARD_URL, answers(outbound=guard_answer(
+        True, ["pii/email"], message_id=1, payload=[located("pii/email", MAIL, reply, 1)])))
+    trace = trace_of(signed_in, tools=[TOOL], on_personal_data="mask")
+    assert trace["verdict"] == "blocked"
+    assert trace["delivered"]["text"] is None and trace["delivered"]["tool_calls"] == []
+
+
+def test_a_match_that_fits_two_places_is_blocked_and_not_masked(signed_in, guarded):
+    prompt = "%s and again %s" % (MAIL, MAIL)
+    wrong = {"start": 900, "end": 914, "text": MAIL, "detector_type": "pii/email", "message_id": 0}
+    guarded.on("POST", GUARD_URL, answers(inbound=guard_answer(
+        True, ["pii/email"], message_id=0, payload=[wrong, wrong])))
+    trace = trace_of(signed_in, prompt=prompt, on_personal_data="mask")
     assert trace["verdict"] == "blocked" and guarded.sent_to(OPENAI_CHAT_URL) == []
 
 

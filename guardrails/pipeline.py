@@ -238,7 +238,9 @@ def _decide(run, stage, all_located):
         return "mask" if can_mask else "block"
     if stage.id == "outbound" and run.inbound.status != "off":
         # Guard looks at the prompt again next to the reply. The first scan reported that.
-        hits = [hit for hit in hits if stage.target_of(hit) not in ("prompt", "tool_result")]
+        reported = {(run.inbound.message_index(hit), hit.type)
+                    for hit in run.inbound.scan.hits if hit.tool_id is None}
+        hits = [hit for hit in hits if (stage.message_index(hit), hit.type) not in reported]
     return "detect" if hits else "pass"
 
 
@@ -255,6 +257,8 @@ def _only_personal_data(stage):
         is_personal_data(hit.type)
         and hit.tool_id is None
         and (stage.message_index(hit), hit.type) in places
+        # Only the text is masked. The arguments of a tool call would go out unchanged.
+        and not stage.messages[stage.message_index(hit)].get("tool_calls")
         # A prompt that already went to the model cannot be masked any more.
         and (stage.id == "inbound" or stage.target_of(hit) == "reply")
         for hit in hits

@@ -5,7 +5,6 @@ units or bytes. Guard also sends the matched text, so the offsets are checked ag
 it. Callers get ready-made pieces of text and never have to count.
 """
 
-import re
 from dataclasses import dataclass
 
 
@@ -27,11 +26,11 @@ def locate(text, match):
     for start, end in _readings(text, match.start, match.end):
         if start >= 0 and text[start:end] == match.text:
             return Span(start, end, match.type)
-    places = [found.start() for found in re.finditer(re.escape(match.text), text)]
-    if not places:
+    # The offsets fit nowhere. Of two equal texts, either one could be meant.
+    place = text.find(match.text)
+    if place < 0 or text.find(match.text, place + 1) >= 0:
         return None
-    nearest = min(places, key=lambda place: abs(place - match.start))
-    return Span(nearest, nearest + len(match.text), match.type)
+    return Span(place, place + len(match.text), match.type)
 
 
 def _readings(text, start, end):

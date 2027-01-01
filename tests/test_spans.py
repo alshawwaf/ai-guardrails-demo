@@ -28,8 +28,9 @@ def test_the_matched_text_wins_over_wrong_offsets():
     assert locate(TEXT, Match("pii/email", 0, 4, text="not in the text")) is None
 
 
-def test_the_nearest_of_two_equal_texts_is_used():
-    assert locate("ab ab ab", Match("pii", 4, 5, text="ab")) == Span(3, 5, "pii")
+def test_of_two_equal_texts_only_the_offsets_can_choose():
+    assert locate("ab ab ab", Match("pii", 3, 5, text="ab")) == Span(3, 5, "pii")
+    assert locate("ab ab ab", Match("pii", 4, 5, text="ab")) is None
 
 
 def test_without_the_matched_text_only_plain_ascii_is_certain():
