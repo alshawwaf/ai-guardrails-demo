@@ -200,8 +200,9 @@ if [ -z "$CONTAINER" ]; then
     0) stop "No running web container was found." \
             "The data is copied out of the running container, so it must be up. Start it, or name it with --container." ;;
     1) CONTAINER="$FOUND" ;;
-    # shellcheck disable=SC2086  # one argument per name
-    *) stop "More than one web container is running. Name the right one with --container:" $FOUND ;;
+    *)
+      # shellcheck disable=SC2086  # one argument per name
+      stop "More than one web container is running. Name the right one with --container:" $FOUND ;;
   esac
 fi
 [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)" = true ] \
