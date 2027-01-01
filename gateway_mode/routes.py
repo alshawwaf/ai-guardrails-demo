@@ -1390,7 +1390,7 @@ def api_apply():
     owner, entry = _entry()
     sess = entry.session
     _need_connected(sess)
-    plan = sess.plan
+    plan = sess.plan_by_id(plan_id) or sess.plan or sess.https_plan
     if plan is None:
         raise BadInput("There is no plan to approve", code="web.no_plan", status=409,
                        fix=["Build the plan on Configure, review it, then approve it here"])

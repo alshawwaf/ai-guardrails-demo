@@ -1280,3 +1280,120 @@ def test_report_redacts_a_prompt_before_it_shortens_it():
     redact.register_secret(key, keep_tail=False)
     for pad in range(report_mod.PROMPT_CHARS - 40, report_mod.PROMPT_CHARS, 7):
         assert key[:12] not in report_mod._short_prompt("x" * pad + " " + key)["prompt"]
+
+
+# --------------------------------------------------------------------------- one server per key
+
+
+def test_the_ai_key_is_forgotten_on_another_management_server(make_session, mgmt, pki, lakera_srv):
+    first, second = mgmt(), mgmt()
+    session = make_session()
+    ready(session, first, pki)
+    key = lakera_srv.valid_key
+    session.set_lakera(key, lakera_srv.project_id)
+    session.build_plan(PlanOptions(gateway="HQ-GW"))
+    assert connect(session, first, pki)["lakera_cleared"] is False       # the same server
+    assert session.lakera["masked_key"] and session.plan is not None
+    assert ready(session, second, pki) and session.plan is None
+    assert session.lakera["masked_key"] == ""
+    with pytest.raises(AiguardError):
+        session.build_plan(PlanOptions(gateway="HQ-GW", lakera_project_id=lakera_srv.project_id))
+    assert second.find("threat-profile", "AIGuard-Demo") is None
+    assert key not in json.dumps(second.calls, default=str)
+
+
+def test_a_key_set_before_connecting_belongs_to_the_first_server(make_session, mgmt, pki,
+                                                                 lakera_srv):
+    first, second = mgmt(), mgmt()
+    session = make_session()
+    session.set_lakera(lakera_srv.valid_key, lakera_srv.project_id)
+    assert connect(session, first, pki)["lakera_cleared"] is False
+    assert session.lakera["masked_key"]
+    assert connect(session, second, pki)["lakera_cleared"] is True
+
+
+def test_a_plan_is_not_applied_on_another_server(make_session, mgmt, pki, lakera_srv):
+    srv = mgmt()
+    session = make_session()
+    ready(session, srv, pki)
+    session.set_lakera(lakera_srv.valid_key, lakera_srv.project_id)
+    plan = session.build_plan(PlanOptions(gateway="HQ-GW"))
+    plan.server = "192.0.2.77"
+    with pytest.raises(AiguardError) as ei:
+        session.apply(plan.plan_id)
+    assert "another management server" in ei.value.what and srv.state.publish_count == 0
+
+
+def test_a_failed_reconnect_keeps_the_working_session(make_session, mgmt, pki, lakera_srv):
+    srv, refuses = mgmt(), mgmt(scenario="forbidden_ip")
+    session = make_session()
+    ready(session, srv, pki)
+    session.set_lakera(lakera_srv.valid_key, lakera_srv.project_id)
+    plan = session.build_plan(PlanOptions(gateway="HQ-GW"))
+    with pytest.raises(AiguardError) as ei:
+        connect(session, refuses, pki)
+    assert "You are still connected to 127.0.0.1." in ei.value.state
+    assert session.client.logged_in and session.client.port == srv.port
+    assert session.plan is plan and session.gateway.name == "HQ-GW"
+    assert session.apply(plan.plan_id).ok
+    # a login that works ends the old one
+    connect(session, srv, pki)
+    assert len(srv.state.sessions) == 1
+
+
+def test_the_https_fix_does_not_replace_the_demo_plan(make_session, mgmt, pki, lakera_srv):
+    srv = mgmt()
+    srv.gateway("HQ-GW")["enable-https-inspection"] = False
+    session = make_session()
+    ready(session, srv, pki)
+    session.set_lakera(lakera_srv.valid_key, lakera_srv.project_id)
+    demo = session.build_plan(PlanOptions(gateway="HQ-GW"))
+    fix = session.build_https_plan()
+    assert session.plan is demo and session.https_plan is fix
+    status = session.status()
+    assert status["plan"]["plan_id"] == demo.plan_id
+    assert status["https_plan"]["plan_id"] == fix.plan_id
+    res = session.apply(fix.plan_id)
+    assert res.ok and session.plan is demo
+    assert session.rollback(res.rollback_id).ok
+    assert session.https_plan is None and session.plan is demo
+
+
+def test_the_demo_policy_is_known_after_a_reconnect(make_session, mgmt, pki):
+    srv = mgmt()
+    session = make_session()
+    assert session.demo_policy()["state"] == "unknown"
+    res = apply_demo(session, srv, pki)
+    assert session.demo_policy()["state"] == "installed"
+    session.build_plan(PlanOptions(gateway="HQ-GW"))        # a newer plan changes nothing yet
+    assert session.status()["step"] == "demo"
+
+    later = make_session()
+    ready(later, srv, pki)
+    known = later.status()["demo_policy"]
+    assert known["state"] == "installed" and known["rollback_id"] == res.rollback_id
+    assert known["installed_at"]
+    assert later.rollback(res.rollback_id).ok
+    assert later.demo_policy()["state"] == "not_installed"
+    assert session.demo_policy()["state"] == "not_installed"
+
+
+@pytest.mark.parametrize("statuses,state", [
+    ([], "not_installed"),
+    (["discarded"], "not_installed"),
+    (["published"], "not_installed"),
+    (["installed"], "installed"),
+    (["installed", "published"], "installed"),
+    (["rolled-back", "installed"], "installed"),
+    (["installed", "rolled-back"], "unknown"),
+    (["installed", "publish-unknown"], "unknown"),
+    (["rollback-partial"], "unknown"),
+    (["rolled-back"], "not_installed"),
+])
+def test_demo_policy_state_reads_the_rollback_points(statuses, state):
+    from aiguard.state import demo_policy_state
+
+    points = [{"id": str(i), "status": s} for i, s in enumerate(statuses)]
+    points.append({"id": "fix", "status": "installed", "template": "https-inspection"})
+    found = demo_policy_state(points)
+    assert found["state"] == state and found["text"]

@@ -39,7 +39,7 @@ import secrets
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Union
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Union
 
 try:  # POSIX
     import fcntl as _fcntl
@@ -54,7 +54,7 @@ from . import paths as _paths
 from . import redact as _redact
 
 __all__ = ["State", "check_secret_free", "STATE_VERSION", "DONE_STATUSES", "PARTIAL_STATUS",
-           "moderation_in_place"]
+           "moderation_in_place", "demo_policy_state", "DEMO_TEMPLATE"]
 
 STATE_VERSION = 1
 
@@ -63,6 +63,8 @@ DONE_STATUSES = ("rolled-back", "discarded")
 #: A rollback that could not finish: ``objects`` holds what is left to undo, and
 #: ``install_pending`` says that the gateway may still enforce the demo policy.
 PARTIAL_STATUS = "rollback-partial"
+#: The template of the demo policy (the other one only turns HTTPS Inspection on).
+DEMO_TEMPLATE = "ai-agent-security"
 
 _FILE_LOCK_TIMEOUT = 30.0
 _DAMAGED_SUFFIX = ".corrupt-"
@@ -212,6 +214,37 @@ def moderation_in_place(point: dict) -> bool:
     return point.get("status") not in DONE_STATUSES and (
         bool(point.get("moderation_on"))
         or any((o or {}).get("step") == "moderation" for o in point.get("objects") or []))
+
+
+def demo_policy_state(points: Iterable[dict]) -> Dict[str, Any]:
+    """What the rollback points of one gateway (oldest first) say about the demo policy:
+    ``{"state": "installed" | "not_installed" | "unknown", "text", "installed_at",
+    "rollback_id"}``. They only know what was done from this computer."""
+    found: Optional[dict] = None
+    published = rolled_back = False
+    for rec in reversed([p for p in points if p.get("template", DEMO_TEMPLATE) == DEMO_TEMPLATE
+                         and p.get("status") != "discarded"]):
+        if rec.get("status") == "published":
+            published = True        # an earlier version may still be the installed one
+        elif rec.get("status") == "rolled-back":
+            rolled_back = True
+        else:
+            found = rec
+            break
+    status = found.get("status") if found else None
+    if status == "installed" and not rolled_back:
+        return {"state": "installed", "text": "The demo policy is installed.",
+                "installed_at": found.get("installed_at"), "rollback_id": found.get("id")}
+    if found is None:
+        text = ("The demo policy was published but not installed." if published else
+                "The demo policy was rolled back." if rolled_back else
+                "No installation of the demo policy on this gateway is recorded here.")
+        return {"state": "not_installed", "text": text, "installed_at": None, "rollback_id": None}
+    text = ("The latest installation was rolled back, but an earlier one is still recorded."
+            if status == "installed" else
+            "The last change of the demo policy did not finish, or its result is not known.")
+    return {"state": "unknown", "text": text + " Check the rollback points and SmartConsole.",
+            "installed_at": None, "rollback_id": found.get("id")}
 
 
 def _only_install_left(rec: dict) -> bool:

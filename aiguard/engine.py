@@ -80,7 +80,8 @@ from .plan import ApplyResult, Plan, PlanOptions
 from .preflight import PreflightReport
 from .probe import ProbeResult
 from .runlog import RunLog
-from .state import DONE_STATUSES, State, moderation_in_place
+from .state import (DEMO_TEMPLATE, DONE_STATUSES, State, demo_policy_state,
+                    moderation_in_place)
 
 __all__ = ["Session", "GUARD_KEY_RE", "GUARD_KEY_WARNING", "PORTAL_FIX"]
 
@@ -119,6 +120,10 @@ ProgressCb = Callable[[str, str, Optional[int], str], None]
 
 def _now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _address(client: MgmtClient) -> Tuple[str, int]:
+    return client.server.lower(), client.port
 
 
 def _norm_provider(provider: Any) -> str:
@@ -165,8 +170,12 @@ class Session(object):
         self.gateways: List[GatewayInfo] = []
         self.gateway: Optional[GatewayInfo] = None
         self.preflight: Optional[PreflightReport] = None
-        self.plan: Optional[Plan] = None
+        # One plan per template, so that the HTTPS Inspection fix never takes the place of a
+        # demo plan the user built.
+        self.plan: Optional[Plan] = None            # the demo policy
+        self.https_plan: Optional[Plan] = None      # the HTTPS Inspection fix
         self.last_apply: Optional[ApplyResult] = None
+        self._demo_apply: Optional[ApplyResult] = None  # the last apply of the demo policy
         self.results: List[ProbeResult] = []
         self.lakera: Dict[str, Any] = self._empty_lakera()
         self.moderation_enabled: Optional[bool] = None
@@ -199,6 +208,9 @@ class Session(object):
 
         # secrets: memory only
         self._lakera_key: Optional[str] = None
+        # The management server (address, port) the AI key may be sent to; None while the key
+        # was set before the first connection.
+        self._lakera_server: Optional[Tuple[str, int]] = None
         self._provider_keys: Dict[str, str] = {}
         self._direct: Optional[Dict[str, Any]] = None   # {"key", "project_id", "url", "ca_file"}
         self._secrets: List[str] = []
@@ -405,10 +417,16 @@ class Session(object):
     def _reset_gateway_state(self) -> None:
         self.gateways = []
         self.gateway = None
+        self._reset_plans()
+
+    def _reset_plans(self) -> None:
+        """Forget everything that belongs to one gateway."""
         self.preflight = None
-        self.plan = None
+        self._forget_plan_secrets()
         self.last_apply = None
+        self._demo_apply = None
         self.enforcement = None
+        self.moderation_enabled = None
 
     def _endpoints(self) -> Dict[str, Any]:
         """Preflight ``probe_endpoints``: explicit ones, plus the provider base URLs."""
@@ -481,14 +499,18 @@ class Session(object):
                 user: Optional[str] = None, password: Optional[str] = None,
                 domain: Optional[str] = None, ca_file: Optional[str] = None,
                 server_name: Optional[str] = None, remember_ca: bool = True) -> dict:
-        """Log in to the management server. Returns server_type, api_version, release,
+        """Log in to the management server. An earlier connection is replaced only when the
+        new login works. Returns server_type, api_version, release,
         domain (None plus ``system_data`` True for an MDS login in System Data),
         fingerprint_sha1, fingerprint_sha256, ms, read_only, domains (MDS) plus server,
         port, user, auth.
 
         ``remember_ca`` False: do not save ``ca_file`` as the last-used CA file (a
         temporary file, e.g. one the web console uploaded); the CA file remembered for
-        this server is kept, and forgotten when the server changes."""
+        this server is kept, and forgotten when the server changes.
+
+        The AI key belongs to the server it was set for: connecting to another one forgets it
+        (``lakera_cleared`` True in the result)."""
         with self._operation("connect"):
             address = str(server or "").strip()
             if not address:
@@ -508,9 +530,6 @@ class Session(object):
             self._remember_secret(api_key)
             self._remember_secret(password, keep_tail=False)
             old = self.client
-            if old is not None:
-                old.logout()
-                self.client = None
             self.log.info("engine", "connecting", server=address, port=port_n,
                           auth="api-key" if api_key else "password", user=user, domain=domain,
                           ca_file=str(ca_file) if ca_file else None, server_name=server_name)
@@ -528,11 +547,17 @@ class Session(object):
                     client.logout()
                     exc.state = "Logged out again. Nothing was changed."
                 client.forget_secrets()
+                if old is not None and old.logged_in:
+                    exc.state = "%s You are still connected to %s." % (
+                        exc.state or "Nothing was changed.", old.server)
                 raise
             self._remember_secret(client.sid)
-            if old is None or old.server != client.server or old.domain != client.domain:
+            if old is not None:
+                old.logout()
+            if old is None or _address(old) != _address(client) or old.domain != client.domain:
                 self._reset_gateway_state()
             self.client = client
+            lakera_cleared = self._bind_lakera_key(client)
             try:
                 last: Dict[str, Any] = {
                     "server": address, "port": port_n, "domain": client.domain,
@@ -547,6 +572,7 @@ class Session(object):
             except (ValueError, TypeError, OSError) as exc:
                 self.log.warn("engine", "could not save the last-used connection", error=str(exc))
             out = self._connection_info(summary)
+            out["lakera_cleared"] = lakera_cleared
             self.log.info("engine", "connected", server_type=out["server_type"],
                           api_version=out["api_version"], release=out["release"],
                           domain=out["domain"], read_only=out["read_only"])
@@ -601,10 +627,7 @@ class Session(object):
                     state="Nothing was changed.")
             gw = _gateways.detail(client, match[0], log=self.log)
             if self.gateway is None or self.gateway.name != gw.name:
-                self.preflight = None
-                self.plan = None
-                self.last_apply = None
-                self.enforcement = None
+                self._reset_plans()
             self.gateway = gw
             self.gateways = [gw if g.name == gw.name else g for g in self.gateways]
             try:
@@ -736,6 +759,7 @@ class Session(object):
                     self.log.warn("engine", "direct Lakera check failed (not blocking)",
                                   error=exc.what, code=exc.code)
             self._lakera_key = key
+            self._lakera_server = _address(client) if client is not None else None
             self._drop_outdated_plan(key, pid)
             if direct_ok:
                 # ca_file None: use the session's CA at call time (it can be set later)
@@ -747,9 +771,30 @@ class Session(object):
                           message=info["message"], format_ok=info["format_ok"])
             return _redact.redact_obj(dict(info))
 
+    def _bind_lakera_key(self, client: MgmtClient) -> bool:
+        """A key set before the first connection now belongs to this server. A key set for
+        another server is forgotten: a plan would send it to this one. True when it was."""
+        if not self._lakera_key:
+            return False
+        if self._lakera_server in (None, _address(client)):
+            self._lakera_server = _address(client)
+            return False
+        self._lakera_key = None
+        self._lakera_server = None
+        self.lakera = self._empty_lakera()
+        self.log.info("engine", "the AI key was forgotten: it was set for another management "
+                      "server", server=client.server)
+        return True
+
+    def _plan_secrets(self, client: MgmtClient) -> Dict[str, str]:
+        """The secrets a plan on this server may hold."""
+        if self._lakera_key and self._lakera_server == _address(client):
+            return {"lakera_api_key": self._lakera_key}
+        return {}
+
     def _drop_outdated_plan(self, key: str, project_id: str) -> None:
         plan = self.plan
-        if plan is None or plan.template != "ai-agent-security" or (
+        if plan is None or (
                 plan.uses_secret("lakera_api_key", key)
                 and (plan.options or {}).get("lakera_project_id") == project_id):
             return
@@ -882,15 +927,22 @@ class Session(object):
                 opts.client_ip = self._local_ip()
             if not opts.lakera_project_id and self.lakera.get("project_id"):
                 opts.lakera_project_id = self.lakera["project_id"]
-            secrets: Dict[str, str] = {}
-            if self._lakera_key:
-                secrets["lakera_api_key"] = self._lakera_key
             gw = self.gateway if (self.gateway is not None and
                                   self.gateway.name.lower() == (opts.gateway or "").lower()) else None
-            plan = _plan.build_plan(client, opts, secrets=secrets, log=self.log, gateway_info=gw,
-                                    home=self.home, state=self.state)
-            self.plan = plan
+            plan = _plan.build_plan(client, opts, secrets=self._plan_secrets(client),
+                                    log=self.log, gateway_info=gw, home=self.home,
+                                    state=self.state)
+            if plan.template == DEMO_TEMPLATE:
+                self.plan = plan
+            else:
+                self.https_plan = plan
             return plan
+
+    def plan_by_id(self, plan_id: Any) -> Optional[Plan]:
+        """The current plan with this id (the demo policy or the HTTPS Inspection fix)."""
+        wanted = str(plan_id or "").strip().lower()
+        return next((p for p in (self.plan, self.https_plan)
+                     if p is not None and p.plan_id == wanted), None)
 
     def build_https_plan(self, add_rule: bool = False) -> Plan:
         """Plan for the ``https-inspection`` template (turn HTTPS Inspection on, optional
@@ -904,33 +956,40 @@ class Session(object):
                                scope="client" if (ip or not add_rule) else "any")
             plan = _plan.build_plan(client, opts, secrets={}, log=self.log, gateway_info=gw,
                                     home=self.home, state=self.state)
-            self.plan = plan
+            self.https_plan = plan
             return plan
 
     def apply(self, approved_plan_id: str, progress_cb: Optional[ProgressCb] = None) -> ApplyResult:
-        """Apply the current plan (approval = its plan id). Sets ``moderation_enabled``
+        """Apply a current plan (approval = its plan id). Sets ``moderation_enabled``
         when the moderation step succeeds."""
         with self._operation("apply"):
             client = self._need_client()
-            plan = self.plan
+            plan = self.plan_by_id(approved_plan_id) or self.plan or self.https_plan
             if plan is None:
                 raise PlanError("There is no plan to apply", code="engine.no_plan",
                                 fix=["Build the plan first (aiguard plan, or Configure in the "
                                      "web console), review it, then approve its id"],
                                 state="Nothing was changed.")
-            secrets = {"lakera_api_key": self._lakera_key} if self._lakera_key else {}
+            if plan.server != client.server:
+                raise PlanError("This plan was built for another management server",
+                                code="engine.no_plan",
+                                fix=["Build the plan again (aiguard plan, or Configure in the "
+                                     "web console), review it, then approve its id"],
+                                state="Nothing was changed.")
             self._stop_apply.clear()
             self._apply_rid = None
             self._applying = True
             try:
                 res = _plan.apply_plan(client, plan, approved_plan_id=approved_plan_id,
-                                       secrets=secrets, progress_cb=progress_cb, log=self.log,
-                                       state=self.state, on_rollback_point=self._note_point,
+                                       secrets=self._plan_secrets(client),
+                                       progress_cb=progress_cb, log=self.log, state=self.state, on_rollback_point=self._note_point,
                                        should_stop=self._stop_apply.is_set)
             finally:
                 self._applying = False
                 self._apply_rid = None
             self.last_apply = res
+            if plan.template == DEMO_TEMPLATE:
+                self._demo_apply = res
             if res.moderation_enabled is not None:
                 self.moderation_enabled = bool(res.moderation_enabled)
             if plan.template == "https-inspection" and res.published and self.gateway is not None:
@@ -939,7 +998,7 @@ class Session(object):
                 except AiguardError as exc:
                     self.log.warn("engine", "could not re-read the gateway", error=exc.what)
                 self.preflight = None
-            if (plan.template == "ai-agent-security" and res.published
+            if (plan.template == DEMO_TEMPLATE and res.published
                     and not self.lakera.get("validated")):
                 self._validate_saved_profile(client, plan, res)
             return res
@@ -1001,9 +1060,14 @@ class Session(object):
                 # The demo policy of this point is gone: the confirmed enforcement no longer
                 # holds, and its plan (already applied) has to be built again.
                 self.enforcement = None
-                if self.plan is not None and self.plan.plan_id == str(point.get("plan_id") or ""):
+                done = self.plan_by_id(point.get("plan_id"))
+                if done is not None and done is self.plan:
                     self.plan = None
+                elif done is not None:
+                    self.https_plan = None
             self.last_apply = res
+            if point.get("template", DEMO_TEMPLATE) == DEMO_TEMPLATE:
+                self._demo_apply = None     # the rollback points know what is left
             return res
 
     # ------------------------------------------------------------------ demo traffic
@@ -1168,6 +1232,29 @@ class Session(object):
             self._diag_logged = {}
             self.enforcement = None
             self.log.info("engine", "results cleared")
+
+    def demo_policy(self) -> Dict[str, Any]:
+        """Is the demo policy installed on the chosen gateway, as far as this computer knows
+        (see :func:`aiguard.state.demo_policy_state`)? Never raises."""
+        client, gw = self.client, self.gateway
+        if client is None or gw is None:
+            return {"state": "unknown", "text": "No gateway was chosen.", "installed_at": None,
+                    "rollback_id": None}
+        try:
+            points = [p for p in self.state.list_rollbacks()
+                      if p.get("server") == client.server and p.get("gateway") == gw.name
+                      and (p.get("domain") or "").lower() == (client.domain or "").lower()]
+        except Exception:  # noqa: BLE001 - informational only
+            return {"state": "unknown", "text": "The rollback points could not be read.",
+                    "installed_at": None, "rollback_id": None}
+        found = demo_policy_state(points)
+        applied = self._demo_apply
+        if (found["state"] != "installed" and applied is not None and applied.installed
+                and applied.rollback_id is None):
+            # Installed without a rollback point: every object was in place already.
+            found = dict(demo_policy_state([]), state="installed",
+                         text="The demo policy is installed.")
+        return found
 
     def moderation_on(self) -> bool:
         """True when content moderation was turned on in this session, or a rollback point
@@ -1626,6 +1713,7 @@ class Session(object):
                     pass
             self._secrets = []
             self._lakera_key = None
+            self._lakera_server = None
             self._provider_keys = {}
             self._direct = None
             self._forget_plan_secrets()
@@ -1640,6 +1728,7 @@ class Session(object):
     def _forget_plan_secrets(self) -> None:
         """The plan's payload holds the real AI key, and the last result shares its steps."""
         plan, self.plan = self.plan, None
+        self.https_plan = None
         if plan is not None:
             plan.forget_secrets()
         for step in self.last_apply.steps if self.last_apply is not None else []:
@@ -1667,17 +1756,9 @@ class Session(object):
             return "connect"
         if self.preflight is None:
             return "preflight"
-        plan = self.plan
-        if plan is None or (getattr(plan, "template", None) or "ai-agent-security") != \
-                "ai-agent-security":
-            # the HTTPS Inspection fix is not the demo policy: Configure is still to do
-            return "configure"
-        la = self.last_apply
-        if (la is None or la.kind != "apply" or not la.ok or la.plan_id != plan.plan_id
-                or not la.installed):
-            # a rollback, a failed apply, or a publish-only apply: the policy is not in place
-            return "install"
-        return "demo"
+        if self.demo_policy()["state"] == "installed":
+            return "demo"       # also while a newer plan waits for its approval
+        return "configure" if self.plan is None else "install"
 
     def status(self) -> dict:
         """Display-safe snapshot for the UIs (no secrets). Never raises, never blocks."""
@@ -1693,7 +1774,8 @@ class Session(object):
                         if p.get("server") != client.server:
                             continue
                         item = {k: p.get(k) for k in ("id", "created_at", "status", "summary",
-                                                      "gateway", "plan_id", "install_pending")}
+                                                      "gateway", "plan_id", "install_pending",
+                                                      "template", "package", "install")}
                         item["undo"] = ([] if p.get("status") in DONE_STATUSES
                                         else _plan.undo_preview(p))
                         points.append(item)
@@ -1714,6 +1796,9 @@ class Session(object):
                 "local_ip_pinned": self.local_ip_pinned,
                 "preflight": self.preflight.to_dict() if self.preflight is not None else None,
                 "plan": self.plan.to_dict() if self.plan is not None else None,
+                "https_plan": (self.https_plan.to_dict() if self.https_plan is not None
+                               else None),
+                "demo_policy": self.demo_policy(),
                 "last_apply": self.last_apply.to_dict() if self.last_apply is not None else None,
                 "lakera": dict(self.lakera),
                 "direct_lakera": ({"configured": True,
