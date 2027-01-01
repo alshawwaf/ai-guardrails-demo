@@ -57,13 +57,19 @@ const NOTHING = {
   scan_only: "No model was asked. This run only scanned the text.",
 };
 
+// A gateway run has no reply in the logs. Without one, its result says so.
+const GATEWAY = {
+  blocked: "Nothing from the model. The gateway stopped the prompt.",
+  model_error: "Nothing. The request got no answer.",
+};
+
 /**
  * What the user received.
  * @returns {{segments?: {text: string, masked: boolean}[], note?: string}} the text, a sentence, or both
  */
 export function delivery(run) {
   const { trace } = run;
-  if (run.kind === "gateway") return { note: "Gateway Mode does not save the reply." };
+  if (run.kind === "gateway") return { note: GATEWAY[run.verdict] || "The reply. Gateway Mode does not save its text." };
   if (trace?.mode === "agent") return agentDelivery(trace);
   if (trace) {
     const { reason, segments = [], tool_calls: calls = [] } = trace.delivered || {};

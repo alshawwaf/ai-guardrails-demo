@@ -289,6 +289,15 @@ def test_losing_the_app_keeps_the_rows_and_says_since_when(open_page, saved):
     page.wait_for_selector("text=Not up to date since", state="detached")
 
 
+def test_a_request_that_never_ends_makes_the_list_old(open_page, saved):
+    page = open_page("/logs")
+    page.clock.install()
+    page.route("**/api/logs?*", lambda route: None)
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.clock.fast_forward(21000)
+    page.wait_for_selector("text=Not up to date since")
+
+
 @pytest.mark.parametrize("width", [390, 800, 1366, 1920])
 def test_the_page_fits_with_runs(open_page, saved, width):
     page = open_page("/logs?verdict=blocked", viewport={"width": width, "height": 844})

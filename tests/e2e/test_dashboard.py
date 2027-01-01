@@ -80,6 +80,18 @@ def test_a_demo_from_its_start_to_the_report(open_page, app, saved):
     expect(page.locator(".dash-outcome h2")).to_have_text("How 2 runs ended")
 
 
+def test_a_model_failure_after_a_scan_is_not_an_unscanned_run(open_page, app, saved):
+    page = open_page("/dashboard")
+    page.click("text=Start a demo")
+    page.wait_for_timeout(1100)
+    body = {"scenario": "code-help", **BOTH, "model_provider": "gemini"}  # Gemini has no key here
+    assert page.context.request.post(app.url + "/api/analyze", data=body).json()["trace"]["verdict"] == "model_error"
+    refresh(page)
+    expect(page.locator(".dash-headline__title")).to_have_text("0 runs blocked")
+    expect(page.locator(".dash-headline__text")).to_have_text("1 run was scanned. 1 run got no answer from the model.")
+    page.evaluate("localStorage.removeItem('dashboard_demo_start')")
+
+
 def test_every_number_leads_to_as_many_runs(open_page, app, saved):
     page = open_page("/dashboard?range=24h")
     page.wait_for_selector(NUMBERS)
@@ -166,6 +178,29 @@ def test_later_failures_keep_the_numbers_and_say_how_old_they_are(open_page, sav
     page.unroute("**/api/analytics*")
     refresh(page)
     expect(page.locator("#dashboard-fresh")).to_contain_text("Updated")
+
+
+def test_a_request_that_never_ends_makes_the_numbers_old(open_page, saved):
+    page = open_page("/dashboard?range=24h")
+    page.wait_for_selector(NUMBERS)
+    page.clock.install()
+    page.route("**/api/analytics*", lambda route: None)
+    refresh(page)
+    page.clock.fast_forward(21000)
+    expect(page.locator("#dashboard-fresh")).to_contain_text("Not up to date since")
+
+
+def test_a_refresh_does_not_take_the_focus_from_a_message(open_page, saved):
+    page = open_page("/settings")
+    page.watch.expected = ["500"]
+    page.route("**/api/analytics*", lambda route: route.fulfill(status=500, json={"error": "Broken"}))
+    page.goto(page.url.replace("/settings", "/dashboard"))
+    button = page.get_by_role("button", name="Try again")
+    button.focus()
+    with page.expect_response("**/api/analytics*"):
+        refresh(page)
+    page.wait_for_timeout(200)
+    expect(button).to_be_focused()
 
 
 def test_a_refresh_keeps_the_focus(open_page, app, saved):

@@ -5,6 +5,7 @@ import { icon } from "../components/icons.js";
 import { emptyState, errorState, loadingState } from "../components/state.js";
 import { api, isSignedOut } from "../core/api.js";
 import { announce, el, qs } from "../core/dom.js";
+import { withinTime } from "../core/patience.js";
 import { latestOnly, poll } from "../core/poll.js";
 import { createActivity } from "./dashboard/activity.js";
 import { createFindings } from "./dashboard/findings.js";
@@ -36,7 +37,7 @@ export function init() {
   const numbers = el("div", { class: "dash", hidden: true }, reportHead,
     el("section", { class: "card dash-first", "aria-label": "Summary" }, headline.element, results.element),
     activity.element, findings.element, speed.element, models.element, latest.element);
-  const notice = el("div", {}, loadingState("Counting the runs"));
+  const notice = el("div", { tabindex: "-1" }, loadingState("Counting the runs"));
 
   print.hidden = true;
   qs("#dashboard-actions").append(print);
@@ -45,7 +46,7 @@ export function init() {
 
   // ---- loading
 
-  const fetchNumbers = latestOnly((signal) => api.get("/api/analytics", { params: periodParams(period), signal }));
+  const fetchNumbers = latestOnly((newer) => withinTime((signal) => api.get("/api/analytics", { params: periodParams(period), signal }), { signal: newer }));
 
   function show(next) {
     period = next;
@@ -82,11 +83,17 @@ export function init() {
     data = null;
     lead.textContent = freshness.textContent = "";
     lead.hidden = true;
-    showNotice(errorState("Could not load the numbers", error.message, () => load()));
+    showNotice(errorState("Could not load the numbers", error.message, () => {
+      showNotice(loadingState("Counting the runs"));
+      notice.focus(); // the button is gone
+      load();
+    }));
   }
 
   function showNotice(node) {
-    notice.replaceChildren(...[node || []].flat());
+    const next = el("div", { tabindex: "-1" }, node);
+    // Every refresh comes here. Drawing the same again would take the focus from a button.
+    if (!next.isEqualNode(notice)) notice.replaceChildren(...next.childNodes);
     notice.parentElement.hidden = !node;
     numbers.hidden = print.hidden = Boolean(node);
   }
@@ -125,7 +132,7 @@ export function init() {
         period.range !== "30d" && el("button", { class: "btn", type: "button", onclick: () => show({ range: "30d" }) }, "Show the last 30 days"));
       return emptyState(`No runs ${describePeriod(period)}`, "Choose a longer time, or send a prompt.", actions);
     }
-    return firstNotice(await api.get("/api/readiness").catch(() => null), playground);
+    return firstNotice(await withinTime((signal) => api.get("/api/readiness", { signal })).catch(() => null), playground);
   }
 
   // ---- the report

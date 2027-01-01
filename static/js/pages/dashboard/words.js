@@ -51,7 +51,7 @@ export function headline(data) {
   const whole = plural(scanned, "scanned run");
   const [said, tone, icon] = blocked ? [`${share(blocked, scanned)} of ${whole}.`, "bad", "blocked"]
     : verdicts.passed === scanned ? [scanned === 1 ? "The only scanned run passed." : `All ${whole} passed.`, "neutral", "guard"]
-      : [`None of ${whole}.`, "neutral", "guard"];
+      : [scanned === 1 ? "1 run was scanned." : `None of ${whole}.`, "neutral", "guard"];
   return { count: blocked, title, tone, icon, text: [said, ...otherEndings(verdicts)].join(" ") };
 }
 

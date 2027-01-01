@@ -62,6 +62,9 @@ test("a change of the list: new runs, or another change", () => {
   assert.deepEqual(compareLists(shown, { total: 2, ids: ["a", "b"] }), { added: 0, changed: false });
   assert.deepEqual(compareLists(shown, { total: 2, ids: ["x", "a"] }), { added: 0, changed: true });
   assert.deepEqual(compareLists(shown, { total: 1, ids: ["b"] }), { added: 0, changed: true });
+  // Two came and two left, as they do in "Last hour".
+  assert.deepEqual(compareLists(shown, { total: 2, ids: ["x", "y", "a"] }, { newestFirst: true }), { added: 2, changed: true });
+  assert.deepEqual(compareLists(shown, { total: 1, ids: ["b"] }, { newestFirst: true }), { added: 0, changed: true });
 });
 
 test("menus always offer what is chosen", () => {
@@ -140,6 +143,13 @@ test("a reply that was stopped is never shown as delivered", () => {
   const old = { kind: "playground", trace: null, verdict: "blocked", result: { openai_response: "secret" } };
   assert.equal(delivery(old).segments, undefined);
   assert.equal(delivery({ ...old, verdict: "passed" }).segments[0].text, "secret");
+});
+
+test("a gateway run only speaks of a reply when there was one", () => {
+  const note = (verdict) => delivery({ kind: "gateway", trace: null, verdict }).note;
+  assert.match(note("blocked"), /^Nothing/);
+  assert.match(note("model_error"), /^Nothing/);
+  assert.match(note("passed"), /does not save/);
 });
 
 test("an agent run names the step that was stopped", () => {

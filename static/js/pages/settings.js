@@ -8,6 +8,7 @@ import { pill } from "../components/status.js";
 import { initTabs } from "../components/tabs.js";
 import { ApiError, api, isSignedOut } from "../core/api.js";
 import { announce, qs, qsa } from "../core/dom.js";
+import { withinTime } from "../core/patience.js";
 import { readPref, writePref } from "../core/store.js";
 import { createConnection } from "./settings/connection.js";
 import { createDefaultModel } from "./settings/default-model.js";
@@ -147,7 +148,7 @@ function watchConnections(form) {
 
   async function load() {
     try {
-      readiness = await api.get("/api/readiness");
+      readiness = await withinTime((signal) => api.get("/api/readiness", { signal }));
     } catch (error) {
       if (!isSignedOut(error)) overview.fail(error.message);
     }

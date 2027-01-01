@@ -95,9 +95,15 @@ export function describeFilters(query) {
   ].filter(Boolean);
 }
 
-/** What the newest answer means for the list on screen: how many runs are new, or that it changed. */
-export function compareLists(shown, latest) {
-  const added = latest.total - shown.total;
+/**
+ * What the newest answer means for the list on screen: how many runs are new, or that it changed.
+ * The totals alone miss new runs when others left the list, as with "Last hour". With
+ * `newestFirst`, the runs on top that were not there before are new.
+ */
+export function compareLists(shown, latest, { newestFirst = false } = {}) {
+  const known = latest.ids.findIndex((id) => shown.ids.includes(id));
+  const onTop = newestFirst && known > 0 ? known : 0;
+  const added = Math.max(latest.total - shown.total, onTop);
   if (added > 0) return { added, changed: true };
   const same = added === 0 && shown.ids.join() === latest.ids.join();
   return { added: 0, changed: !same };

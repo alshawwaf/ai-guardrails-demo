@@ -9,6 +9,7 @@ import { api, isSignedOut } from "../core/api.js";
 import { announce, el, qs, setBusy, uniqueId } from "../core/dom.js";
 import { downloadFile } from "../core/download.js";
 import { formatCount, plural } from "../core/format.js";
+import { withinTime } from "../core/patience.js";
 import { latestOnly, poll } from "../core/poll.js";
 import { formatWhen } from "../domain/runs.js";
 import { deleteMatching, deleteRun } from "./logs/deletion.js";
@@ -55,8 +56,9 @@ export function init() {
 
   // ---- the list
 
-  const fetchList = latestOnly((signal) => api.get("/api/logs", { params: listParams(query), signal }));
-  const fetchNews = latestOnly((signal) => api.get("/api/logs", { params: listParams(query), signal }));
+  const askForList = (newer) => withinTime((signal) => api.get("/api/logs", { params: listParams(query), signal }), { signal: newer });
+  const fetchList = latestOnly(askForList);
+  const fetchNews = latestOnly(askForList);
 
   function go(change, { replace = false } = {}) {
     query = { ...query, ...change };
@@ -150,7 +152,8 @@ export function init() {
     try {
       const answer = await fetchNews();
       if (!answer || !shown) return;
-      const { added, changed } = compareLists(shown, { total: answer.pagination.total_logs, ids: idsOf(answer.logs) });
+      const { added, changed } = compareLists(shown, { total: answer.pagination.total_logs, ids: idsOf(answer.logs) },
+        { newestFirst: query.sort === "-time" && query.page === 1 });
       // Nobody is reading an empty list, or one they have just come back to.
       const nobodyReads = shown.total === 0 || (returned && !panel.openId && !document.querySelector("dialog:modal") && query.page === 1);
       if (changed && nobodyReads) draw(answer, { markNew: shown.total > 0 });
