@@ -29,7 +29,8 @@ samples. Type the commands in Terminal, or in PowerShell on Windows.
    cp .env.example .env
    ```
 
-3. Open `.env` in a text editor. Put a long password after `DEFAULT_ADMIN_PASSWORD=`, and save the file.
+3. Open `.env` in a text editor: `notepad .env` on Windows, `open -e .env` on a Mac. Put a long password without `$` after
+   `DEFAULT_ADMIN_PASSWORD=`, and save the file.
 
 4. Start the app. The first time this downloads the image, which can take some minutes.
 
@@ -40,7 +41,7 @@ samples. Type the commands in Terminal, or in PowerShell on Windows.
 5. Open <http://localhost:9000>. Sign in with `admin@example.com`, or the address you wrote in `.env`, and your password.
 
 6. Add your keys: open **Setup > Settings**, enter the key for AI Guardrails and the key of one model, and choose that model under **Default model**.
-   Save, then press **Test both**.
+   Press **Save changes**, then **Test both**. [Where the keys come from](docs/guides/settings-and-models.md#the-easy-way-one-key-for-each).
 
 **You should see** the headline "Ready for a demo" on the Settings page. Without keys, the Playground opens with "Start here" and six samples. Each one says
 "Sample: not a live scan".

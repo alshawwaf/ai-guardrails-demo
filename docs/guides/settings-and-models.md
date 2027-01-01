@@ -9,8 +9,8 @@ For anyone who sets up the app. You need two things: a key for AI Guardrails, an
 
 ## The easy way: one key for each
 
-1. Open **Setup > Settings**. Under **AI Guardrails**, enter the **API key**. It is a Guard API key from the Check Point Portal. The
-   **Project ID** is optional.
+1. Open **Setup > Settings**. Under **AI Guardrails**, enter the **API key**. You make it in the Check Point Portal under
+   AI Security > AI Guardrails > Settings > API Access > Guard API keys. The **Project ID** is optional.
 2. Under **Models**, open the provider you have a key for, such as **OpenAI**, **Google Gemini** or **Anthropic Claude**. Enter the key.
 3. Open **Default model**. Choose that provider and a model.
 4. Press **Save changes**. It saves all services at once.
@@ -78,5 +78,5 @@ Only for the [vendor comparison](benchmarking.md). Everything else works without
 |---|---|
 | AI Guardrails **Does not work** | [A scan failed](../TROUBLESHOOTING.md#a-scan-failed). Often it is a Platform API key instead of a Guard API key. |
 | The model does not answer | [The model did not answer](../TROUBLESHOOTING.md#the-model-did-not-answer) |
-| Ollama is **Installed**, but not tested | It answers on the network, but did not write anything yet. Press **Test the connection**. |
+| The model of Ollama is only **Installed** | Ollama has the model, but it has not answered yet. Send one prompt on the Playground before a demo. |
 | A change in `.env` does nothing | [Start and sign-in](../TROUBLESHOOTING.md#start-and-sign-in) |

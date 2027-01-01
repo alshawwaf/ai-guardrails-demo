@@ -308,7 +308,7 @@ def test_the_numbers_of_the_readme_are_those_of_the_app():
 
 # Bold words that are not on a page of the app.
 NOT_ON_A_PAGE = {
-    "Ten minutes:", "Thirty minutes:", "With a lab:",
+    "Ten minutes:", "Thirty minutes:", "With a lab:", "In trouble:",
     "Do:", "Say:", "They see:", "If not:", "If they doubt it:", "If the model on the left keeps the secret:", "To show more:",
     "If nothing is stopped:", "If some are not as expected:", "Good to know:", "If the numbers are too high:", "Be honest:",
     "If a vendor is not set up:", "Be fair:",

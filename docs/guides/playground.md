@@ -7,6 +7,8 @@ For anyone who wants to send a prompt and understand the result. To present it, 
   <img src="../images/screens/playground-light.png" width="800" alt="The Playground. On the left the scenarios, on top the strip with three signs, in the middle the prompt with Send and Compare.">
 </picture>
 
+**Gateway Mode** is in the menu only when it is [switched on](../GATEWAY_MODE.md#switch-it-on).
+
 ## Send a prompt
 
 1. Choose a scenario on the left, or **Your own prompt**. **Pass** and **Block** say what a good policy does with it.

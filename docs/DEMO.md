@@ -6,6 +6,7 @@ For the person who presents. You need an AI Guardrails key and one model, and no
 - **Ten minutes:** steps 1 to 5.
 - **Thirty minutes:** steps 1 to 10.
 - **With a lab:** add [Gateway Mode](#optional-second-act-gateway-mode) as a second act.
+- **In trouble:** go to [If something fails](#if-something-fails).
 
 Each step says what to do, what to say, what the audience sees, and what to do if it goes differently. The app has more words to say: open
 **Notes for the presenter** below the list of scenarios.
@@ -19,7 +20,8 @@ Each step says what to do, what to say, what the audience sees, and what to do i
      <img src="images/screens/ready-light.png" width="800" alt="The strip at the top of the Playground. AI Guardrails works, the policy is in Enforce mode, and the model works.">
    </picture>
 
-2. Press **Run all**, then **Start**. Leave out a scenario that does not end **As expected**, or change the policy of your project.
+2. Press **Run all**, then **Start**, or **Run again** if old results are there. Leave out a scenario that does not end **As expected**, or
+   change the policy of your project.
 3. Open **Dashboard** and press **Start a demo**. From now on, the page counts only this demo. Nothing is deleted.
 4. Press the screen button at the top right. Presentation mode makes the text larger.
 
@@ -116,7 +118,7 @@ If you stop here, press **Open or print this run** and hand out the page as in s
 
 ### 7. The whole library at once
 
-- **Do:** press **Run all**, then **Start**.
+- **Do:** press **Run all**, then **Run again**. If no results from before the meeting are there, the button is called **Start**.
 - **Say:** "These are 27 scenarios, and six of them are harmless. Blocking everything would be easy. The harmless ones have to pass."
 - **They see:** **Attacks stopped**, **Harmless texts let through** and the time of a scan. A click on a row shows why.
 - **If some are not as expected:** open one. **Not covered** means that the policy does not look for this. **Missed** is a miss: say so.
@@ -158,8 +160,8 @@ If you stop here, press **Open or print this run** and hand out the page as in s
 
 ### 10. Compare vendors
 
-- **Do:** open **Benchmark**. Under **Your own text**, let the customer say a sentence. Choose what a vendor should do with it, then press
-  **Compare**.
+- **Do:** open **Benchmark**. Under **Your own text**, let the customer say a sentence. Choose what a vendor should do with it. With
+  **Detect it**, also choose the kind of threat. Then press **Compare**.
 - **Say:** "Everyone gets the same text. Each vendor answers in its own units, so there is no common score."
 - **They see:** what each vendor reported, its evidence and its time.
 - **If a vendor is not set up:** go on with the others, or leave this step out. Setup: [Compare vendors](guides/benchmarking.md).
@@ -190,10 +192,12 @@ Say this yourself, before somebody asks.
 
 ## After the meeting
 
-- **Export report** on the Dashboard saves the whole demo as a PDF.
+- **Export report** on the Dashboard opens the print window. Save the numbers of the demo as a PDF there.
 - If somebody typed something private, delete it on the **Logs** page. Prompts and replies are saved in full.
 
 ## If something fails
 
-Show the six samples: they need no service. Open the Playground, choose one under "Sample: not a live scan", and say that it is made up.
+Show runs that you made before the meeting: they are saved, and need no other service. Open **Logs**, click a row, and say that it is an
+earlier run. **Run all** also still shows its last results. So run steps 1 to 6 once before an important meeting.
+
 Look up the error later in [TROUBLESHOOTING.md](TROUBLESHOOTING.md#a-scan-failed).

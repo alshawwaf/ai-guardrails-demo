@@ -37,7 +37,7 @@ If HTTPS Inspection is off, **Turn on for me** does it after you approve. The de
 ## 3. Configure
 
 Press **Continue to Configure**. Enter the Guard API key and the project ID. Switch on **Content moderation** if you want to play scene 4.
-Press **Build the plan**. Nothing is written yet.
+Press **Build the plan**. Nothing is written yet. Then press **Review and approve**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screens/gateway-plan-dark.png">

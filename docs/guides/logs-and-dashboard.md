@@ -16,7 +16,7 @@ For anyone who wants to look back at runs, hand them out or delete them.
 2. Type a word under **Search**, or press a result such as **Blocked**. **Clear filters** shows everything again.
 3. Click the first icon in a row for the quick view, or the row for the whole run.
 
-Choose **All but Benchmark** under **Source** to leave out the runs of the vendor comparison.
+Choose **Playground** under **Source** to leave out the runs of the vendor comparison.
 
 ## Hand out a run
 
@@ -48,7 +48,7 @@ It counts the runs of the Playground and of Gateway Mode. Runs of the Benchmark 
 
 1. Before a meeting, press **Start a demo**. The page counts from now. Nothing is deleted, and this browser remembers it for 24 hours.
 2. During the demo, the page shows how the runs ended, what was found and how long each step took.
-3. Afterwards, press **Export report** and save it as a PDF.
+3. Afterwards, press **Export report**. The print window opens, and you can save a PDF there.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screens/dashboard-start-dark.png">

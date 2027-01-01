@@ -34,8 +34,9 @@ One vendor is enough to start. Untick those you do not want.
 
 ## Compare one text
 
-1. Open **Your own text**, or **One scenario**.
-2. For your own text, answer **What should a vendor do with it?** With **Not sure**, nobody is judged.
+1. Open **Your own text** and type it, or open **One scenario** and choose one.
+2. For your own text, answer **What should a vendor do with it?** With **Detect it**, also choose the kind of threat. With **Not sure**,
+   nobody is judged.
 3. Press **Compare**.
 
 <picture>
