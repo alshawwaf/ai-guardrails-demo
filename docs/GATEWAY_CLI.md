@@ -160,7 +160,7 @@ then from the last run.
 | Code | Meaning |
 |---|---|
 | 0 | Done. Also when you answered no, or when nobody was there to approve. |
-| 1 | It ran, but a prompt was not blocked or allowed as expected. |
+| 1 | It ran, but a prompt was not blocked or allowed as expected, or a rollback is not finished. Run the rollback with the same id again. |
 | 2 | Stopped before the work: a check failed, the traffic is not inspected, or the command was typed wrong. |
 | 3 | An error. The message says what failed, why, how to fix it, and what was changed. |
 | 130 | You pressed Ctrl+C, or a value was needed and there was no one to type it. |

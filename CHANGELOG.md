@@ -18,6 +18,8 @@ For the person who updates an installation. Read "Before you update" first. The 
 7. **If you used a preview of Gateway Mode**, add `GATEWAY_MODE_ENABLED=true`. It is off by default now. To use the Guard key saved on the
    Settings page there, also set `AIGUARD_MGMT_SERVER`.
 8. **If other computers open port 9000 of `docker compose up` directly**, set `APP_BIND=0.0.0.0`. The port is open to the same computer only now.
+9. **If you set `DB_PATH` to a relative path**, move the file. The path now starts at the folder of `app.py`, not at the instance folder. Without the
+   move, the app starts with an empty database. Stop the app, move the file, start it again. The log names both places.
 
 Everybody has to sign in once after the update. Saved keys, settings and logs are kept.
 
@@ -50,9 +52,14 @@ For everybody:
 - A sign-in ends after 8 hours without use, and after 3 days at the latest.
 - Changing the address of an Azure service on the Settings page asks for its key again.
 - Keys are sent only to `https://` addresses, except on your own computer.
+- The default models are `gpt-6-luna` for OpenAI, `claude-sonnet-5-6` for Anthropic and `gemini-3.6-flash` for Google. A model that you set
+  yourself stays.
+- In the menu, "Benchmarking" is now **Benchmark**, and "Configuration" is **Setup**.
 
 For whoever runs the app:
 
+- A setting that is empty in `.env` counts as not set. `RATE_LIMIT_DAILY` and `RATE_LIMIT_HOURLY` need a whole number of 1 or more.
+- Relative paths in `INSTANCE_DIR`, `LOGS_DIR`, `BACKUP_DIR` and `DB_PATH` start at the folder of `app.py`, wherever you start the app.
 - The image runs as a normal user, with one process and several threads. `GUNICORN_WORKERS` and `GUNICORN_BIND` do nothing now.
 - Redis and Redis Commander no longer open a port.
 - `CORS_ORIGINS` is empty by default, counts only for `/api/`, and ignores `*`.

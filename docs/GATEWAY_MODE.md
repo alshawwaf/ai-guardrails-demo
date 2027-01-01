@@ -89,7 +89,9 @@ The steps follow each other. Nothing is written to the management server before 
 1. **Connect.** Enter the address of the management server and an API key, or a user name and password. Add the CA certificate if the
    server's certificate is not signed by a public CA. Then pick the gateway that your demo traffic goes through.
 2. **Preflight.** Twelve checks, which only read: versions, permissions, HTTPS Inspection, the path of your traffic, and the last policy
-   installation. Each problem comes with its fix. If HTTPS Inspection is off, the page offers to turn it on and asks for approval first.
+   installation. Each problem comes with its fix.
+   A gateway in Autonomous Threat Prevention mode stops here, and so does one without an outbound CA certificate.
+   If HTTPS Inspection is off, the page offers to turn it on and asks for approval first.
 3. **Configure.** Enter the Guard API key and the project ID, and keep the other values. The rule then covers only the demo computer.
    Turn on content moderation if you want to show hate or violence being blocked. Press **Build the plan**.
 4. **Approve and install.** Read the list of changes, type `APPROVE`, tick the box, and install. Afterwards one attack is sent as a test.
@@ -159,7 +161,8 @@ Read its warnings, also when it ends well:
 command line `rollback-partial`. The warning names what is left. Fix that, then run the same rollback again.
 
 **Where to find it.** "Rollback points" on the **Approve and install** page. Read what the rollback will do and tick the box first. A
-rollback works only on the server it was made for. If you roll back without installing, the gateway goes on enforcing the demo policy
+rollback works only on the server it was made for. While another browser or the command line works on a point, it cannot be rolled back here.
+The page lists every open point and the newest ten finished ones. If you roll back without installing, the gateway goes on enforcing the demo policy
 until the next installation.
 
 **How long files are kept.** Logs are deleted after 30 days, reports after 180 days, and finished rollback points after 90 days. The

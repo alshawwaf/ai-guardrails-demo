@@ -14,7 +14,8 @@
 ## Set it up
 
 **You need** [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.24 or later, and Git. Keys can wait: without any, the app shows
-samples. Type the commands in Terminal, or in PowerShell on Windows.
+samples. Type the commands in Terminal, or in PowerShell on Windows. The image is for Intel and AMD processors. On a Mac with an Apple chip, read
+[On an ARM computer](docs/DEPLOYMENT.md#on-an-arm-computer) first.
 
 1. Start Docker, and get the code.
 
@@ -103,7 +104,7 @@ Press **Compare**, and the same prompt runs twice: once without AI Guardrails, a
 |---|---|
 | Who it is for | One trusted team. There is one sign-in, and everybody who uses it sees all runs. |
 | Which keys | One for AI Guardrails, one for a model. Ollama needs none. Keys saved on the Settings page are encrypted. |
-| Where it runs | `http://localhost:9000`. The port is open to your network, without HTTPS. For a server, read [DEPLOYMENT.md](docs/DEPLOYMENT.md#put-it-behind-https). |
+| Where it runs | `http://localhost:9000`, which only this computer can open unless you set `APP_BIND`. To let others in, with HTTPS, read [DEPLOYMENT.md](docs/DEPLOYMENT.md#put-it-behind-https). |
 | Where your data is | In Docker volumes, with a backup every day. Prompts and replies are saved as plain text. |
 | What leaves your computer | Prompts go to AI Guardrails, to the model you choose, and to the vendors you compare. |
 | What it is not for | Real customer data, or the protection of your own applications. See [SECURITY.md](SECURITY.md). |

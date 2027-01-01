@@ -56,12 +56,12 @@ Only for the [vendor comparison](benchmarking.md). Everything else works without
    and a price tier. F0 is the small one, S0 the normal one. Check that the region offers Prompt Shields.
 2. Open the resource. Under **Resource Management**, find the page with the keys and the endpoint.
 3. Copy one of the two keys, and the endpoint. It starts with `https://`.
-4. In this app, open **Setup > Settings**, then **Azure Content Safety**. Enter the **API key** and the **Endpoint URL**.
+4. In this app, open **Setup > Settings**, then **Azure AI Content Safety**. Enter the **API key** and the **Endpoint URL**.
 5. Press **Save and test**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screens/azure-dark.png">
-  <img src="../images/screens/azure-light.png" width="800" alt="The setting for Azure Content Safety: an API key and an endpoint URL.">
+  <img src="../images/screens/azure-light.png" width="800" alt="The setting for Azure AI Content Safety: an API key and an endpoint URL.">
 </picture>
 
 ## Good to know

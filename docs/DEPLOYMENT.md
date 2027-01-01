@@ -101,7 +101,8 @@ Set `COMPOSE_FILE` as `.env.example` shows, so that plain `docker compose` comma
 ### A Cloudflare tunnel
 
 1. Start the app with `docker compose up -d`.
-2. Point the tunnel at `http://localhost:9000`.
+2. Point the tunnel at `http://localhost:9000`. This is for a tunnel that runs on the host itself. Does it run in a container of its own?
+   Connect that container to the Docker network `guardrails-network`, and point the tunnel at `http://web:9000`.
 3. Set `APP_ORIGIN` in `.env` to the public address, exactly as the browser shows it and without a path:
    `APP_ORIGIN=https://demo.example.com`.
 4. Run `docker compose up -d` again. Leave `APP_BIND` as it is, so that nobody can go around the tunnel.

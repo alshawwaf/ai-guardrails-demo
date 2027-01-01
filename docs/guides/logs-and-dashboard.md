@@ -16,11 +16,14 @@ For anyone who wants to look back at runs, hand them out or delete them.
 2. Type a word under **Search**, or press a result such as **Blocked**. **Clear filters** shows everything again.
 3. Click the first icon in a row for the quick view, or the row for the whole run.
 
-Choose **Playground** under **Source** to leave out the runs of the vendor comparison.
+Choose **All but Benchmark** under **Source** to leave out the runs of the vendor comparison. The choice is there when such runs exist.
 
 ## Hand out a run
 
-Open the run and press **Print or save as PDF**. Send the PDF: the link only works for people who can sign in.
+Open the run and press **Print or save as PDF**. Send the PDF: the link only works for people who can sign in. They see the run right after the
+sign-in.
+
+On the Playground, **Open or print this run** at the top of a result opens the same page in a new tab.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screens/run-page-dark.png">

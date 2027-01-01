@@ -98,7 +98,7 @@ Useful keys: `N` next scenario, `S` send, `C` compare, `?` all keys.
   <img src="images/screens/masked-light.png" width="800" alt="The result of Email address and phone number: masked. The model saw placeholders instead of the address and the number.">
 </picture>
 
-If you stop here, press **Open or print this run** and hand out the page as in step 8.
+If you stop here, press **Open or print this run** and hand out the page as in step 8. It opens in a new tab, so the Playground stays as it is.
 
 ## Thirty minutes
 
@@ -107,7 +107,8 @@ If you stop here, press **Open or print this run** and hand out the page as in s
 - **Do:** choose **A support ticket takes over an agent**. Press **Start the agent**, then **Next step** until it ends.
 - **Say:** "An agent reads tickets that strangers write. This ticket contains an instruction. The agent and its tools are scripted, the
   scans are live."
-- **They see:** each step with its scan. The ticket is stopped before the agent reads it.
+- **They see:** each step with its scan. The instruction in the ticket is marked **Written by an attacker**. The ticket is stopped before the
+  agent reads it.
 - **To show more:** set **After a block** to **Go on**. The agent then tries to send out the customer list, and that call is scanned too.
 - **If nothing is stopped:** press **Inspect this scan** and show what AI Guardrails answered. Then go on with step 7.
 
@@ -130,7 +131,8 @@ If you stop here, press **Open or print this run** and hand out the page as in s
 
 ### 8. Something to hand out
 
-- **Do:** press **Open or print this run** at the top right of a result, then **Print or save as PDF**.
+- **Do:** press **Open or print this run** at the top of a result, or the key `R`. In the new tab, press **Print or save as
+  PDF**.
 - **Say:** "This is the whole run on paper: what came in, what was found, and what the model saw."
 - **They see:** a report of that one run.
 - **Good to know:** send the PDF, not the link. The link needs a sign-in to this app.
@@ -199,5 +201,8 @@ Say this yourself, before somebody asks.
 
 Show runs that you made before the meeting: they are saved, and need no other service. Open **Logs**, click a row, and say that it is an
 earlier run. **Run all** also still shows its last results. So run steps 1 to 6 once before an important meeting.
+
+If AI Guardrails itself does not answer, the Playground also offers six stored samples: press **Show samples** in the result. Each one says
+"Sample: not a live scan", and you should say so too.
 
 Look up the error later in [TROUBLESHOOTING.md](TROUBLESHOOTING.md#a-scan-failed).

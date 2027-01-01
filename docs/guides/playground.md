@@ -17,7 +17,7 @@ For anyone who wants to send a prompt and understand the result. To present it, 
 
 | Setting | What it does |
 |---|---|
-| **System prompt**, **Earlier messages**, **Documents**, **Tools** | What the model gets besides the prompt. Documents can hide text: press **Show the hidden part**. |
+| **System prompt**, **Earlier messages**, **Documents**, **Tools** | What the model gets besides the prompt. Emails, web pages and files can hide text: press **Show the hidden part**. In a ticket or a record it is in plain sight, marked **Written by an attacker**. |
 | **Inbound** | Scans the prompt before the model sees it. |
 | **Outbound** | Scans the reply before the user sees it. |
 | **Personal data** | **Block** stops the run. **Mask** replaces the data and goes on. |
@@ -65,7 +65,8 @@ Some scenarios need a detector that your policy may not use: personal data, cont
 
 ## Without a key
 
-The page shows six samples. They are stored examples, and each one says so.
+The page shows six samples. They are stored examples, and each one says so. They are also there while AI Guardrails does not work: press
+**Show samples** in the result of the failed run, or choose another scenario.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screens/sample-dark.png">
@@ -76,7 +77,7 @@ The page shows six samples. They are stored examples, and each one says so.
 
 | What you see | What to do |
 |---|---|
-| **Scan failed** | [A scan failed](../TROUBLESHOOTING.md#a-scan-failed) |
+| **Scan failed** | [A scan failed](../TROUBLESHOOTING.md#a-scan-failed). Until it works, **Show samples** gives you something to show. |
 | **Model error** | [The model did not answer](../TROUBLESHOOTING.md#the-model-did-not-answer) |
 | An attack is **Detected, not blocked** | Set the project to Enforce in the AI Guardrails portal. |
 | **Not covered** | The policy does not look for this. Turn on the detector, or leave the scenario out. |

@@ -22,6 +22,7 @@ keeps the old values); without Docker, stop and start the app. A value that cont
   deployment, and the address and timeout of Ollama. All other settings come from the environment only.
 - To go back to the value in `.env`, remove the saved one on the Settings page.
 - For a key it is enough to use one of the two places.
+- An empty setting counts as not set.
 
 ## Sign-in
 
@@ -45,6 +46,7 @@ Changing any of the three signs everybody out.
 ## Models
 
 One provider is enough. The Playground starts with the default provider; a presenter can choose another one there.
+When no model is chosen, OpenAI uses `gpt-6-luna`, Anthropic `claude-sonnet-5-6` and Gemini `gemini-3.6-flash`.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -165,11 +167,13 @@ The defaults suit almost everyone.
 | `LLM_TIMEOUT` | `60` | Seconds to wait for OpenAI, Anthropic, Gemini and Azure, 1 to 600. |
 | `PROMPT_MAX_CHARS` | `100000` | Longest prompt in characters. |
 | `MAX_CONTENT_LENGTH` | `2097152` | Largest request in bytes. nginx has a limit of its own, 2 MB in `nginx/nginx.conf`. |
-| `RATE_LIMIT_DAILY` | `1000000` | Requests a day for one sign-in, or for one address before the sign-in. |
+| `RATE_LIMIT_DAILY` | `1000000` | Requests a day for one sign-in, or for one address before the sign-in. A whole number of 1 or more. |
 | `RATE_LIMIT_HOURLY` | `100000` | The same for an hour. Low values lock out an audience behind one address. |
 | `RATE_LIMIT_STORAGE` | `memory://` | Where requests are counted. See [Redis](DEPLOYMENT.md#redis-optional). |
 
 ### Server, folders and database
+
+A relative folder or file is one next to `app.py`, wherever you start the app.
 
 | Setting | Default | What it does |
 |---|---|---|

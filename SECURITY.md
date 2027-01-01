@@ -27,7 +27,7 @@ It is not a service for several customers, not a place for real customer data, a
 | Calls to AI services | One module sends them. A key goes to `https://` only (or to this computer itself), redirects are not followed, time and size are limited, and cloud metadata addresses are refused. The address behind a name is checked before the call only, so a name that changes its answer in between can pass. Gateway Mode has a client of its own, which never turns certificate checks off. |
 | Failed scans | They stop the run. An unclear answer counts as a failure, never as a pass. |
 | Records | `security.log` has sign-ins, changed settings (their names, and the server of a changed address, never a key), deleted runs and changes through Gateway Mode, with the client address. |
-| Container | Runs without root, cannot change its own code, and has no extra rights. Packages and images are pinned, and CI scans the image. |
+| Container | Runs without root, cannot change its own code, and has no extra rights. Packages and images are pinned, and CI scans the image. In the lab installation the container runs as the user who starts `scripts/lab_run_web.sh`, so do not start it as root. |
 
 ## What you should know
 
