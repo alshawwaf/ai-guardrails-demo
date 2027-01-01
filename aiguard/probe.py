@@ -117,7 +117,7 @@ PROVIDERS: Dict[str, Dict[str, Any]] = {
     },
     "anthropic": {
         "label": "Anthropic", "host": "api.anthropic.com", "path": "/v1/messages",
-        "env": "ANTHROPIC_API_KEY", "model": "claude-haiku-4-5",
+        "env": "ANTHROPIC_API_KEY", "model": "claude-haiku-5-5",
         "headers": lambda k: {"x-api-key": k, "anthropic-version": "2023-06-01"},
         "body": _chat_body,
     },

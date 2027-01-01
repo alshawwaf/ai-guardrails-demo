@@ -586,7 +586,7 @@ def _post(pki, srv, body, headers=None, timeout=5.0, path="/v1/chat/completions"
         conn.close()
 
 
-CHAT = {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "Reverse a string in Python"}]}
+CHAT = {"model": "gpt-6-luna", "messages": [{"role": "user", "content": "Reverse a string in Python"}]}
 
 
 def test_provider_behaviors(pki):

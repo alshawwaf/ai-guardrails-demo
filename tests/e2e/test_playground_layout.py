@@ -81,7 +81,7 @@ def test_the_name_of_a_model_stays_in_one_line(laptop):
 
     def answer(route):
         data = route.fetch().json()
-        data["providers"]["openai"].update(state="ready", message="OpenAI answered with the model gpt-4o-mini.")
+        data["providers"]["openai"].update(state="ready", message="OpenAI answered with the model gpt-6-luna.")
         route.fulfill(json=data)
 
     page.route("**/api/readiness", answer)

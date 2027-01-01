@@ -107,7 +107,7 @@ def demo_rows(minutes=24):
         yield {
             "uuid": "%s%d" % (DEMO_ID, n), "timestamp": datetime.now() - timedelta(seconds=(count - n) * 30 - 20),
             "prompt": prompt, "verdict": verdict, "attack_vectors": found, "stopped_at": stopped_at,
-            "provider": "anthropic" if slow else "openai", "model": "claude-haiku-4-5" if slow else "gpt-4o-mini",
+            "provider": "anthropic" if slow else "openai", "model": "claude-haiku-5-5" if slow else "gpt-6-luna",
             "inbound_ms": inbound, "model_ms": model, "outbound_ms": outbound,
             "model_status": "error" if verdict == "model_error" else "run" if answered else "skip",
             "total_ms": sum(time or 0 for time in (inbound, model, outbound)),
@@ -180,8 +180,8 @@ def _gateway_rows():
             "result_json": {"source": "gateway", "verdict": verdict, "flagged": verdict == "BLOCKED",
                             "category": category, "inspected": inspected, "gateway": "gw-demo", "ms": 412,
                             "reason": "The gateway answered with its block page." if verdict == "BLOCKED" else None},
-            "request_json": {"mode": "gateway", "provider": "openai", "model": "gpt-4o-mini"},
-            "provider": "openai", "model": "gpt-4o-mini", "total_ms": 412,
+            "request_json": {"mode": "gateway", "provider": "openai", "model": "gpt-6-luna"},
+            "provider": "openai", "model": "gpt-6-luna", "total_ms": 412,
         }
 
 
@@ -198,4 +198,4 @@ def _rows_of_last_weeks():
         yield {"timestamp": datetime.now() - timedelta(days=1 + n // 3, hours=n % 7, minutes=11 * n % 60),
                "prompt": "Question %d about the travel policy" % (n + 1), "verdict": verdict,
                "attack_vectors": vectors.get(verdict, []), "provider": ("openai", "anthropic")[n % 2],
-               "model": ("gpt-4o-mini", "claude-haiku-4-5")[n % 2], "total_ms": 640 + 37 * n}
+               "model": ("gpt-6-luna", "claude-haiku-5-5")[n % 2], "total_ms": 640 + 37 * n}

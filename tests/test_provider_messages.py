@@ -67,6 +67,18 @@ def test_openai_format(ask, provider):
     assert result.text == "ok" and result.exchange.status == 200
 
 
+def test_new_openai_models_get_tools_without_reasoning(ask, fake_http):
+    """Chat Completions refuses tools for them otherwise. Older models do not know the field."""
+    for tools in ([TOOL], None):  # without tools, the conversation still holds a tool call
+        _result, sent = ask("openai", tools=tools)
+        assert sent["reasoning_effort"] == "none"
+    openai = MODEL_PROVIDERS["openai"]
+    openai.complete(MESSAGES, "gpt-4o", [TOOL])
+    assert "reasoning_effort" not in fake_http.calls[-1]["json"]
+    openai.complete([{"role": "user", "content": "hi"}])
+    assert "reasoning_effort" not in fake_http.calls[-1]["json"]
+
+
 def test_anthropic_format(ask):
     _result, sent = ask("anthropic")
     assert sent["system"] == "Be brief."

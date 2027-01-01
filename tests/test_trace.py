@@ -401,7 +401,7 @@ def test_a_saved_run_can_be_opened(signed_in, guarded):
     shown = run(signed_in).get_json()
     saved = signed_in.get("/api/runs/" + shown["trace"]["id"]).get_json()
     assert saved["trace"] == shown["trace"] and saved["verdict"] == "passed"
-    assert saved["provider"] == "openai" and saved["model"] == "gpt-4o-mini"
+    assert saved["provider"] == "openai" and saved["model"] == "gpt-6-luna"
     assert isinstance(saved["total_ms"], int) and shown["saved"] is True
     assert "trace" not in signed_in.get("/api/logs").get_json()["logs"][0]
     assert signed_in.get("/api/runs/unknown").status_code == 404

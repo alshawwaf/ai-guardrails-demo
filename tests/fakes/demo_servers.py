@@ -239,7 +239,7 @@ def ollama_answer(body):
 ROUTES = {
     "guard": {("POST", "/v2/guard"): guard_answer},
     "openai": {("POST", "/v1/chat/completions"): openai_answer,
-               ("GET", "/v1/models"): lambda _body: (200, {"data": [{"id": MODEL}, {"id": "gpt-4o-mini"}]})},
+               ("GET", "/v1/models"): lambda _body: (200, {"data": [{"id": MODEL}, {"id": "gpt-6-luna"}]})},
     "ollama": {("POST", "/api/chat"): ollama_answer,
                ("GET", "/api/tags"): lambda _body: (200, {"models": [{"name": MODEL + ":latest"}]})},
 }

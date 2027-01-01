@@ -344,7 +344,7 @@ def test_provider_table_matches_reference_script():
     expected = {
         "openai": ("api.openai.com", "/v1/chat/completions", "OPENAI_API_KEY", "gpt-6-luna"),
         "anthropic": ("api.anthropic.com", "/v1/messages", "ANTHROPIC_API_KEY",
-                      "claude-haiku-4-5"),
+                      "claude-haiku-5-5"),
         "gemini": ("generativelanguage.googleapis.com", "/v1beta/models/{model}:generateContent",
                    "GEMINI_API_KEY", "gemini-3.5-flash-lite"),
         "groq": ("api.groq.com", "/openai/v1/chat/completions", "GROQ_API_KEY",
@@ -380,7 +380,7 @@ def test_anthropic_gemini_and_azure_requests(pki):
     assert ra["path"] == "/v1/messages"
     assert ra["headers"]["x-api-key"] == probe.DUMMY_KEY
     assert ra["headers"]["anthropic-version"] == "2023-06-01"
-    assert ra["json"]["model"] == "claude-haiku-4-5"
+    assert ra["json"]["model"] == "claude-haiku-5-5"
     assert rg["path"] == "/v1beta/models/gemini-2.5-pro:generateContent"
     assert rg["headers"]["x-goog-api-key"] == probe.DUMMY_KEY
     assert "Authorization" not in rg["headers"]

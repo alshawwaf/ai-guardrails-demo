@@ -148,7 +148,7 @@ def test_openai_call(signed_in, save_settings, fake_http):
     assert data["openai_response"] == "openai says hi"
     call, = fake_http.calls
     assert call["headers"]["Authorization"] == "Bearer fake-openai-key"
-    assert call["json"] == {"model": "gpt-4o-mini",
+    assert call["json"] == {"model": "gpt-6-luna",
                             "messages": [{"role": "user", "content": "hello"}]}
 
 
@@ -268,7 +268,7 @@ def test_pages_and_the_provider_state_ask_no_server(signed_in, save_settings, fa
     for path in ("/", "/playground", "/settings", "/benchmarking"):
         assert signed_in.get(path).status_code == 200
     data = signed_in.get("/api/providers").get_json()
-    assert data["default"] == {"provider": "openai", "model": "gpt-4o-mini"}
+    assert data["default"] == {"provider": "openai", "model": "gpt-6-luna"}
     assert {p["id"]: p["configured"] for p in data["providers"]} == {
         "openai": True, "azure": False, "gemini": False, "anthropic": False, "ollama": True}
     assert set(data["providers"][0]) == {"id", "name", "configured", "needs_key", "default_model"}
