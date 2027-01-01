@@ -76,7 +76,7 @@ jobs:
   app:
     name: App (Python 3.12, packages of the image)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45  # all tests in one process, with the browser tests and coverage
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

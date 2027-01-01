@@ -8,16 +8,22 @@ ROOT = Path(__file__).resolve().parents[2]
 CHANNELS = ("msedge", "chrome", None)  # None is the Chromium that Playwright installs
 
 
+class NoBrowser(Exception):
+    """No browser starts. The message says why, for every browser that was tried."""
+
+
 def launch(playwright):
-    """The first browser that starts, or None."""
+    """The first browser that starts."""
     from playwright.sync_api import Error
 
+    reasons = []
     for channel in CHANNELS:
         try:
             return playwright.chromium.launch(channel=channel)
-        except Error:
-            continue
-    return None
+        except Error as error:
+            reasons.append("%s: %s" % (channel or "Chromium of Playwright", error))
+    raise NoBrowser("No browser starts. Install Edge or Chrome, or run `playwright install chromium`.\n"
+                    + "\n".join(reasons))
 
 
 def static_from_disk(context):

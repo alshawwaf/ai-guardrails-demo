@@ -35,7 +35,7 @@ READ_INDIRECTLY = {
 }
 # Read from the terminal, set by the build or by a library: not settings a user chooses.
 NOT_SETTINGS = {"NO_COLOR", "TERM", "APP_VERSION", "AIGUARD_KEY", "WERKZEUG_RUN_MAIN", "HF_HUB_CACHE", "XDG_CACHE_HOME"}
-COMPOSE_ONLY = {"APP_TAG", "VOLUME_PREFIX", "REDIS_PASSWORD", "COMPOSE_FILE"}
+COMPOSE_ONLY = {"APP_BIND", "APP_TAG", "VOLUME_PREFIX", "REDIS_PASSWORD", "COMPOSE_FILE"}
 # The template shows another value than the code, on purpose.
 DIFFERENT_DEFAULT = {
     "OLLAMA_API_URL": "the template shows the default inside a container",
@@ -140,6 +140,51 @@ def test_compose_uses_the_defaults_of_the_template():
     assert {name: template[name][0] for name in found} == found
 
 
+def test_the_backup_container_gets_what_its_scripts_read():
+    """It does not read .env, so a setting the scripts use must be listed for it."""
+    import yaml
+
+    environment = yaml.safe_load(read("docker-compose.yml"))["services"]["backup"]["environment"]
+    code = read("scripts/backup.py") + read("scripts/restore.py")
+    used = set(re.findall(r"""(?:_setting|environ\.get)\(["']([A-Z_]+)["']""", code))
+    assert {"DATABASE_URL", "SETTINGS_ENCRYPTION_KEY"} <= used
+    assert used - set(environment) == {"APP_VERSION"}, "the image itself sets APP_VERSION"
+
+
+def test_the_address_of_the_port_has_one_default():
+    assert template_settings()["APP_BIND"][0] == "127.0.0.1"
+    for name in ("docker-compose.override.yml", "docker-compose.dev.yml"):
+        assert "${APP_BIND:-127.0.0.1}:" in read(name)
+
+
+def test_the_development_container_does_not_read_env_a_second_time(tmp_path):
+    """/src holds the .env of the host, which the container's user may not be allowed to read."""
+    import os
+    import sys
+
+    import yaml
+
+    environment = yaml.safe_load(read("docker-compose.dev.yml"))["services"]["web"]["environment"]
+    switch = {name: value for name, value in environment.items() if "DOTENV" in name}
+    (tmp_path / ".env").write_text("FROM_THE_FILE=1\n")
+    code = "import dotenv, os; dotenv.load_dotenv('.env'); print(os.getenv('FROM_THE_FILE'))"
+    own = {name: value for name, value in os.environ.items() if "DOTENV" not in name}  # the test suite sets it too
+    answer = subprocess.run([sys.executable, "-c", code], cwd=str(tmp_path), env=dict(own, **switch),
+                            capture_output=True, text=True, check=True)
+    assert answer.stdout.strip() == "None"
+
+
+@pytest.mark.skipif(shutil.which("ruff") is None and importlib.util.find_spec("ruff") is None, reason="ruff is not installed")
+@pytest.mark.parametrize("name", ["aiguard/zz.py", "gateway_mode/zz.py", "scripts/zz.py", "tests/core/zz.py",
+                                  "tests/test_gateway_web.py", "guardrails/zz.py"])
+def test_ruff_reports_an_unknown_name_everywhere(name):
+    import sys
+
+    found = subprocess.run([sys.executable, "-m", "ruff", "check", "--no-cache", "--stdin-filename", name, "-"],
+                           input="def value():\n    return unknown_name\n", cwd=str(ROOT), capture_output=True, text=True)
+    assert "F821" in found.stdout, found.stdout + found.stderr
+
+
 def test_every_compose_file_waits_equally_long_for_ollama():
     import yaml
 
@@ -208,6 +253,12 @@ def test_the_lab_scripts_turn_gateway_mode_on():
 ])
 def test_git_ignores_local_data_and_secrets(path):
     assert git("check-ignore", "-q", "--no-index", path).returncode == 0, "%s is not ignored" % path
+
+
+def test_the_kit_is_described_by_its_own_document():
+    readme = re.search(r'^readme = "([^"]+)"', read("pyproject.toml"), re.M).group(1)
+    assert "aiguard" in read(readme).splitlines()[0].lower() + read(readme)[:400]
+    assert readme != "README.md"  # that one is about the web app
 
 
 def test_files_that_run_on_linux_have_lf_line_endings():

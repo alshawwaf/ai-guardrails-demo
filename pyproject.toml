@@ -15,7 +15,7 @@ name = "aiguard-demo-kit"
 dynamic = ["version"]
 description = "AI Guard Demo Kit: set up and demonstrate Check Point AI Agent Security on a gateway"
 requires-python = ">=3.8"
-readme = "README.md"
+readme = "docs/GATEWAY_CLI.md"  # README.md is about the web app
 license = {text = "MIT"}
 dependencies = []
 classifiers = [
@@ -50,12 +50,13 @@ ignore = [
 max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
-# Written before these rules. Only real errors are reported here (unknown names, syntax).
-"aiguard/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "F5", "F8", "I", "B", "C4", "PIE", "RET", "SIM", "UP"]
-"gateway_mode/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "F5", "F8", "I", "B", "C4", "PIE", "RET", "SIM", "UP"]
-"scripts/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "F5", "F8", "I", "B", "C4", "C90", "PIE", "RET", "SIM", "UP"]
-"tests/core/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "F5", "F8", "I", "B", "C4", "PIE", "RET", "SIM", "UP"]
-"tests/test_gateway_web.py" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "F5", "F8", "I", "B", "C4", "PIE", "RET", "SIM", "UP"]
+# Written before these rules. Only real errors are reported here (syntax, unknown and unused names,
+# wrong format strings).
+"aiguard/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "PIE", "RET", "SIM", "UP"]
+"gateway_mode/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "PIE", "RET", "SIM", "UP"]
+"scripts/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "C90", "PIE", "RET", "SIM", "UP"]
+"tests/core/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "PIE", "RET", "SIM", "UP"]
+"tests/test_gateway_web.py" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "PIE", "RET", "SIM", "UP"]
 # These still hold a function with more than 10 branches. Split it, then remove the line; a new
 # file does not get on this list.
 "aiguard/cli/app.py" = ["C90"]
@@ -79,6 +80,8 @@ max-complexity = 10
 "aiguard/tlsutil.py" = ["C90"]
 "gateway_mode/webtext.py" = ["C90"]
 "tests/core/fakes.py" = ["C90"]
+# Its tests take fixtures that are imported from test_plan.py, which reads as a second definition.
+"tests/core/test_plan_outcomes.py" = ["F811"]
 # Names the tests read from here.
 "app.py" = ["F401"]
 # Sample prompts and answers are long lines, and a fake may take a shortcut.

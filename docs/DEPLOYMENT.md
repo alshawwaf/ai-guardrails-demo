@@ -29,8 +29,8 @@ You need Docker with Compose 2.24 or later. The commands are for Linux, macOS an
 
 4. Open `http://localhost:9000`, sign in, and enter your keys on the Settings page.
 
-Port 9000 is open to your whole network, without HTTPS. That is fine on a laptop. On a server, use one of the next
-sections.
+Only this computer can open port 9000. To share the app on a network you trust, set `APP_BIND=0.0.0.0` in `.env` and run step 3
+again. It then has no HTTPS, and a firewall such as ufw does not block the port. On a server, use one of the next sections.
 
 | I want to | Command | The same with make |
 |---|---|---|
@@ -85,7 +85,7 @@ Set `COMPOSE_FILE` as `.env.example` shows, so that plain `docker compose` comma
 2. Point the tunnel at `http://localhost:9000`.
 3. Set `APP_ORIGIN` in `.env` to the public address, exactly as the browser shows it and without a path:
    `APP_ORIGIN=https://demo.example.com`.
-4. Run `docker compose up -d` again, and block port 9000 in the firewall of the host.
+4. Run `docker compose up -d` again. Leave `APP_BIND` as it is, so that nobody can go around the tunnel.
 
 `APP_ORIGIN` is needed because the browser says `https` while the tunnel hands the app plain `http`. Without it the app can take its
 own pages for another site and refuse every change, also the sign-in.

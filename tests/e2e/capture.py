@@ -19,7 +19,7 @@ from pathlib import Path
 
 from app_process import running_app
 from benchmark_process import benchmark_app
-from browser import launch, sign_in, signed_in_state
+from browser import NoBrowser, launch, sign_in, signed_in_state
 from gateway_lab import build_plan, connect, install, run_preflight, running_lab
 from saved_runs import DEMO_ID, add_rows, delete_rows, demo_rows, environment, seed
 
@@ -387,9 +387,10 @@ def main(argv=None):
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
-        browser = launch(playwright)
-        if browser is None:
-            sys.exit("No Chromium browser is installed (Edge, Chrome, or `playwright install chromium`).")
+        try:
+            browser = launch(playwright)
+        except NoBrowser as problem:
+            sys.exit(str(problem))
         for start, views in GROUPS:
             names = [name for name in views if not args.view or name in args.view]
             if not names:

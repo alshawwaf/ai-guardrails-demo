@@ -60,6 +60,8 @@ bash scripts/lab_install.sh --mgmt 192.0.2.10
 
 Put the address of your management server after `--mgmt`. At the end it prints the address of the app and the sign-in.
 
+- Before it asks for the key of the Management API, it shows the fingerprint of the management certificate. Compare it with the output of
+  `api fingerprint` on the server, then type `yes`. Without a terminal, give the fingerprint with `--mgmt-fingerprint`.
 - To use the web pages instead of the guided setup, add `--no-setup`.
 - `bash scripts/lab_install.sh --help` lists all options.
 - After a change in `.env`, run `./scripts/lab_run_web.sh`. After a change in the code or in `certs/`, add `--rebuild`.

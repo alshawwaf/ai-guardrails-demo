@@ -15,7 +15,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from fakes import FakeMgmtServer, make_gateway, make_test_pki  # noqa: E402
+from fakes import FakeMgmtServer, make_cluster, make_gateway, make_test_pki  # noqa: E402
 
 from aiguard import gateways  # noqa: E402
 from aiguard.errors import MgmtApiError  # noqa: E402
@@ -239,7 +239,6 @@ def test_listing_exposes_installed_policy_facts(connect):
 
 
 def test_cluster_with_many_interfaces_is_read_in_full(connect):
-    from fakes import make_cluster
     ifaces = [("eth%d" % i, "10.20.%d.1" % i, 24) for i in range(80)]
     cl = make_cluster("BIG-CL", "10.20.0.1", [("BIG-m1", "10.20.0.2")], interfaces=ifaces)
     srv, client = connect(gateways=[cl])

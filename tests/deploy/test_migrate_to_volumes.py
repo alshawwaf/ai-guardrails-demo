@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import sqlite3
 import sys
@@ -73,6 +74,19 @@ def test_everything_arrives_and_the_old_data_stays(shell, old_app):
     assert "25 logs, 1 settings" in result.stdout
     assert "triggers.json was changed" in result.stdout
     assert contents(old_app) == before
+
+
+def test_everything_is_handed_to_the_user_of_the_image(shell, old_app):
+    """The container runs as user and group 10001 and could not read the files otherwise."""
+    assert shell.run("bash", SCRIPT).returncode == 0
+    given = [json.loads(line) for line in (old_app.parent / "owners.txt").read_text(encoding="utf-8").splitlines()]
+    assert {(uid, gid) for _, uid, gid in given} == {(10001, 10001)}
+    paths = {Path(path).as_posix() for path, _, _ in given}
+    volumes = old_app.parent / "volumes"
+    for name in ("instance", "logs", "backups", "models"):
+        folder = volume(old_app, name)
+        assert {name} | {"%s/%s" % (name, p.relative_to(folder).as_posix()) for p in folder.rglob("*")} <= paths
+    assert len(list(volumes.iterdir())) == 4
 
 
 @pytest.mark.skipif(os.name != "posix", reason="file modes")

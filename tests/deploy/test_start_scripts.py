@@ -135,7 +135,7 @@ def test_the_lab_container_runs_as_the_user_with_gateway_mode(shell, kit):
 
     command = started_with(shell)
     assert re.search(r"--user \d+:\d+ ", command)
-    for part in ("--init", "--stop-timeout 30", "GATEWAY_MODE_ENABLED=true", "APP_PORT=9100", "--network host",
+    for part in ("--init", "--stop-timeout 30", "--cap-drop ALL", "--security-opt no-new-privileges", "GATEWAY_MODE_ENABLED=true", "APP_PORT=9100", "--network host",
                  "INSTANCE_DIR=/app/instance", "AIGUARD_HOME=/app/logs/aiguard", "/models_cache:/app/models_cache",
                  "BACKUP_DIR=/app/backups", "/backups:/app/backups"):
         assert part in command
@@ -155,6 +155,19 @@ def test_the_lab_container_finds_ollama(shell, kit, network, line, expected):
     assert shell.run("bash", "scripts/lab_run_web.sh", cwd=kit, AIGUARD_DOCKER_NET=network).returncode == 0
     command = started_with(shell)
     assert (expected in command) if expected else ("OLLAMA_API_URL" not in command)
+
+
+@pytest.mark.parametrize("user, port, allowed", [("0", "80", True), ("0", "9100", False), ("1000", "9100", False)])
+def test_only_root_with_a_low_port_keeps_the_right_to_use_it(shell, kit, user, port, allowed):
+    shell.program("id", 'case "$1" in -un) echo somebody ;; *) echo "$AS_USER" ;; esac\n')
+    shell.program("find", "exit 0\n")
+    shell.program("cat", "echo 1024\n")  # the first port for everybody, as Linux has it
+    (kit / ".env").write_text("DEFAULT_ADMIN_PASSWORD=fake\nAPP_PORT=%s\n" % port, newline="\n")
+    result = shell.run("bash", "scripts/lab_run_web.sh", cwd=kit, AS_USER=user)
+    assert result.returncode == 0, result.stdout + result.stderr
+    command = started_with(shell)
+    assert "--user %s:%s " % (user, user) in command and "--cap-drop ALL" in command
+    assert ("--cap-add NET_BIND_SERVICE" in command) is allowed
 
 
 @pytest.mark.skipif(hasattr(os, "getuid") and os.getuid() == 0, reason="root may use every port")

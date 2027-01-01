@@ -96,9 +96,13 @@ if command -v ss >/dev/null 2>&1; then
     exit 1
   fi
 fi
+# No extra rights, as in docker-compose.yml. Root without them cannot use a port below
+# LOWEST, so a container started by root gets that one right back when it needs it.
+RIGHTS=(--cap-drop ALL --security-opt no-new-privileges)
+if [ "$(id -u)" -eq 0 ] && [ "$PORT" -lt "$LOWEST" ]; then RIGHTS+=(--cap-add NET_BIND_SERVICE); fi
 # What -e sets here wins over .env: the paths must stay inside the mounted folders.
 $SUDO docker run -d --name "$NAME" --restart unless-stopped --init --stop-timeout 30 \
-  --user "$ME" "${NET_ARGS[@]}" --env-file .env \
+  --user "$ME" "${RIGHTS[@]}" "${NET_ARGS[@]}" --env-file .env \
   -e APP_PORT="$PORT" -e HOME=/tmp -e GATEWAY_MODE_ENABLED=true \
   -e INSTANCE_DIR=/app/instance -e LOGS_DIR=/app/logs -e HF_HOME=/app/models_cache \
   -e BACKUP_DIR=/app/backups -e AIGUARD_HOME=/app/logs/aiguard ${OLLAMA_ARGS[@]+"${OLLAMA_ARGS[@]}"} \

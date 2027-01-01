@@ -16,12 +16,15 @@ services:
     # volumes, because the image sets absolute paths for it.
     working_dir: /src
     command: ["gunicorn", "--config", "scripts/gunicorn.conf.py", "--reload", "app:app"]
-    ports: ["${APP_PORT:-9000}:9000"]
+    ports: ["${APP_BIND:-127.0.0.1}:${APP_PORT:-9000}:9000"]
     extra_hosts: ["host.docker.internal:host-gateway"]
     env_file:
       - path: .env
         required: false
     environment:
+      # Compose has read .env already. The app would find it again in /src, and could
+      # not start when only the owner of the file may read it.
+      PYTHON_DOTENV_DISABLED: "1"
       APP_PORT: "9000"
       TRUSTED_PROXY_HOPS: "0"
       INSTANCE_DIR: /app/instance

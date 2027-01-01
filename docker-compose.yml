@@ -16,10 +16,6 @@
 # understand YAML merge keys ("<<") and add their routing only to a list of
 # labels, so "web" spells everything out.
 
-x-env-file: &env-file
-  - path: .env
-    required: false
-
 x-logging: &logging
   driver: json-file
   options:
@@ -40,7 +36,9 @@ services:
     extra_hosts: ["host.docker.internal:host-gateway"]
     # Everything in .env reaches the app. "environment" wins over it, and lists
     # only what differs in a container or must not arrive empty.
-    env_file: *env-file
+    env_file:
+      - path: .env
+        required: false
     environment:
       APP_PORT: "9000"
       # 1 is safe only because this file publishes no port: every request comes
@@ -86,12 +84,17 @@ services:
     security_opt: ["no-new-privileges:true"]
     command: ["python", "scripts/backup.py", "--every", "24h"]
     networks: [guardrails-network]
-    env_file: *env-file
+    # No env_file: the other keys and the sign-in password are not for this container.
     environment:
       INSTANCE_DIR: /app/instance
       LOGS_DIR: /app/logs
       BACKUP_DIR: /app/backups
       AIGUARD_HOME: /app/logs/aiguard
+      # Where the database is, when .env moves it.
+      DATABASE_URL: ${DATABASE_URL:-}
+      DB_PATH: ${DB_PATH:-}
+      # A backup notes that the key is in .env. It does not need the key itself.
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:+set}
     volumes:
       - instance:/app/instance
       - logs:/app/logs
@@ -145,8 +148,12 @@ services:
     ports: ["127.0.0.1:8082:8081"]
     depends_on: [redis]
 
+# Do not change this entry either, not even "driver", which is the default. Compose
+# removes a network whose definition changed, after it stopped the app. That fails
+# while a container it does not manage, such as an old Redis, still uses the network.
 networks:
   guardrails-network:
+    driver: bridge
     name: guardrails-network
 
 # Fixed names, so the data is easy to find and to fill in advance. Do not change

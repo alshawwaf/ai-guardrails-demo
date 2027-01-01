@@ -7,7 +7,10 @@ no linter knows: what must pass before an image is published.
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -103,6 +106,29 @@ def test_the_browser_tests_run_and_the_whole_app_is_measured(workflow):
     assert step["env"]["RUN_E2E"] == "1"
     for part in ("app", "guardrails", "secure_settings", "gateway_mode", "aiguard"):
         assert "--cov=%s " % part in step["run"]
+
+
+@pytest.mark.parametrize("damage, message", [
+    ("""
+from playwright.sync_api import BrowserType, Error
+def refuse(*args, **options):
+    raise Error("this browser does not start")
+BrowserType.launch = refuse
+""", "this browser does not start"),
+    ("import sys; sys.modules['playwright'] = None", "playwright"),
+])
+@pytest.mark.parametrize("module", ["test_pages.py", "test_logs.py"])
+def test_browser_tests_that_cannot_run_are_a_failure(tmp_path, damage, message, module):
+    """CI asks for them with RUN_E2E=1. A skip there would publish pages that nobody opened."""
+    pytest.importorskip("playwright")
+    (tmp_path / "damage.py").write_text(damage, encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "-p", "damage", "tests/e2e/" + module],
+        cwd=str(ROOT), env=dict(os.environ, RUN_E2E="1", PYTHONPATH=str(tmp_path)),
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=200)
+    assert result.returncode not in (0, 5), result.stdout
+    assert message in result.stdout + result.stderr
+    assert " passed" not in result.stdout
 
 
 def test_make_targets_and_scripts_of_the_workflow_exist(workflow):

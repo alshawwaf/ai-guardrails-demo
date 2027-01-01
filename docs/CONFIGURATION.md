@@ -122,6 +122,7 @@ the Connect page, unless the lock is on.
 | Setting | Default | What it does |
 |---|---|---|
 | `APP_PORT` | `9000` | The port on your computer. Inside the container the app always uses 9000. |
+| `APP_BIND` | `127.0.0.1` | Who can reach the app after `docker compose up`: this computer only. `0.0.0.0` opens it to the network, without HTTPS. |
 | `APP_TAG` | `latest` | Which image to run: `latest`, a version, or the full id of a commit. |
 | `VOLUME_PREFIX` | `ai-guardrails-demo` | Start of the volume names. Change it only for a second installation on the same host, before its first start. |
 | `COMPOSE_FILE` | `docker-compose.yml:docker-compose.prod.yml` in the template | Makes every `docker compose` command in this folder include nginx. On Windows use `;` instead of `:`. |
