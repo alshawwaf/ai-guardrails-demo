@@ -55,8 +55,17 @@ def signed_in_state(browser, app):
     sign_in(page, app)
     page.wait_for_selector("#site-nav", state="attached")
     state = context.storage_state()
-    context.close()
+    close(context)
     return state
+
+
+def close(context):
+    """Close a context whose routes can still be at work. Without this, a request that was on its
+    way at the end of one test was an error in the next one."""
+    for page in context.pages:
+        page.unroute_all(behavior="ignoreErrors")
+    context.unroute_all(behavior="ignoreErrors")
+    context.close()
 
 
 def eventually(page, expression):

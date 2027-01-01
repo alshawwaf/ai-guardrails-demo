@@ -128,7 +128,6 @@ def test_an_answer_does_not_take_away_what_is_being_typed(open_page, saved):
     page.locator("input[type=search]").press_sequentially("card 4", delay=60)
     page.wait_for_url("**q=card+4&verdict=blocked")
     assert page.input_value("input[type=search]") == "card 4"
-    page.unroute_all(behavior="ignoreErrors")
 
 
 def test_an_ended_session_goes_to_the_sign_in_page(open_page, saved):

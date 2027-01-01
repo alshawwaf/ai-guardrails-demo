@@ -82,7 +82,7 @@ def open_page(browser, app, request):
     """
     contexts, watches = [], []
 
-    from browser import static_from_disk
+    from browser import close, static_from_disk
 
     def _open(path, signed_in=True, real_files=False, **options):
         options.setdefault("viewport", {"width": 1366, "height": 768})
@@ -103,7 +103,7 @@ def open_page(browser, app, request):
 
     yield _open
     for context in contexts:
-        context.close()
+        close(context)
     assert [watch.unexpected() for watch in watches if watch.unexpected()] == []
     assert [watch.elsewhere for watch in watches if watch.elsewhere] == []
 

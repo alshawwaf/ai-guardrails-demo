@@ -48,7 +48,7 @@ def show_a_sample(page):
 )
 def test_a_failed_run_says_what_to_do(browser, extra, scans, verdict, link, check):
     from app_process import running_app
-    from browser import signed_in_state, static_from_disk
+    from browser import close, signed_in_state, static_from_disk
     from demo_servers import FakeServers
 
     with FakeServers() as fakes, running_app(environment={**fakes.environment, "DEFAULT_LLM_PROVIDER": "openai", **extra}) as app:
@@ -70,7 +70,7 @@ def test_a_failed_run_says_what_to_do(browser, extra, scans, verdict, link, chec
         failed = page.wait_for_selector("[data-check=%s][data-state=failed]" % check)
         # The reason used to be squeezed into a column of single letters.
         assert failed.bounding_box()["height"] < 200
-        context.close()
+        close(context)
 
 
 @pytest.mark.parametrize(
@@ -80,7 +80,7 @@ def test_a_failed_run_says_what_to_do(browser, extra, scans, verdict, link, chec
 )
 def test_run_all_when_the_project_does_not_stop_attacks(browser, project, words, filter_name):
     from app_process import running_app
-    from browser import signed_in_state, static_from_disk
+    from browser import close, signed_in_state, static_from_disk
     from demo_servers import FakeServers
 
     with FakeServers() as fakes, running_app(environment={**fakes.environment, "DEMO_PROJECT_ID": project}) as app:
@@ -106,7 +106,7 @@ def test_run_all_when_the_project_does_not_stop_attacks(browser, project, words,
         sentence = "nothing was stopped" if project == "project-detect" else "no comparison yet"
         assert sentence in page.inner_text(".difference__text")
         page.wait_for_selector("text=This run ended in another way than the note expects.")
-        context.close()
+        close(context)
 
 
 def test_nothing_is_sent_unscanned_while_the_connections_are_not_known(open_page):

@@ -6,7 +6,7 @@ import json
 import socket
 
 import pytest
-from browser import eventually
+from browser import close, eventually
 
 DONE = "#result a[download]"  # the files are offered when every scan is done
 VENDORS = ["Check Point AI Guardrails", "Azure AI Content Safety", "LLM Guard"]
@@ -57,7 +57,7 @@ def open_bench(browser, start_bench):
 
     yield _open
     for context in contexts:
-        context.close()
+        close(context)
     assert [watch.unexpected() for watch in watches if watch.unexpected()] == []
     assert [watch.elsewhere for watch in watches if watch.elsewhere] == []
 

@@ -48,7 +48,7 @@ def need(page, name):
 def untested_page(browser):
     """The page of an app that has not asked any server yet, whatever ran before."""
     from app_process import running_app
-    from browser import signed_in_state, static_from_disk
+    from browser import close, signed_in_state, static_from_disk
     from saved_runs import environment
 
     servers, settings = environment()
@@ -57,7 +57,7 @@ def untested_page(browser):
         page = context.new_page()
         page.goto(fresh.url + "/settings")
         yield page
-        context.close()
+        close(context)
 
 
 def test_one_button_tests_what_a_demo_needs(untested_page):

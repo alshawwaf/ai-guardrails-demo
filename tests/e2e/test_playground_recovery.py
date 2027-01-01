@@ -89,7 +89,7 @@ def test_a_failed_scan_of_an_agent_is_explained_at_once(playground):  # noqa: F8
 @pytest.fixture
 def without_key(browser, request):
     from app_process import running_app
-    from browser import signed_in_state, static_from_disk
+    from browser import close, signed_in_state, static_from_disk
 
     with running_app() as running:
         context = static_from_disk(browser.new_context(storage_state=signed_in_state(browser, running), viewport={"width": 1366, "height": 768}, reduced_motion="reduce"))
@@ -97,7 +97,7 @@ def without_key(browser, request):
         page.goto(running.url + "/")
         page.wait_for_selector("[data-sample]")
         yield page
-        context.close()
+        close(context)
 
 
 def test_samples_open_in_view_and_a_late_one_replaces_nothing(without_key):
