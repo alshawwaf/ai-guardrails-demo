@@ -5,7 +5,7 @@ import { createDataTable, createPagination } from "../../components/data-table.j
 import { confirmDialog } from "../../components/dialog.js";
 import { pill } from "../../components/status.js";
 import { toast } from "../../components/toast.js";
-import { api, isSignedOut } from "../../core/api.js";
+import { api, isSignedOut, messageOf } from "../../core/api.js";
 import { el, qs } from "../../core/dom.js";
 import { formatWhen, plural, shorten } from "../../core/format.js";
 import { latestOnly } from "../../core/poll.js";
@@ -84,7 +84,7 @@ export function createHistory({ onOpen, onCleared }) {
       if (signal.aborted) throw error;
       pages.element.hidden = true;
       clear.hidden = true;
-      table.setError(error.message, load);
+      table.setError(messageOf(error), load);
       return null;
     }
   });
@@ -110,7 +110,7 @@ export function createHistory({ onOpen, onCleared }) {
       page = 1;
       onCleared();
     } catch (error) {
-      if (!isSignedOut(error)) toast(error.message, "error");
+      if (!isSignedOut(error)) toast(messageOf(error), "error");
     }
     load();
   });

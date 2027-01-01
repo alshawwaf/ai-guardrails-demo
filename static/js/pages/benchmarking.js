@@ -2,7 +2,7 @@
 // page follows it. The parts are in the folder benchmarking/.
 
 import { toast } from "../components/toast.js";
-import { api, isSignedOut } from "../core/api.js";
+import { api, isSignedOut, messageOf } from "../core/api.js";
 import { qs } from "../core/dom.js";
 import { createCompose } from "./benchmarking/compose.js";
 import { createHistory } from "./benchmarking/history.js";
@@ -50,6 +50,6 @@ async function attempt(task) {
   try {
     await task();
   } catch (error) {
-    if (!isSignedOut(error)) toast(error.message, "error");
+    if (!isSignedOut(error)) toast(messageOf(error), "error");
   }
 }

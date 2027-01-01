@@ -3,7 +3,7 @@
 import { icon } from "../../components/icons.js";
 import { callout } from "../../components/status.js";
 import { toast } from "../../components/toast.js";
-import { api, ApiError, isSignedOut } from "../../core/api.js";
+import { api, ApiError, isSignedOut, messageOf } from "../../core/api.js";
 import { announce, el, qs, setBusy } from "../../core/dom.js";
 import { formatWhen, plural } from "../../core/format.js";
 import { poll } from "../../core/poll.js";
@@ -44,7 +44,7 @@ export function createResult({ vendors, scenario, onState }) {
         await api.post(`/api/benchmark/runs/${job.id}/cancel`);
       } catch (error) {
         setBusy(stop, false);
-        if (!isSignedOut(error)) toast(error.message, "error");
+        if (!isSignedOut(error)) toast(messageOf(error), "error");
       }
     } }, "Stop");
     const file = (format, label) => el("a", { class: "btn", href: `/api/benchmark/runs/${encodeURIComponent(job.id)}/export/${format}`, download: "" }, icon("download"), label);
@@ -120,7 +120,7 @@ export function createResult({ vendors, scenario, onState }) {
           onState(false);
         } else if (!lost) {
           lost = true;
-          toast(`${error.message} The page keeps asking.`, "warning");
+          toast(`${messageOf(error)} The page keeps asking.`, "warning");
         }
       }
     };

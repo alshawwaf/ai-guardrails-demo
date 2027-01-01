@@ -3,7 +3,7 @@
 import { errorState, loadingState } from "../../components/state.js";
 import { pill } from "../../components/status.js";
 import { initTabs } from "../../components/tabs.js";
-import { api } from "../../core/api.js";
+import { api, messageOf } from "../../core/api.js";
 import { el, qs, qsa, setBusy } from "../../core/dom.js";
 import { plural } from "../../core/format.js";
 import { EXPECTED, planText } from "./results.js";
@@ -152,7 +152,7 @@ export function createCompose({ vendors, onRun, onShowRunning }) {
         showLibrary();
       } catch (error) {
         failed = true;
-        showNoLibrary(() => errorState("Could not load the scenarios", error.message, () => this.load()));
+        showNoLibrary(() => errorState("Could not load the scenarios", messageOf(error), () => this.load()));
       }
       update();
     },

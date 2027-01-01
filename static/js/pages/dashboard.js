@@ -3,7 +3,7 @@
 
 import { icon } from "../components/icons.js";
 import { emptyState, errorState, loadingState } from "../components/state.js";
-import { api, isSignedOut } from "../core/api.js";
+import { api, isSignedOut, messageOf } from "../core/api.js";
 import { announce, el, qs } from "../core/dom.js";
 import { withinTime } from "../core/patience.js";
 import { latestOnly, poll } from "../core/poll.js";
@@ -75,7 +75,7 @@ export function init() {
   /** The numbers stay, and the page says how old they are. */
   function showStale(error) {
     freshness.className = "pill pill--failed tone-warn";
-    freshness.title = error.message;
+    freshness.title = messageOf(error);
     freshness.replaceChildren(icon("error"), `Not up to date since ${clock(shownAt)}`);
   }
 
@@ -83,7 +83,7 @@ export function init() {
     data = null;
     lead.textContent = freshness.textContent = "";
     lead.hidden = true;
-    showNotice(errorState("Could not load the numbers", error.message, () => {
+    showNotice(errorState("Could not load the numbers", messageOf(error), () => {
       showNotice(loadingState("Counting the runs"));
       notice.focus(); // the button is gone
       load();

@@ -5,7 +5,7 @@ import { icon } from "../../components/icons.js";
 import { errorState, loadingState } from "../../components/state.js";
 import { pill } from "../../components/status.js";
 import { toast } from "../../components/toast.js";
-import { api, isSignedOut } from "../../core/api.js";
+import { api, isSignedOut, messageOf } from "../../core/api.js";
 import { el, setBusy } from "../../core/dom.js";
 import { poll } from "../../core/poll.js";
 
@@ -41,8 +41,8 @@ export function openModels({ onClose }) {
     } catch (error) {
       if (isSignedOut(error)) return;
       stop();
-      if (cards.size) toast(error.message, "error");
-      else list.replaceChildren(errorState("Could not load the models", error.message, refresh));
+      if (cards.size) toast(messageOf(error), "error");
+      else list.replaceChildren(errorState("Could not load the models", messageOf(error), refresh));
     }
   };
 
@@ -75,7 +75,7 @@ function createCard(model, refresh) {
       await api.post("/api/models/toggle", { id: model.id, enabled: wanted });
     } catch (error) {
       box.checked = !wanted;
-      if (!isSignedOut(error)) toast(error.message, "error");
+      if (!isSignedOut(error)) toast(messageOf(error), "error");
     }
     refresh();
   } });
@@ -84,7 +84,7 @@ function createCard(model, refresh) {
     try {
       await api.post("/api/models/download", { id: model.id });
     } catch (error) {
-      if (!isSignedOut(error)) toast(error.message, "error");
+      if (!isSignedOut(error)) toast(messageOf(error), "error");
     }
     setBusy(download, false);
     await refresh();

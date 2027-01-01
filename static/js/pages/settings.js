@@ -6,7 +6,7 @@
 import { icon } from "../components/icons.js";
 import { pill } from "../components/status.js";
 import { initTabs } from "../components/tabs.js";
-import { ApiError, api, isSignedOut } from "../core/api.js";
+import { api, ApiError, isSignedOut, messageOf } from "../core/api.js";
 import { announce, qs, qsa } from "../core/dom.js";
 import { withinTime } from "../core/patience.js";
 import { readPref, writePref } from "../core/store.js";
@@ -150,7 +150,7 @@ function watchConnections(form) {
     try {
       readiness = await withinTime((signal) => api.get("/api/readiness", { signal }));
     } catch (error) {
-      if (!isSignedOut(error)) overview.fail(error.message);
+      if (!isSignedOut(error)) overview.fail(messageOf(error));
     }
     draw();
   }
@@ -166,7 +166,7 @@ function watchConnections(form) {
       if (isSignedOut(error)) return;
       // HTTP 200 is a finished test that did not work out.
       if (error instanceof ApiError && error.status === 200) results.set(service, error.data);
-      else problems.set(service, error.message);
+      else problems.set(service, messageOf(error));
     }
     await load();
     busy.delete(service);

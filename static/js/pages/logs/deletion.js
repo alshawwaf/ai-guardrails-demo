@@ -2,7 +2,7 @@
 
 import { confirmDialog } from "../../components/dialog.js";
 import { toast } from "../../components/toast.js";
-import { api, isSignedOut } from "../../core/api.js";
+import { api, isSignedOut, messageOf } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { withinTime } from "../../core/patience.js";
 import { formatCount, formatMoment, plural, shorten } from "../../core/format.js";
@@ -15,7 +15,7 @@ const WHAT_GOES = "The prompts, the replies and the recorded requests are delete
 export const describeKinds = (counts) => Object.entries(counts)
   .map(([kind, count]) => `${formatCount(count)} from ${kind === "gateway" ? "" : "the "}${kindLabel(kind)}`).join(", ");
 
-const failed = (error) => { if (!isSignedOut(error)) toast(error.message, "error"); };
+const failed = (error) => { if (!isSignedOut(error)) toast(messageOf(error), "error"); };
 
 /** Ask, then delete one run. Resolves to true when it is gone. */
 export async function deleteRun(run) {

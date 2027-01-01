@@ -5,7 +5,7 @@ import { createPagination } from "../components/data-table.js";
 import { icon } from "../components/icons.js";
 import { initMenu } from "../components/menu.js";
 import { toast } from "../components/toast.js";
-import { api, isSignedOut } from "../core/api.js";
+import { api, isSignedOut, messageOf } from "../core/api.js";
 import { announce, el, qs, setBusy, uniqueId } from "../core/dom.js";
 import { downloadFile } from "../core/download.js";
 import { formatCount, formatWhen, plural } from "../core/format.js";
@@ -90,7 +90,7 @@ export function init() {
       actions.update(null);
       showNews();
       drawControls();
-      table.setError(error.message, () => load());
+      table.setError(messageOf(error), () => load());
     }
   }
 
@@ -174,7 +174,7 @@ export function init() {
     const text = `Not up to date since ${formatWhen(shown.at)}`;
     if (news.dataset.problem === text) return;
     news.dataset.problem = text;
-    news.replaceChildren(el("span", { class: "pill pill--failed tone-warn", title: error.message }, icon("error"), text));
+    news.replaceChildren(el("span", { class: "pill pill--failed tone-warn", title: messageOf(error) }, icon("error"), text));
   }
 
   function showNewRuns() {
@@ -218,7 +218,7 @@ export function init() {
       });
       toast(`Saved as ${name}. The file holds the full prompts${format === "json" ? " and replies" : ""}.`, "success");
     } catch (error) {
-      if (!isSignedOut(error)) toast(error.message, "error");
+      if (!isSignedOut(error)) toast(messageOf(error), "error");
     } finally {
       setBusy(button, false);
     }

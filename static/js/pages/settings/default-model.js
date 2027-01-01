@@ -2,7 +2,7 @@
 // provider has, and takes any other name as it is typed.
 
 import { createCombobox } from "../../components/combobox.js";
-import { api, isSignedOut } from "../../core/api.js";
+import { api, isSignedOut, messageOf } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { modelHelp } from "./words.js";
 
@@ -82,7 +82,7 @@ export function createDefaultModel(form) {
       lists.set(wanted, answer[wanted]);
     } catch (error) {
       if (isSignedOut(error)) return;
-      lists.set(wanted, { failed: error.message });
+      lists.set(wanted, { failed: messageOf(error) });
     }
     if (id() !== wanted) return;
     offer();

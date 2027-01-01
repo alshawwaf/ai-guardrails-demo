@@ -3,7 +3,7 @@
 import { icon } from "../../components/icons.js";
 import { errorState, loadingState } from "../../components/state.js";
 import { pill } from "../../components/status.js";
-import { api } from "../../core/api.js";
+import { api, messageOf } from "../../core/api.js";
 import { el, qs } from "../../core/dom.js";
 import { scannersText } from "./results.js";
 
@@ -78,7 +78,7 @@ export function createVendors(root, { onChange, openModels }) {
         models = status;
         render();
       } catch (error) {
-        root.replaceChildren(errorState("Could not load the vendors", error.message, () => this.load()));
+        root.replaceChildren(errorState("Could not load the vendors", messageOf(error), () => this.load()));
       }
       onChange();
     },
