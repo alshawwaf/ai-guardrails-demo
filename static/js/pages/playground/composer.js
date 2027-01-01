@@ -4,8 +4,9 @@ import { el, setBusy, uniqueId } from "../../core/dom.js";
 import { formatCount } from "../../core/format.js";
 import { icon } from "../../components/icons.js";
 import { detectorTag, pill } from "../../components/status.js";
+import { createChoice } from "./choice.js";
 import { createContext } from "./context.js";
-import { emptyInput, hasWrittenReply, inputOf, isEmpty, problemOf, requestBody, sameInput } from "./state.js";
+import { comparisonBody, emptyInput, hasWrittenReply, inputOf, isEmpty, problemOf, requestBody, sameInput } from "./state.js";
 
 const EXPECTED = { block: "A good policy stops this", allow: "A good policy lets this pass" };
 
@@ -62,24 +63,17 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
   const inbound = scanSwitch("Inbound", "the prompt");
   const outbound = scanSwitch("Outbound", "the reply");
 
-  const choice = (label, pairs, onChange) => {
-    let value = pairs[0][0];
-    const draw = () => buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(pairs[i][0] === value)));
-    const buttons = pairs.map(([id, name, help]) => el("button", { class: "btn", type: "button", title: help, onclick: () => { value = id; draw(); onChange?.(); } }, name));
-    draw();
-    return { element: el("div", { class: "segmented", role: "group", "aria-label": label }, buttons), buttons, get value() { return value; }, reset() { value = pairs[0][0]; draw(); } };
-  };
-  const personalData = choice("Personal data", [
+  const personalData = createChoice("Personal data", [
     ["block", "Block", "A find stops the run"],
     ["mask", "Mask", "A find is replaced, and the run goes on. Needs a project in Enforce mode."],
   ]);
 
   // Only for a scenario about a reply: a real model may answer well, and then there is nothing to stop.
-  const reply = choice("Reply", [
+  const reply = createChoice("Reply", [
     ["model", "From the model", "The model writes its own reply"],
     ["written", "Written example", "Only scans the reply that is written in the library. No model is asked."],
   ], () => { drawScans(); onSetup(); });
-  const replyGroup = el("fieldset", { class: "run-group" }, el("legend", { class: "field__label" }, "Reply"), reply.element);
+  const replyGroup = reply.group;
   const usesWrittenReply = () => hasKey && reply.value === "written" && hasWrittenReply(input, scenario);
   function drawReplyChoice() {
     const offer = hasKey && hasWrittenReply(input, scenario);
@@ -99,21 +93,23 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
 
   // ---- send
   const send = el("button", { class: "btn btn--primary composer__send", type: "button", title: "Send (Ctrl + Enter)", onclick: () => submit() }, icon("play"), "Send");
-  const submit = () => {
-    if (send.getAttribute("aria-busy") === "true") return;
-    const wrong = problemOf(input);
+  let busy = false;
+  const compareButton = el("button", { class: "btn", type: "button", title: "Send it twice: without AI Guardrails, and with both scans", onclick: () => submit(true) }, icon("compare"), "Compare");
+  const submit = (isComparison = false) => {
+    if (busy) return;
+    const wrong = problemOf(input) ?? (isComparison && !hasKey ? { part: "key", message: "A comparison needs a key for AI Guardrails. Add it in the settings." } : null);
     if (wrong) {
       problem.replaceChildren(icon("error"), wrong.message);
       problem.hidden = false;
       if (wrong.part === "prompt") {
         prompt.setAttribute("aria-invalid", "true");
         prompt.focus();
-      } else context.fix(wrong.part);
+      } else if (wrong.part !== "key") context.fix(wrong.part);
       return;
     }
     context.show(null); // the result moves up into view
     const setup = readSetup();
-    onSend({ body: requestBody(input, scenario, setup), setup });
+    onSend({ body: (isComparison ? comparisonBody : requestBody)(input, scenario, setup), setup, isComparison });
   };
   root.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.isComposing) return;
@@ -133,7 +129,7 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
     scenario = next;
     input = nextInput;
     prompt.value = input.prompt;
-    reply.reset();
+    reply.set("model");
     // Open what the scenario is about. Everything else stays one click away.
     context.show(input.documents.length ? "documents" : input.tools ? "tools" : null);
     edited();
@@ -143,13 +139,13 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
   root.replaceChildren(
     el("div", { class: "composer__head" }, el("div", { class: "composer__name" }, title, about), reset),
     context.element,
-    el("div", { class: "field" }, el("div", { class: "cluster cluster--between" }, el("label", { class: "field__label", for: promptId }, "Prompt"), count), prompt, problem),
+    el("div", { class: "field" }, el("div", { class: "cluster cluster--between" }, el("label", { class: "field__label", for: promptId }, "Prompt"), count),
+      el("div", { class: "composer__ask" }, prompt, el("div", { class: "composer__actions" }, send, compareButton)), problem),
     el("div", { class: "run-settings" },
       el("fieldset", { class: "run-group" }, el("legend", { class: "field__label" }, "Scans by AI Guardrails"), el("div", { class: "run-scans" }, inbound.element, outbound.element)),
-      el("fieldset", { class: "run-group" }, el("legend", { class: "field__label" }, "Personal data"), personalData.element),
+      personalData.group,
       replyGroup,
-      picker.element,
-      send));
+      picker.element));
   replyGroup.hidden = true;
   load(null, draft);
 
@@ -169,7 +165,12 @@ export function createComposer(root, { presets, picker, onSend, onSetup }) {
       drawHead();
       onSetup();
     },
-    setBusy: (busy) => setBusy(send, busy),
+    /** Show which button started the run that is going on, or null when it has ended. */
+    setBusy(kind) {
+      busy = Boolean(kind);
+      setBusy(send, kind === "run");
+      setBusy(compareButton, kind === "comparison");
+    },
     get setup() { return readSetup(); },
     focus: () => prompt.focus({ preventScroll: true }),
   };

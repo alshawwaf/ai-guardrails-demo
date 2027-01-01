@@ -8,8 +8,9 @@ import { createPipeline } from "../../components/pipeline.js";
 import { emptyState, loadingState } from "../../components/state.js";
 import { callout } from "../../components/status.js";
 import { plannedStages } from "../../components/trace/stages.js";
+import { comparisonPlan, createComparison } from "../../components/trace/compare.js";
 import { createTraceView } from "../../components/trace/view.js";
-import { analyze } from "./calls.js";
+import { analyze, compare } from "./calls.js";
 import { createSamples } from "./samples.js";
 
 // Before a run nothing waits yet, so the path names its parts instead of a status.
@@ -20,10 +21,10 @@ const planOf = (setup, scenario) => ({ ...setup, scanOnly: setup.writtenReply ? 
 
 /**
  * @param {HTMLElement} root
- * @param {{onFinished: (data: object) => void, onSample: (scenarioId: string) => void}} options
+ * @param {{secrets: string[], onFinished: (data: object) => void, onSample: (scenarioId: string) => void}} options
  *   onFinished is called after every run that gave a trace, onSample before a sample is opened
  */
-export function createResult(root, { onFinished, onSample }) {
+export function createResult(root, { secrets, onFinished, onSample }) {
   let controller = null;
   let stopView = null;
   let isIdle = true;
@@ -37,6 +38,7 @@ export function createResult(root, { onFinished, onSample }) {
   };
 
   const samples = createSamples({
+    secrets,
     onChosen: onSample,
     onBusy: () => show(head("Sample runs"), loadingState("Loading the sample")),
     onList: (list) => { isIdle = true; show(head("Result"), list); },
@@ -59,27 +61,31 @@ export function createResult(root, { onFinished, onSample }) {
       emptyState("No run yet", hasKey === null ? null : "Press Send to see what AI Guardrails finds, what the model sees and what the user receives."));
   };
 
-  const running = (setup, scenario) => {
+  const running = (setup, scenario, isComparison) => {
     const clock = el("span", { class: "num" }, formatMs(0));
     const started = performance.now();
     const timer = setInterval(() => { clock.textContent = formatMs(performance.now() - started); }, 100);
     // The server answers when everything is done, so the page does not claim to know where the run is.
     show(head("Result"),
-      el("div", { class: "trace__path is-running" }, createPipeline(plannedStages(planOf(setup, scenario))).element),
+      isComparison ? el("div", { class: "trace" }, comparisonPlan(setup))
+        : el("div", { class: "trace__path is-running" }, createPipeline(plannedStages(planOf(setup, scenario))).element),
       el("div", { class: "running", role: "status" },
-        el("span", { class: "spinner", "aria-hidden": "true" }), el("span", {}, "Running"), el("span", { "aria-hidden": "true" }, clock),
+        el("span", { class: "spinner", "aria-hidden": "true" }), el("span", {}, isComparison ? "Running both" : "Running"), el("span", { "aria-hidden": "true" }, clock),
         el("button", { class: "btn btn--sm", type: "button", onclick: () => controller?.abort() }, "Stop waiting")));
     stopView = () => clearInterval(timer);
   };
 
-  const trace = (data) => {
-    const { trace: run } = data;
-    const view = createTraceView(run, {
-      animate: true,
-      onShown: (verdict) => verdict.scrollIntoView({ block: "nearest", behavior: "smooth" }),
-    });
-    show(head(run.scenario ? `Result: ${run.scenario.title}` : "Result",
-      data.saved === false ? el("span", { class: "small muted" }, "This run could not be saved in Logs.") : el("a", { class: "small", href: "/logs" }, "Saved in Logs")),
+  const finished = (data, isComparison) => {
+    // A comparison needs the whole window to be seen side by side.
+    // Without animation the view is complete before it is on the page, so the scrolling waits for that.
+    const options = { animate: true, onShown: (first) => requestAnimationFrame(() => (isComparison ? root : first).scrollIntoView({ block: isComparison ? "start" : "nearest", behavior: "smooth" })) };
+    const view = isComparison ? createComparison(data, { ...options, secrets }) : createTraceView(data.trace, options);
+    const sides = isComparison ? [data.unprotected, data.protected] : [data];
+    const { scenario } = sides.at(-1).trace;
+    const title = isComparison ? "Comparison" : "Result";
+    show(head(scenario ? `${title}: ${scenario.title}` : title,
+      sides.some((side) => side.saved === false) ? el("span", { class: "small muted" }, "This run could not be saved in Logs.")
+        : el("a", { class: "small", href: "/logs" }, isComparison ? "Both are saved in Logs" : "Saved in Logs")),
     view.element);
     stopView = view.stop;
   };
@@ -92,18 +98,18 @@ export function createResult(root, { onFinished, onSample }) {
       el("div", {}, el("button", { class: "btn btn--sm", type: "button", onclick: retry }, icon("refresh"), "Try again"))));
   };
 
-  /** Send one run and show it. Resolves when the result, or the reason for none, is on the page. */
-  const run = async ({ body, setup }, scenario) => {
+  /** Send one run or one comparison and show it. Resolves when the result, or the reason for none, is on the page. */
+  const run = async ({ body, setup, isComparison = false }, scenario) => {
     controller?.abort();
     const mine = new AbortController();
     controller = mine;
     isIdle = false;
-    running(setup, scenario);
+    running(setup, scenario, isComparison);
     root.scrollIntoView({ block: "nearest", behavior: "smooth" });
     try {
-      const data = await analyze(body, mine.signal);
+      const data = await (isComparison ? compare : analyze)(body, mine.signal);
       if (mine.signal.aborted) return;
-      trace(data);
+      finished(data, isComparison);
       onFinished(data);
     } catch (error) {
       if (isSignedOut(error)) return;
@@ -113,7 +119,7 @@ export function createResult(root, { onFinished, onSample }) {
         announce("You stopped waiting");
         return;
       }
-      notStarted(error, () => run({ body, setup }, scenario));
+      notStarted(error, () => run({ body, setup, isComparison }, scenario));
     } finally {
       if (controller === mine) controller = null;
     }

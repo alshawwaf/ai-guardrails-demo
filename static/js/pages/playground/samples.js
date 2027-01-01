@@ -4,28 +4,20 @@ import { isSignedOut } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { callout, verdictBadge } from "../../components/status.js";
 import { errorState, loadingState } from "../../components/state.js";
+import { createAgentView } from "../../components/trace/agent.js";
+import { createComparison } from "../../components/trace/compare.js";
 import { createTraceView } from "../../components/trace/view.js";
 import { loadSample, loadSamples } from "./calls.js";
-
-const SIDES = [["unprotected", "Without protection"], ["protected", "With AI Guardrails"]];
 
 // How to show each kind of sample. A kind that is not in here is not offered.
 const VIEWS = {
   run: (sample) => createTraceView(sample.result.trace).element,
-  comparison: (sample) => {
-    const place = el("div", {});
-    const buttons = SIDES.map(([side, name]) => el("button", { class: "btn", type: "button", onclick: () => show(side) }, name));
-    const show = (side) => {
-      buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(SIDES[i][0] === side)));
-      place.replaceChildren(createTraceView(sample.result[side].trace).element);
-    };
-    show("unprotected");
-    return el("div", { class: "stack" }, el("p", {}, sample.description), el("div", { class: "segmented", role: "group", "aria-label": "Side" }, buttons), place);
-  },
+  comparison: (sample, secrets) => el("div", { class: "stack" }, el("p", {}, sample.description), createComparison(sample.result, { secrets }).element),
+  agent: (sample) => el("div", { class: "stack" }, el("p", {}, sample.description), createAgentView(sample.result.trace).element),
 };
 
-/** @param {{onChosen: (scenarioId: string) => void, onBusy: () => void, onList: (list: HTMLElement) => void, onOpen: (content: HTMLElement, about: object) => void}} options */
-export function createSamples({ onChosen, onBusy, onList, onOpen }) {
+/** @param {{secrets: string[], onChosen: (scenarioId: string) => void, onBusy: () => void, onList: (list: HTMLElement) => void, onOpen: (content: HTMLElement, about: object) => void}} options */
+export function createSamples({ secrets, onChosen, onBusy, onList, onOpen }) {
   let all = null;
   let wanted = 0; // only the newest request may draw
   let current = null; // the scenario that is chosen in the library
@@ -46,12 +38,12 @@ export function createSamples({ onChosen, onBusy, onList, onOpen }) {
   };
 
   const open = async (sample) => {
-    onChosen(sample.scenario_id); // first, because it lists the samples again
+    if (sample.scenario_id) onChosen(sample.scenario_id); // first, because it lists the samples again
     const mine = ++wanted;
     onBusy();
     try {
       const full = await loadSample(sample.id);
-      if (mine === wanted) onOpen(VIEWS[full.kind](full), { title: full.title, back });
+      if (mine === wanted) onOpen(VIEWS[full.kind](full, secrets), { title: full.title, back });
     } catch (error) {
       if (mine === wanted && !isSignedOut(error)) onOpen(errorState("The sample could not be loaded", error.message, () => open(sample)), { title: sample.title, back });
     }

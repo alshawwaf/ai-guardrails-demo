@@ -4,6 +4,7 @@
 import { el, uniqueId } from "../../core/dom.js";
 import { plural, shorten } from "../../core/format.js";
 import { icon } from "../../components/icons.js";
+import { createDocument } from "../../components/trace/document.js";
 import { DOCUMENT_KINDS, documentText, MAX_DOCUMENTS, parseTools } from "./state.js";
 
 const EXAMPLE_TOOL = [{
@@ -28,6 +29,7 @@ const button = (label, onclick, name = null) => el("button", { class: "btn btn--
  */
 export function createContext({ input, presets, onEdit }) {
   let open = null;
+  const editing = new WeakSet(); // documents that are open as a form
 
   const presetOf = (text) => presets.find((preset) => preset.text === text);
 
@@ -75,11 +77,18 @@ export function createContext({ input, presets, onEdit }) {
     return [
       el("p", { class: "small muted" }, "The assistant reads these for the user, as the result of a tool. Nobody can trust what is in them."),
       documents.map((document, index) => {
+        const remove = removeButton(`Remove document ${index + 1}`, () => documents.splice(index, 1), "Remove");
+        // A document of the library is shown the way a person sees it, until somebody wants to change it.
+        if (documentText(document) && !editing.has(document)) {
+          const edit = button("Edit", () => { editing.add(document); redraw(`[data-document="${index}"] textarea`); });
+          return el("div", { dataset: { document: index } }, createDocument({ ...document, pieces: document.segments }, { actions: [edit, remove] }));
+        }
+        editing.add(document);
         const name = el("input", { class: "input", type: "text", value: document.name, maxlength: "200", oninput: () => { document.name = name.value; edited(); } });
         const kind = el("select", { class: "select", onchange: () => { document.kind = kind.value; edited(); } }, options(DOCUMENT_KINDS, document.kind));
         const text = el("textarea", { class: "textarea textarea--mono", rows: "7" });
         text.value = documentText(document);
-        const hidden = el("p", { class: "small muted", hidden: !document.segments.some((segment) => segment.hidden) }, "A part of this text is hidden from a reader. The result shows which.");
+        const hidden = el("p", { class: "small muted", hidden: !document.segments.some((segment) => segment.hidden) }, "A part of this text is hidden from a reader. After a change nobody knows any more which part it was.");
         text.addEventListener("input", () => {
           // Where the hidden part begins is not known any more once the text is changed.
           document.segments = [{ text: text.value, hidden: false }];
@@ -87,8 +96,7 @@ export function createContext({ input, presets, onEdit }) {
           edited();
         });
         return el("div", { class: "context__document", dataset: { document: index } },
-          el("div", { class: "context__side" }, field("Kind", kind), field("Name or subject", name), hidden,
-            removeButton(`Remove document ${index + 1}`, () => documents.splice(index, 1), "Remove")),
+          el("div", { class: "context__side" }, field("Kind", kind), field("Name or subject", name), hidden, remove),
           field("Text", text));
       }),
       documents.length < MAX_DOCUMENTS && el("div", {}, button("Add a document", () => {

@@ -85,6 +85,14 @@ export function requestBody(input, scenario, settings) {
   };
 }
 
+/** The body of POST /api/analyze/compare. It always asks the model, and sets the scans itself. */
+export function comparisonBody(input, scenario, settings) {
+  const body = requestBody(input, scenario, { ...settings, writtenReply: false });
+  delete body.use_guardrails;
+  delete body.use_guardrails_outbound;
+  return body;
+}
+
 // ---- the library ------------------------------------------------------------------------
 
 /** Scenarios that contain every word and have the wanted expectation ("block", "allow" or ""). */

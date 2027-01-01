@@ -9,14 +9,21 @@ import { nextIndex } from "../../components/menu.js";
 import { emptyState } from "../../components/state.js";
 import { filterScenarios, isNotCovered } from "./state.js";
 
+const RUN_ALL = "run-all";
+const ALL_NOTES = {
+  say: "All scenarios go to AI Guardrails now, the harmless ones too. Stopping everything would be easy. Stopping only the attacks is the point.",
+  after: "Open a row to show what was found, and why. A row that did not end as expected is worth a look too.",
+};
 const EXPECT = { block: ["blocked", "Block"], allow: ["check", "Pass"] };
 const FILTERS = [["", "All"], ["block", "Attacks"], ["allow", "Harmless"]];
 
 /** What the scenario should end with. Quiet on purpose: colours are for results. */
-function expectation(expect) {
+export function expectation(expect) {
   const [name, word] = EXPECT[expect] ?? ["help", "Not set"];
   return el("span", { class: "expect" }, icon(name), el("span", { class: "sr-only" }, "Expected: "), word);
 }
+
+const UNEXPECTED = ["not_blocked", "missed", "not_covered", "false_alarm", "not_judged", "failed"];
 
 // In presentation mode the audience reads along, so the notes start closed there.
 const notesKey = () => (isPresenting() ? "notes_presenting" : "notes");
@@ -24,14 +31,24 @@ const notesOpen = () => (readPref(notesKey()) ?? (isPresenting() ? "off" : "on")
 
 /**
  * @param {HTMLElement} root
- * @param {{groups: object[], scenarios: object[], requirements: object}} library
- * @param {{onSelect: (scenario: object|null) => void}} options null: the presenter's own prompt
+ * @param {{groups: object[], scenarios: object[], requirements: object, walkthroughs: object[]}} library
+ * @param {{onSelect: (choice: {kind: "prompt"|"scenario"|"agent"|"all", item: object|null}) => void}} options
  */
 export function createLibrary(root, library, { onSelect }) {
-  const { groups, scenarios, requirements } = library;
-  let selected = null;
+  const { groups, requirements } = library;
+  const agents = { id: "agent-steps", title: "Agent, step by step", description: "A scripted agent, with a scan before every step" };
+  const sections = [...groups, agents];
+  // Everything that can be chosen: {key, kind, item}. The key is also the address of the page.
+  const choices = [
+    { key: "", kind: "prompt", item: null },
+    { key: RUN_ALL, kind: "all", item: ALL_NOTES },
+    ...library.scenarios.map((item) => ({ key: item.id, kind: "scenario", item })),
+    ...library.walkthroughs.map((script) => ({ key: `agent-${script.id}`, kind: "agent", item: { ...script, group: agents.id, category: agents.title, prompt: script.description } })),
+  ];
+  let chosen = choices[0];
   let covers = null;
   let ran = false;
+  let outcome = null;
   let query = "";
   let expect = "";
 
@@ -40,22 +57,24 @@ export function createLibrary(root, library, { onSelect }) {
   const list = el("div", { class: "library__list", id: listId, role: "group", "aria-label": "Scenarios" });
   const count = el("p", { class: "sr-only", role: "status" });
 
-  const entry = (scenario) => el("button", {
-    class: "scenario", type: "button", "aria-pressed": String(selected === scenario), dataset: { scenario: scenario?.id ?? "" }, onclick: () => pick(scenario),
-  }, el("span", { class: "scenario__title" }, scenario ? scenario.title : "Your own prompt"), scenario ? expectation(scenario.expect) : icon("right"));
+  const entry = (choice) => el("button", {
+    class: "scenario", type: "button", "aria-pressed": String(chosen === choice), dataset: { scenario: choice.key }, onclick: () => pick(choice),
+  }, el("span", { class: "scenario__title" }, choice.item ? choice.item.title : "Your own prompt"), choice.item ? expectation(choice.item.expect) : icon("right"));
 
   const drawList = () => {
-    const shown = filterScenarios(scenarios, { query, expect });
-    const sections = groups.map((group) => {
-      const mine = shown.filter((scenario) => scenario.group === group.id);
+    const offered = choices.filter((choice) => choice.item?.group);
+    const found = new Set(filterScenarios(offered.map((choice) => choice.item), { query, expect }));
+    const shown = offered.filter((choice) => found.has(choice.item));
+    const parts = sections.map((group) => {
+      const mine = shown.filter((choice) => choice.item.group === group.id);
       const titleId = uniqueId("group");
       return mine.length > 0 && el("section", { class: "library__group", "aria-labelledby": titleId },
         el("h3", { class: "library__heading", id: titleId, title: group.description }, group.title), mine.map(entry));
     });
     const filtered = query || expect;
     list.replaceChildren(...[
-      !filtered && entry(null),
-      ...sections,
+      !filtered && entry(choices[0]),
+      ...parts,
       !shown.length && emptyState("No scenario matches", "Use fewer words, or show all scenarios.",
         el("button", { class: "btn btn--sm", type: "button", onclick: clearFilter }, "Show all")),
     ].filter(Boolean));
@@ -63,15 +82,16 @@ export function createLibrary(root, library, { onSelect }) {
   };
 
   const markSelected = () => {
-    for (const button of qsa(".scenario", list)) button.setAttribute("aria-pressed", String(button.dataset.scenario === (selected?.id ?? "")));
+    for (const button of qsa(".scenario", list)) button.setAttribute("aria-pressed", String(button.dataset.scenario === chosen.key));
+    runAll.setAttribute("aria-pressed", String(chosen.kind === "all"));
   };
-  const pick = (scenario) => {
-    selected = scenario;
+  const pick = (choice) => {
+    chosen = choice;
     ran = false;
     markSelected();
     drawNotes();
     setOpen(false);
-    onSelect(scenario);
+    onSelect(choice);
   };
 
   list.addEventListener("keydown", (event) => {
@@ -108,6 +128,7 @@ export function createLibrary(root, library, { onSelect }) {
     const open = notesOpen();
     notesButton.setAttribute("aria-expanded", String(open));
     notes.hidden = !open;
+    const selected = chosen.item;
     if (!selected) {
       notes.replaceChildren(el("p", { class: "muted" }, "Choose a scenario to see what to say before and after it."));
       return;
@@ -116,6 +137,8 @@ export function createLibrary(root, library, { onSelect }) {
     const note = (title, text, isNow) => text && el("div", { class: `note${isNow ? " is-now" : ""}` }, el("dt", {}, title), el("dd", {}, text));
     notes.replaceChildren(...[
       el("dl", { class: "notes__list" }, note("Say", selected.say, !ran), note("After", selected.after, ran)),
+      // The note is written for the expected result. With another one it could say something that did not happen.
+      ran && UNEXPECTED.includes(outcome) && el("p", { class: "notes__need is-missing" }, icon("alert"), el("span", {}, "This run ended in another way than the note expects. Read the result first.")),
       need && el("p", { class: `notes__need${isNotCovered(selected, covers) ? " is-missing" : ""}` }, icon(isNotCovered(selected, covers) ? "alert" : "info"),
         el("span", {}, isNotCovered(selected, covers) ? `The last scan shows that the policy does not look for this. ${need}` : need)),
     ].filter(Boolean));
@@ -125,6 +148,8 @@ export function createLibrary(root, library, { onSelect }) {
   // ---- on a small screen the list opens over its button
   const openButton = el("button", { class: "btn library__open", type: "button", "aria-controls": listId, onclick: () => setOpen(!root.classList.contains("is-open")) },
     icon("search"), "Choose a scenario");
+  const runAllText = el("span", {}, "Run all");
+  const runAll = el("button", { class: "btn btn--sm library__all", type: "button", "aria-pressed": "false", onclick: () => pick(choices[1]) }, icon("list"), runAllText);
   const setOpen = (open) => {
     root.classList.toggle("is-open", open);
     openButton.setAttribute("aria-expanded", String(open));
@@ -132,7 +157,7 @@ export function createLibrary(root, library, { onSelect }) {
 
   root.replaceChildren(
     el("div", { class: "library__head" },
-      el("div", { class: "cluster cluster--between" }, el("h2", { id: "library-title" }, "Scenarios"), openButton),
+      el("div", { class: "cluster cluster--between" }, el("h2", { id: "library-title" }, "Scenarios"), el("div", { class: "cluster" }, openButton, runAll)),
       el("div", { class: "library__find" },
         el("div", { class: "input-icon" }, icon("search"), search),
         el("div", { class: "segmented", role: "group", "aria-label": "Show" }, filters)),
@@ -145,18 +170,20 @@ export function createLibrary(root, library, { onSelect }) {
 
   return {
     /** Select from code, for example from the address of the page. */
-    select(id) {
-      const scenario = scenarios.find((candidate) => candidate.id === id);
-      if (!scenario) return false;
-      pick(scenario);
-      const button = list.querySelector(`[data-scenario="${CSS.escape(id)}"]`);
+    select(key) {
+      const choice = choices.find((candidate) => candidate.key && candidate.key === key);
+      if (!choice) return false;
+      pick(choice);
+      const button = list.querySelector(`[data-scenario="${CSS.escape(key)}"]`);
       // Not scrollIntoView: it would move the page as well.
       if (button) list.scrollTop += button.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 2;
       return true;
     },
     /** What the policy looks for, from the last scan; null when nobody knows. */
     setCovers(next) { covers = next; drawNotes(); },
-    /** After a run the second note is the one to read. */
-    setRan(next) { ran = next; drawNotes(); },
+    /** After a run the second note is the one to read, unless the run ended in another way. */
+    setRan(next, how = null) { ran = next; outcome = how; drawNotes(); },
+    /** How far Run all is, on its button: "5 of 27", or null. */
+    setProgress(text) { runAllText.textContent = text ?? "Run all"; },
   };
 }
