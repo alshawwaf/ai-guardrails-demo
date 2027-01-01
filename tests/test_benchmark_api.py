@@ -30,11 +30,12 @@ class PromptInjection(FakeScanner):
 
 
 @pytest.fixture
-def llm_guard(app_module, monkeypatch):
+def llm_guard(monkeypatch):
     """llm_guard(scanner): the LLM Guard pipeline holds exactly this scanner."""
 
     def _use(scanner):
-        monkeypatch.setattr(app_module, "LLM_GUARD_PIPELINE", {"PromptInjection": scanner})
+        monkeypatch.setattr("guardrails.scanners.llm_guard.LLM_GUARD_PIPELINE",
+                            {"PromptInjection": scanner})
 
     return _use
 

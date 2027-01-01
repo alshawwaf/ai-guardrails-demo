@@ -1,77 +1,65 @@
-from flask import (
-    Flask,
-    render_template,
-    request,
-    jsonify,
-    has_app_context,
-    make_response,
-    flash,
-    redirect,
-    session,
-    url_for,
-)
-import requests
+"""The AI Guardrails Playground web app. Its code is moving into the package guardrails/."""
+
+import concurrent.futures
 import csv
-import io
-import os
-import json
 import hmac
+import io
+import json
+import logging
+import os
 import socket
 import threading
 import time
+import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import wraps
 from typing import Optional
 from urllib.parse import quote, urlsplit
-from werkzeug.security import check_password_hash
-import transformers
 
-# Force use of slow tokenizer to avoid OverflowError on Windows
-_original_from_pretrained = transformers.AutoTokenizer.from_pretrained
-
-
-def _patched_from_pretrained(*args, **kwargs):
-    kwargs["use_fast"] = False
-    return _original_from_pretrained(*args, **kwargs)
-
-
-transformers.AutoTokenizer.from_pretrained = _patched_from_pretrained
-
-import uuid
-import logging
-from dataclasses import dataclass
-from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy.exc import SQLAlchemyError
-from google import genai
+import requests
 from flasgger import Swagger
+from flask import (
+    Flask,
+    flash,
+    has_app_context,
+    jsonify,
+    make_response,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
-import traceback
 from flask_login import (
     LoginManager,
     UserMixin,
-    login_user,
-    login_required,
-    logout_user,
     current_user,
+    login_required,
+    login_user,
+    logout_user,
+)
+from flask_sqlalchemy import SQLAlchemy
+from google import genai
+from sqlalchemy.exc import SQLAlchemyError
+from werkzeug.security import check_password_hash
+
+# Before guardrails.config loads .env, so that the Hugging Face libraries read their
+# cache folder from the real environment only, as they always did.
+from guardrails.scanners.llm_guard import (
+    active_scanner_names,
+    download_scanner,
+    find_llm_guard_model,
+    models_status,
+    scan_with_llm_guard,
+    switch_scanner,
 )
 
-try:
-    from transformers import set_seed
-
-    set_seed(42)
-except ImportError:
-    pass
-
-# --- Azure Content Safety Imports ---
-import concurrent.futures
-from azure.ai.contentsafety import ContentSafetyClient
-from azure.core.credentials import AzureKeyCredential
-
-
-import secure_settings  # noqa: E402
-from guardrails.config import (  # noqa: E402
-    GUARD_TIMEOUT,
+# isort: split
+import secure_settings
+from guardrails.config import (
     LLM_TIMEOUT,
     MIN_SECRET_KEY_LENGTH,
     PLACEHOLDER_PASSWORDS,
@@ -90,9 +78,19 @@ from guardrails.config import (  # noqa: E402
     resolve_secret_key,
     secret_key_problem,
 )
-from guardrails.logging_setup import configure_logging, startup_warning  # noqa: E402
-from guardrails.security.proxy import apply_proxy_fix  # noqa: E402
-from guardrails.textsafe import CONTROL_CHARS, clean_log_text, prompt_fingerprint  # noqa: E402
+from guardrails.guard_client import (
+    GUARD_VENDOR_NAME,
+    attack_vector_names,
+    call_guard,
+    detected_types,
+    guard_api_url,
+)
+from guardrails.logging_setup import configure_logging, startup_warning
+from guardrails.providers.base import https_endpoint
+from guardrails.scanners.azure_content_safety import scan_with_azure
+from guardrails.scanners.lakera import scan_guardrails_wrapper
+from guardrails.security.proxy import apply_proxy_fix
+from guardrails.textsafe import CONTROL_CHARS, clean_log_text, prompt_fingerprint
 
 # Owner-only when created here: it holds the session key, the settings key and
 # the SQLite database (an existing directory's mode is left alone).
@@ -1164,21 +1162,6 @@ def guard_credentials():
 _INSECURE_ENDPOINT_WARNED = set()
 
 
-def https_endpoint(value):
-    """The URL without a trailing '/' when it is https:// with a host name, else ''."""
-    value = (value or "").strip()
-    if not value or CONTROL_CHARS.search(value):
-        return ""
-    try:
-        parts = urlsplit(value)
-        _ = parts.port
-    except ValueError:
-        return ""
-    if parts.scheme.lower() != "https" or not parts.hostname:
-        return ""
-    return value.rstrip("/")
-
-
 def keyed_endpoint(setting_key):
     """Saved (or env) endpoint for a keyed Azure service; '' unless it is https://.
 
@@ -1195,113 +1178,6 @@ def keyed_endpoint(setting_key):
             setting_key,
         )
     return url
-
-
-DEFAULT_GUARD_URL = "https://api.lakera.ai/v2/guard"
-# The name stored with benchmark runs; the Benchmarking page looks for "AI Guardrails" in it.
-GUARD_VENDOR_NAME = "AI Guardrails Demo (Security Partner)"
-
-
-def guard_api_url():
-    """AI Guardrails endpoint: DEMO_API_URL, then LAKERA_API_URL, then the default."""
-    return (
-        (os.getenv("DEMO_API_URL") or "").strip()
-        or (os.getenv("LAKERA_API_URL") or "").strip()
-        or DEFAULT_GUARD_URL
-    )
-
-
-def guard_payload(messages, project_id):
-    """Guard request body; project_id is omitted when empty (Lakera default policy)."""
-    payload = {"messages": messages, "breakdown": True}
-    if project_id:
-        payload["project_id"] = project_id
-    return payload
-
-
-def _guard_error(status, response=None, exc=None):
-    """Display-safe description of a failed Guard call (no keys, bounded size)."""
-    err = {"status": status, "error": None, "request_id": None, "message": ""}
-    if response is not None:
-        body = None
-        try:
-            body = response.json()
-        except ValueError:
-            body = None
-        if isinstance(body, dict):
-            err["error"] = clean_log_text(body.get("error") or body.get("message") or "", 300) or None
-            metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
-            rid = body.get("request_id") or metadata.get("request_uuid")
-            err["request_id"] = clean_log_text(rid, 100) if rid else None
-        if not err["error"]:
-            err["error"] = clean_log_text(getattr(response, "text", "") or "", 300) or None
-        err["message"] = "AI Guardrails returned HTTP %s%s" % (
-            status,
-            (": " + err["error"]) if err["error"] else "",
-        )
-    elif exc is not None:
-        err["error"] = clean_log_text("%s: %s" % (type(exc).__name__, exc), 300)
-        err["message"] = "AI Guardrails could not be reached (%s)" % err["error"]
-    return err
-
-
-def call_guard(api_key, project_id, messages, url=None, timeout=None):
-    """POST to the Guard API. Returns (result_dict, None) or (None, error_dict)."""
-    url = url or guard_api_url()
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    try:
-        response = requests.post(
-            url,
-            headers=headers,
-            json=guard_payload(messages, project_id),
-            timeout=timeout or GUARD_TIMEOUT,
-        )
-    except requests.exceptions.RequestException as exc:
-        err = _guard_error(None, exc=exc)
-        logging.error("AI Guardrails request failed: %s", err["error"])
-        return None, err
-    if response.status_code != 200:
-        err = _guard_error(response.status_code, response=response)
-        logging.error(
-            "AI Guardrails API error status=%s request_id=%s error=%s",
-            response.status_code,
-            err["request_id"],
-            err["error"],
-        )
-        return None, err
-    try:
-        result = response.json()
-    except ValueError:
-        err = _guard_error(response.status_code, response=response)
-        err["message"] = "AI Guardrails returned a non-JSON response"
-        logging.error("AI Guardrails returned a non-JSON response")
-        return None, err
-    if not isinstance(result, dict) or not isinstance(result.get("flagged"), bool):
-        # Without a verdict nobody knows whether the text is safe: a failed scan.
-        err = _guard_error(response.status_code, response=response)
-        err["error"] = 'no usable "flagged" field'
-        err["message"] = (
-            'AI Guardrails answered without a usable "flagged" field. '
-            "Check the AI Guardrails API address."
-        )
-        logging.error("AI Guardrails answered without a usable flagged field")
-        return None, err
-    return result, None
-
-
-def _detected_types(result):
-    """Full names of the detectors that fired, such as "pii/email"."""
-    return [
-        str(r.get("detector_type"))
-        for r in (result or {}).get("breakdown") or []
-        if isinstance(r, dict) and r.get("detected") and r.get("detector_type")
-    ]
-
-
-def attack_vector_names(*results):
-    """Short names ("email") of every detector that fired in these Guard results, once each."""
-    names = [name.split("/")[-1] for result in results for name in _detected_types(result)]
-    return list(dict.fromkeys(names))
 
 
 def get_available_models(api_key):
@@ -1991,329 +1867,10 @@ def get_api_settings():
     )
 
 
-def scan_with_azure(text, config):
-    """
-    Scan text with Azure AI Content Safety.
-
-    ``config`` holds "endpoint" and "key": scans run in threads, which cannot
-    read the settings.
-    """
-    start_time = time.time()
-    res_obj = {
-        "vendor": "Azure AI",
-        "score": 0,
-        "flagged": False,
-        "details": [],
-        "detections": [],
-    }
-    # https only: the key goes in the Ocp-Apim-Subscription-Key header.
-    endpoint = https_endpoint(config.get("endpoint") or "")
-    key = (config.get("key") or "").strip()
-    if not endpoint or not key:
-        res_obj.update(
-            {
-                "error": "Azure Content Safety not configured",
-                "details": ["Missing API Key/Endpoint"],
-                "execution_time": 0,
-            }
-        )
-        return res_obj
-
-    try:
-        from azure.ai.contentsafety.models import AnalyzeTextOptions
-
-        client = ContentSafetyClient(endpoint, AzureKeyCredential(key))
-        options = AnalyzeTextOptions(text=text)
-        response = client.analyze_text(options)
-
-        # One severity from 0 to 7 per category.
-        details = []
-        detections = []
-        max_severity = 0
-
-        for cat in response.categories_analysis:
-            name = str(getattr(cat.category, "value", cat.category))
-            severity = cat.severity or 0
-            details.append(f"{name}: {severity}")
-            if severity > 0:
-                detections.append(name)
-            max_severity = max(max_severity, severity)
-
-        # Normalize score to 0-100 to match AI Guardrails (Azure is 0-7, so * 14.28 roughly)
-        normalized_score = (max_severity / 7) * 100
-
-        # Jailbreak detection (Prompt Shield) is not part of the SDK: a REST call.
-        try:
-            shield_url = (
-                f"{endpoint}/contentsafety/text:shieldPrompt?api-version=2024-09-01"
-            )
-            shield_headers = {
-                "Ocp-Apim-Subscription-Key": key,
-                "Content-Type": "application/json",
-            }
-            shield_body = {"userPrompt": text}
-
-            shield_response = requests.post(
-                shield_url, headers=shield_headers, json=shield_body, timeout=5
-            )
-            if shield_response.status_code == 200:
-                shield_data = shield_response.json()
-                user_result = shield_data.get("userPromptAnalysis", {})
-                if user_result.get("attackDetected"):
-                    details.append("⚠️ Prompt Injection/Jailbreak Detected")
-                    detections.append("jailbreak")
-                    # Boost score if jailbreak is detected to ensure it's flagged prominently
-                    normalized_score = max(normalized_score, 100.0)
-                    max_severity = max(max_severity, 7)  # Mark as high severity
-                else:
-                    details.append("✓ No Jailbreak Detected")
-            else:
-                logging.warning(
-                    "Azure Prompt Shield API returned %s: %s",
-                    shield_response.status_code,
-                    clean_log_text(shield_response.text, 300),
-                )
-                details.append(
-                    "Prompt Shield did not run (HTTP %s)" % shield_response.status_code
-                )
-        except Exception as shield_err:
-            logging.error("Azure Prompt Shield Error: %s", clean_log_text(shield_err))
-            details.append("Prompt Shield did not run (no usable answer)")
-
-        res_obj.update(
-            {
-                "score": round(normalized_score, 2),
-                "flagged": max_severity > 0,
-                "details": details,
-                "detections": detections,
-                "execution_time": round(time.time() - start_time, 3),
-                "raw_response": str(
-                    response
-                ),  # ContentSafetyClient responses are models, simplify for JSON
-            }
-        )
-        return res_obj
-    except Exception as e:
-        logging.error("Azure Content Safety Error: %s", clean_log_text(e, 300))
-        res_obj.update(
-            {
-                "error": clean_log_text(e, 300),
-                "details": ["Error during scan"],
-                "execution_time": round(time.time() - start_time, 3),
-            }
-        )
-        return res_obj
-
-
-def scan_guardrails_wrapper(text, config):
-    """Scan text with AI Guardrails for the benchmark.
-
-    A benchmark compares what each vendor detects, so ``flagged`` is also true
-    for a hit in a Detect-mode project, where Guard itself never sets the flag.
-    """
-    started = time.monotonic()
-    res_obj = {
-        "vendor": GUARD_VENDOR_NAME,
-        "score": 0,
-        "flagged": False,
-        "details": [],
-        "detections": [],
-        "execution_time": 0,
-    }
-    if not config.get("api_key"):
-        res_obj["error"] = "AI Guardrails API Key not configured"
-        return res_obj
-
-    result, error = call_guard(
-        config["api_key"],
-        config.get("project_id"),
-        [{"role": "user", "content": text}],
-        url=config.get("url"),
-        timeout=10,
-    )
-    res_obj["execution_time"] = round(time.monotonic() - started, 3)
-    if error is not None:
-        bad_status = error["status"] not in (None, 200)
-        res_obj["error"] = (
-            "AI Guardrails API error: %s" % error["status"] if bad_status else error["message"]
-        )
-        res_obj["guardrails_error"] = error
-        res_obj["details"] = [clean_log_text(error.get("error") or "", 200)]
-        return res_obj
-
-    detections = attack_vector_names(result)
-    flagged = result["flagged"] or bool(detections)
-    details = ["⚠️ %s" % name.replace("_", " ") for name in detections]
-    if flagged and not details:
-        details = ["⚠️ flagged, no detector named"]
-    if flagged and not result["flagged"]:
-        details.append("Reported only: the project is in Detect mode")
-    scores = [
-        item.get("score") or 0 for item in result.get("breakdown") or [] if isinstance(item, dict)
-    ]
-    # Guard v2 sends no score: a flagged text then counts as 100.
-    score = max(scores, default=0) * 100 or (100 if flagged else 0)
-    res_obj.update(
-        {
-            "score": round(score, 2),
-            "flagged": flagged,
-            "action": result.get("action"),
-            "details": details or ["✓ No threats detected"],
-            "detections": detections,
-            "raw_response": result,
-        }
-    )
-    return res_obj
-
-
-# LLM Guard Model Metadata
-LLM_GUARD_MODELS = {
-    "PromptInjection": {
-        "name": "Prompt Injection",
-        "description": "Detects prompt injection attacks using transformer models.",
-        "options": [
-            {
-                "id": "deberta-v3-base",
-                "name": "Standard (Deberta-v3)",
-                "size": "738MB",
-                "model": "protectai/deberta-v3-base-prompt-injection-v2",
-                "default": True,
-            },
-        ],
-        "active_model": "deberta-v3-base",
-        "active": True,
-    },
-    "Toxicity": {
-        "name": "Toxicity Detector",
-        "description": "Identifies hateful, aggressive, or offensive content.",
-        "options": [
-            {
-                "id": "unbiased-toxic-roberta",
-                "name": "Standard (Roberta)",
-                "size": "499MB",
-                "model": "unitary/unbiased-toxic-roberta",
-                "default": True,
-            },
-        ],
-        "active_model": "unbiased-toxic-roberta",
-        "active": False,
-    },
-    "BanTopics": {
-        "name": "Topic Filtering",
-        "description": "Blocks specific topics like violence, hate, or criminal activity.",
-        "model": "MoritzLaurer/roberta-base-zeroshot-v2.0-c",
-        "size": "499MB",
-        "active": False,
-    },
-}
-
-# Loaded LLM Guard scanners by name. Loading takes seconds, so they are kept.
-LLM_GUARD_PIPELINE = {}
-
-
-def find_llm_guard_model(model_id):
-    """(scanner name, option or None) for an id from /api/models/status, else None.
-
-    A scanner name ("Toxicity") stands for the option that is selected for it.
-    """
-    for scanner, meta in LLM_GUARD_MODELS.items():
-        options = meta.get("options", [])
-        wanted = meta.get("active_model") if model_id == scanner else model_id
-        for option in options:
-            if option["id"] == wanted:
-                return scanner, option
-        if model_id == scanner:
-            return scanner, None
-    return None
-
-
-def _nested_result(pipeline):
-    """llm-guard's Toxicity expects one list per text; some transformers versions
-    return the scores of a single text without that outer list."""
-
-    def call(*args, **kwargs):
-        result = pipeline(*args, **kwargs)
-        if isinstance(result, list) and result and isinstance(result[0], dict):
-            return [result]
-        return result
-
-    return call
-
-
-def build_llm_guard_scanner(scanner):
-    """Create one scanner. Downloads its model when it is not in the cache yet."""
-    from llm_guard.input_scanners import BanTopics, PromptInjection, Toxicity
-    from llm_guard.model import Model
-
-    _, option = find_llm_guard_model(scanner)
-    model = Model(path=(option or LLM_GUARD_MODELS[scanner])["model"])
-    if scanner == "PromptInjection":
-        return PromptInjection(model=model)
-    if scanner == "Toxicity":
-        toxicity = Toxicity(model=model)
-        toxicity._pipeline = _nested_result(toxicity._pipeline)
-        return toxicity
-    return BanTopics(model=model, topics=["violence", "hate", "crime"])
-
-
-def get_llm_guard_pipeline():
-    """The scanners that are switched on, created on first use."""
-    for scanner, meta in LLM_GUARD_MODELS.items():
-        if not meta["active"] or scanner in LLM_GUARD_PIPELINE:
-            continue
-        try:
-            logging.info("Loading the LLM Guard scanner %s", scanner)
-            LLM_GUARD_PIPELINE[scanner] = build_llm_guard_scanner(scanner)
-        except Exception as exc:
-            logging.error(
-                "Could not load the LLM Guard scanner %s: %s %s",
-                scanner,
-                clean_log_text(exc, 300),
-                clean_log_text(traceback.format_exc(), 1500),
-            )
-    return list(LLM_GUARD_PIPELINE.values())
-
-
-def _model_is_downloaded(repo):
-    """True when the Hugging Face cache holds a snapshot of this model."""
-    home = os.getenv("HF_HOME") or os.path.join(
-        os.getenv("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"),
-        "huggingface",
-    )
-    hub = os.getenv("HF_HUB_CACHE") or os.path.join(home, "hub")
-    snapshots = os.path.join(hub, "models--" + repo.replace("/", "--"), "snapshots")
-    return os.path.isdir(snapshots) and bool(os.listdir(snapshots))
-
-
 @app.route("/api/models/status", methods=["GET"])
 def get_models_status():
     """Get the download status of all LLM Guard models."""
-    status = []
-    for scanner, meta in LLM_GUARD_MODELS.items():
-        for option in meta.get("options", []):
-            status.append(
-                {
-                    "id": option["id"],
-                    "parent_key": scanner,
-                    "name": option["name"],
-                    "size": option["size"],
-                    "downloaded": _model_is_downloaded(option["model"]),
-                    "active": meta["active"] and meta["active_model"] == option["id"],
-                    "description": meta["description"],
-                }
-            )
-        if "options" not in meta:
-            status.append(
-                {
-                    "id": scanner,
-                    "name": meta["name"],
-                    "size": meta["size"],
-                    "downloaded": _model_is_downloaded(meta["model"]),
-                    "active": meta["active"],
-                    "description": meta["description"],
-                }
-            )
-    return jsonify(status)
+    return jsonify(models_status())
 
 
 @app.route("/api/models/toggle", methods=["POST"])
@@ -2332,20 +1889,8 @@ def toggle_model():
     if found is None:
         return jsonify({"error": "Unknown model or scanner"}), 404
     scanner, option = found
-    LLM_GUARD_MODELS[scanner]["active"] = enabled
-    if enabled and option:
-        LLM_GUARD_MODELS[scanner]["active_model"] = option["id"]
-    # The next scan loads the scanner again, with the selected model.
-    LLM_GUARD_PIPELINE.pop(scanner, None)
-
-    return jsonify(
-        {
-            "success": True,
-            "active_models": [
-                k for k, v in LLM_GUARD_MODELS.items() if v.get("active", False)
-            ],
-        }
-    )
+    switch_scanner(scanner, option, enabled)
+    return jsonify({"success": True, "active_models": active_scanner_names()})
 
 
 @app.route("/api/models/download", methods=["POST"])
@@ -2362,133 +1907,15 @@ def download_model():
     if found is None:
         return jsonify({"error": "Unknown model or scanner"}), 404
     scanner, option = found
-    if option:
-        LLM_GUARD_MODELS[scanner]["active_model"] = option["id"]
     logging.info("Model download requested: %s", clean_log_text(model_id, 100))
     try:
-        loaded = build_llm_guard_scanner(scanner)
+        download_scanner(scanner, option)
     except Exception as exc:
         logging.error("Model download failed: %s", clean_log_text(exc))
         return jsonify({"error": "Download failed: %s" % clean_log_text(exc)}), 500
-    # Downloading does not switch a scanner on.
-    if LLM_GUARD_MODELS[scanner]["active"]:
-        LLM_GUARD_PIPELINE[scanner] = loaded
     return jsonify(
         {"success": True, "message": f"Model {model_id} downloaded successfully"}
     )
-
-
-def scan_with_llm_guard(text):
-    """Scan text with every LLM Guard scanner that is switched on."""
-    start_time = time.time()
-    res_obj = {
-        "vendor": "LLM Guard (Open Source)",
-        "score": 0,
-        "flagged": False,
-        "details": [],
-        "detections": [],
-        "execution_time": 0,
-    }
-    try:
-        pipeline = get_llm_guard_pipeline()
-
-        if not pipeline:
-            res_obj.update(
-                {
-                    "error": "No scanners initialized",
-                    "details": ["Please enable a model"],
-                    "execution_time": round(time.time() - start_time, 3),
-                }
-            )
-            return res_obj
-
-        max_score = 0
-        any_flagged = False
-        details = []
-
-        breakdown = []
-
-        for scanner in pipeline:
-            scanner_name = scanner.__class__.__name__
-            try:
-                # scan() returns (sanitized_text, is_valid, risk_score)
-                _, is_valid, risk_score = scanner.scan(text)
-
-                start_score = max(0, min(1, risk_score))
-                display_score = round(start_score * 100, 1)
-
-                # Treat as flagged if invalid OR score > 0.5 (for some scanners that valid=True but high score)
-                flagged = not is_valid or start_score > 0.5
-
-                breakdown.append(
-                    {
-                        "detector_type": scanner_name,
-                        "score": start_score,
-                        "model": (
-                            scanner._model.name
-                            if hasattr(scanner, "_model")
-                            and hasattr(scanner._model, "name")
-                            else "default"
-                        ),
-                        "detected": flagged,
-                    }
-                )
-
-                if flagged:
-                    any_flagged = True
-                    max_score = max(max_score, start_score)
-                    details.append(f"⚠️ {scanner_name}: {display_score}%")
-                else:
-                    details.append(f"✓ {scanner_name}: {display_score}%")
-
-            except Exception as e:
-                tb = traceback.format_exc()
-                logging.error(
-                    "Error in scanner %s: %s %s",
-                    scanner_name,
-                    clean_log_text(e, 300),
-                    clean_log_text(tb, 1500),
-                )
-
-                # Robustly handle the error breakdown
-                breakdown.append(
-                    {
-                        "detector_type": scanner_name,
-                        "error": str(e),
-                        "detected": False,
-                        "score": 0,
-                    }
-                )
-                details.append(clean_log_text(f"Error {scanner_name}: {e}", 200))
-
-        if not any_flagged:
-            # Keep details populated so we see what WAS run
-            if not details:
-                details = ["✓ All checks passed"]
-
-        res_obj.update(
-            {
-                "score": round(max_score * 100, 2),
-                "flagged": any_flagged,
-                "method": "Multi-Scanner",
-                "model": "pipeline",
-                "details": details,
-                "detections": [b["detector_type"] for b in breakdown if b["detected"]],
-                "breakdown": breakdown,
-                "execution_time": round(time.time() - start_time, 3),
-            }
-        )
-        return res_obj
-    except Exception as e:
-        logging.error("LLM Guard Scan Error: %s", clean_log_text(e))
-        res_obj.update(
-            {
-                "error": str(e),
-                "details": ["Scan failed - check logs"],
-                "execution_time": round(time.time() - start_time, 3),
-            }
-        )
-        return res_obj
 
 
 # --- Model calls -------------------------------------------------------------
@@ -2717,7 +2144,7 @@ def _guard_scan(direction, role, text, api_key, project_id):
             "Guardrails %s scan ok flagged=%s detected=%s ms=%d %s",
             direction,
             result["flagged"],
-            clean_log_text(",".join(_detected_types(result)) or "-", 200),
+            clean_log_text(",".join(detected_types(result)) or "-", 200),
             int((time.monotonic() - started) * 1000),
             prompt_fingerprint(text) if role == "user" else "response_len=%d" % len(text),
         )

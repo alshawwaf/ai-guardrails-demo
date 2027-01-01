@@ -351,8 +351,9 @@ def fake_http(app_module, monkeypatch):
     monkeypatch.setattr("requests.get", fake.get)
     monkeypatch.setattr("requests.post", fake.post)
     monkeypatch.setattr("google.genai.Client", fake.gemini_client)
-    monkeypatch.setattr(app_module, "ContentSafetyClient", fake.content_safety_client)
-    monkeypatch.setattr(app_module, "AzureKeyCredential", lambda key: types.SimpleNamespace(key=key))
+    azure = "guardrails.scanners.azure_content_safety."
+    monkeypatch.setattr(azure + "ContentSafetyClient", fake.content_safety_client)
+    monkeypatch.setattr(azure + "AzureKeyCredential", lambda key: types.SimpleNamespace(key=key))
     monkeypatch.setattr("azure.ai.contentsafety.models.AnalyzeTextOptions",
                         lambda text: types.SimpleNamespace(text=text))
     monkeypatch.setitem(app_module.GEMINI_CACHE, "api_key", None)

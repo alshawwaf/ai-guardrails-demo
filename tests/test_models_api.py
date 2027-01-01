@@ -5,9 +5,11 @@ import os
 
 import pytest
 
+from guardrails.scanners import llm_guard
+
 
 @pytest.fixture
-def model_manager(app_module, monkeypatch, tmp_path):
+def model_manager(monkeypatch, tmp_path):
     """A fresh model registry, an empty cache folder, and scanners that only record."""
     built = []
 
@@ -22,8 +24,8 @@ def model_manager(app_module, monkeypatch, tmp_path):
     for name in ("PromptInjection", "Toxicity", "BanTopics"):
         monkeypatch.setattr("llm_guard.input_scanners." + name, scanner_class(name))
     monkeypatch.setattr("llm_guard.model.Model", lambda path: path)
-    monkeypatch.setattr(app_module, "LLM_GUARD_MODELS", copy.deepcopy(app_module.LLM_GUARD_MODELS))
-    monkeypatch.setattr(app_module, "LLM_GUARD_PIPELINE", {})
+    monkeypatch.setattr(llm_guard, "LLM_GUARD_MODELS", copy.deepcopy(llm_guard.LLM_GUARD_MODELS))
+    monkeypatch.setattr(llm_guard, "LLM_GUARD_PIPELINE", {})
     monkeypatch.delenv("HF_HUB_CACHE", raising=False)
     monkeypatch.setenv("HF_HOME", str(tmp_path))
     return built
@@ -74,28 +76,27 @@ def test_every_listed_model_can_be_downloaded(logged_in_client, model_manager):
 
 
 @pytest.mark.parametrize("model_id", ["unbiased-toxic-roberta", "BanTopics"])
-def test_a_download_does_not_switch_the_scanner_on(app_module, logged_in_client, model_manager,
-                                                   model_id):
+def test_a_download_does_not_switch_the_scanner_on(logged_in_client, model_manager, model_id):
     logged_in_client.post("/api/models/download", json={"id": model_id})
     assert status(logged_in_client)[model_id]["active"] is False
-    assert app_module.LLM_GUARD_PIPELINE == {}
+    assert llm_guard.LLM_GUARD_PIPELINE == {}
 
 
-def test_a_scanner_switched_on_is_used(app_module, logged_in_client, model_manager):
+def test_a_scanner_switched_on_is_used(logged_in_client, model_manager):
     logged_in_client.post("/api/models/toggle", json={"id": "deberta-v3-base", "enabled": False})
     logged_in_client.post("/api/models/toggle", json={"id": "BanTopics", "enabled": True})
-    scanner, = app_module.get_llm_guard_pipeline()
+    scanner, = llm_guard.get_llm_guard_pipeline()
     assert type(scanner).__name__ == "BanTopics"
     assert scanner.options["topics"] == ["violence", "hate", "crime"]
 
 
-def test_toxicity_scores_get_the_list_llm_guard_expects(app_module):
+def test_toxicity_scores_get_the_list_llm_guard_expects():
     scores = [{"label": "toxicity", "score": 0.1}]
-    assert app_module._nested_result(lambda: scores)() == [scores]
-    assert app_module._nested_result(lambda: [scores])() == [scores]
+    assert llm_guard._nested_result(lambda: scores)() == [scores]
+    assert llm_guard._nested_result(lambda: [scores])() == [scores]
 
 
-def test_failed_download_is_reported(app_module, logged_in_client, model_manager, monkeypatch):
+def test_failed_download_is_reported(logged_in_client, model_manager, monkeypatch):
     def broken(**_options):
         raise OSError("disk full")
 
