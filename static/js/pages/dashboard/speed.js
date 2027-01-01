@@ -20,7 +20,7 @@ export function createStepTimes() {
   let steps = null;
   const rows = () => STEPS.filter((step) => steps[step.id].runs);
   const cost = el("div", { class: "dash-cost" });
-  const note = el("p", { class: "muted small help" }, "Playground runs only. Steps that failed are left out.");
+  const note = el("p", { class: "muted small help" }, "Agent walk-throughs and Gateway Mode runs are not in it. Steps that failed are left out.");
   const legend = el("ul", { class: "dash-legend" });
 
   const chart = createChart({
@@ -73,7 +73,7 @@ export function createStepTimes() {
 
   return {
     element: el("section", { class: "card dash-speed" },
-      el("div", { class: "dash-card-head" }, el("h2", { class: "dash-title" }, "Time per step"), legend), cost, chart.element, nothing, note),
+      el("div", { class: "dash-card-head" }, el("h2", { class: "dash-title" }, "Time per step of Playground runs"), legend), cost, chart.element, nothing, note),
     resize: chart.resize,
     update({ latency }) {
       steps = latency.steps;
@@ -97,7 +97,7 @@ export function createStepTimes() {
 export function createModels() {
   const body = el("div", { class: "table-wrap" });
   return {
-    element: el("section", { class: "card card--flush dash-models" }, el("div", { class: "card__head" }, el("h2", { class: "dash-title" }, "Models")), body),
+    element: el("section", { class: "card card--flush dash-models" }, el("div", { class: "card__head" }, el("h2", { class: "dash-title" }, "Models in Playground runs")), body),
     update({ models }, period) {
       if (!models.length) {
         body.replaceChildren(emptyState("No model was asked", "Scans without a model and blocked prompts never reach one."));
