@@ -23,12 +23,11 @@ from guardrails.benchmark.entry import benchmark_log_entry, rows_of_run
 from guardrails.benchmark.export import job_as_csv
 from guardrails.benchmark.jobs import EXTENSION
 from guardrails.benchmark.payload import BadBenchmark, read_benchmark_payload
-from guardrails.benchmark.saved import list_saved_jobs, saved_job
+from guardrails.benchmark.saved import benchmark_numbers, list_saved_jobs, saved_job
 from guardrails.jobs import JobIsRunning
 from guardrails.library import conversation
 from guardrails.limits import COMPARISONS, EXPORTS, JOB_STARTS, limiter
 from guardrails.models import Log
-from guardrails.runs.analytics import benchmark_numbers
 from guardrails.runs.store import benchmark_runs, delete_benchmark_runs, store_run
 from guardrails.scanners.registry import VENDORS, describe_vendors
 from guardrails.scanners.result import THREAT_KINDS
@@ -437,6 +436,8 @@ def benchmark_stats():
       - Benchmark
     responses:
       200:
-        description: vendors has detected, failed and median_ms of each vendor
+        description: >
+          total_scans counts the runs and threats_found those in which a vendor detected something.
+          vendors has runs, detected, failed and median_ms of each vendor
     """
     return jsonify(benchmark_numbers())

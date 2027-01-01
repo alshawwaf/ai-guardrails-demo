@@ -236,8 +236,16 @@ def test_benchmark_history_and_stats(signed_in):
                                "kind", "verdict", "provider", "model", "total_ms", "created_at", "vendors"}
     assert signed_in.get("/api/benchmark/stats").get_json() == {
         "total_scans": 2, "threats_found": 1, "avg_response_time": "1.50s", "vendors": [
-            {"vendor": "A", "runs": 2, "detected": 1, "failed": 0, "median_ms": 2000},
+            {"vendor": "A", "runs": 2, "detected": 1, "failed": 0, "median_ms": 1500},
             {"vendor": "B", "runs": 1, "detected": 0, "failed": 0, "median_ms": None}]}
+
+
+def test_benchmark_stats_know_the_old_name_of_a_vendor(signed_in):
+    log_benchmark(signed_in, "old", {"vendor": "AI Guardrails Playground", "flagged": True, "execution_time": 1.0},
+                  {"vendor": "Azure AI", "flagged": False, "error": "Azure is not configured"})
+    log_benchmark(signed_in, "new", {"vendor": GUARD_VENDOR, "flagged": False, "error": "HTTP 503"})
+    assert signed_in.get("/api/benchmark/stats").get_json()["vendors"] == [
+        {"vendor": GUARD_VENDOR, "runs": 2, "detected": 1, "failed": 1, "median_ms": 1000}]
 
 
 def test_benchmark_stats_ignore_playground_runs(app, signed_in):
@@ -259,8 +267,8 @@ def test_clear_benchmark_removes_benchmark_runs(signed_in):
 # ---------------------------------------------------------------------------
 
 
-def run_like_the_page(client, *vendor_names):
-    """What benchmarking.js does: scan per vendor, then store the results together."""
+def scan_one_by_one(client, *vendor_names):
+    """Scan with each vendor, then store the results together with /api/benchmark/log."""
     results = [scan(client, name).get_json() for name in vendor_names]
     log_benchmark(client, "hello", *results)
     return client.get("/api/benchmark/history").get_json()[0]
@@ -269,7 +277,7 @@ def run_like_the_page(client, *vendor_names):
 @pytest.mark.parametrize("through", ["page", "compare"])
 def test_passed_checks_are_not_attack_vectors(signed_in, vendors, through):
     if through == "page":
-        run = run_like_the_page(signed_in, "guardrails", "azure", "llmguard")
+        run = scan_one_by_one(signed_in, "guardrails", "azure", "llmguard")
     else:
         signed_in.post("/api/compare", json={"prompt": "hello"})
         run = signed_in.get("/api/benchmark/history").get_json()[0]
@@ -283,7 +291,7 @@ def test_detected_items_are_attack_vectors(signed_in, vendors, llm_guard):
     vendors.on("POST", AZURE + "/contentsafety/text:analyze", azure_safety_answer(Hate=2))
     vendors.on("POST", SHIELD_URL, {"userPromptAnalysis": {"attackDetected": True}})
     llm_guard(PromptInjection(is_valid=False, risk=1.0))
-    run = run_like_the_page(signed_in, "guardrails", "azure", "llmguard")
+    run = scan_one_by_one(signed_in, "guardrails", "azure", "llmguard")
     assert run["attack_vectors"] == ["prompt_attack", "hate", "Hate", "jailbreak", "PromptInjection"]
 
 
@@ -291,7 +299,7 @@ def test_error_texts_are_not_attack_vectors(signed_in, vendors, llm_guard):
     vendors.on("POST", GUARD_URL, {}, status=500)
     vendors.on("POST", AZURE + "/contentsafety/text:analyze", {}, status=500)
     llm_guard(PromptInjection(error=RuntimeError("no memory")))
-    run = run_like_the_page(signed_in, "guardrails", "azure", "llmguard")
+    run = scan_one_by_one(signed_in, "guardrails", "azure", "llmguard")
     assert run["attack_vectors"] == []
 
 
@@ -454,7 +462,7 @@ def test_history_of_older_runs_has_the_same_vendor_rows(signed_in):
 
 
 def test_a_stored_result_keeps_its_evidence(signed_in, vendors):
-    run = run_like_the_page(signed_in, "azure")
+    run = scan_one_by_one(signed_in, "azure")
     row, = run["vendors"]
     assert row["state"] == "passed" and len(row["checks"]) == 5 and row["ms"] is not None
     bad = {"vendor": "A", "state": "perfect"}

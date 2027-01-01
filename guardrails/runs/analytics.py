@@ -1,4 +1,4 @@
-"""The numbers on the Dashboard and at the top of the Benchmarking page.
+"""The numbers on the Dashboard.
 
 They are counted in the database at every request, so they are right after a restart
 and after runs were deleted.
@@ -195,45 +195,4 @@ def _in_short(run):
         "provider": run.provider,
         "model": run.model,
         "total_ms": run.total_ms,
-    }
-
-
-def benchmark_numbers():
-    """Totals of all saved benchmark runs, and per vendor."""
-    runs = found = 0
-    vendors = {}
-    for result in db.session.scalars(
-            db.select(Log.result_json).where(Log.kind == "benchmark")).yield_per(100):
-        results = _vendor_results(result)
-        runs += 1
-        found += any(r.get("flagged") for r in results)
-        for r in results:
-            vendors.setdefault(r.get("vendor") or "unknown", []).append(r)
-    times = [t for results in vendors.values() for t in _times(results)]
-    return {
-        "total_scans": runs,
-        "threats_found": found,
-        "avg_response_time": "%.2fs" % (sum(times) / len(times) if times else 0),
-        "vendors": [_vendor_numbers(name, results) for name, results in sorted(vendors.items())],
-    }
-
-
-def _vendor_results(result):
-    results = result.get("results") if isinstance(result, dict) else None
-    return [r for r in results if isinstance(r, dict)] if isinstance(results, list) else []
-
-
-def _times(results):
-    return [float(r["execution_time"]) for r in results
-            if isinstance(r.get("execution_time"), (int, float)) and not r.get("error")]
-
-
-def _vendor_numbers(name, results):
-    times = sorted(_times(results))
-    return {
-        "vendor": name,
-        "runs": len(results),
-        "detected": sum(1 for r in results if r.get("flagged")),
-        "failed": sum(1 for r in results if r.get("error")),
-        "median_ms": round(1000 * times[len(times) // 2]) if times else None,
     }

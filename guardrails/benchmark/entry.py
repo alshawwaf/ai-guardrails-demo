@@ -86,7 +86,11 @@ def is_incomplete(row):
 
 def rows_of_run(log):
     """The vendor rows of a stored benchmark run, in the order of the vendors."""
-    results = (log.result_json or {}).get("results")
+    return rows_of_result(log.result_json)
+
+
+def rows_of_result(result):
+    results = (result or {}).get("results")
     results = [r for r in results if isinstance(r, dict)] if isinstance(results, list) else []
     order = list(VENDORS)
     rows = [vendor_row(result) for result in results]

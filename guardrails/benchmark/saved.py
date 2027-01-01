@@ -1,6 +1,8 @@
-"""Benchmark jobs, read back from their saved runs: one of them, or a list of all."""
+"""Benchmark jobs, read back from their saved runs: one, a list of all, or the totals."""
 
-from guardrails.benchmark.entry import is_incomplete, rows_of_run
+from statistics import mean, median
+
+from guardrails.benchmark.entry import is_incomplete, rows_of_result, rows_of_run
 from guardrails.benchmark.jobs import item_as_json, job_as_json
 from guardrails.extensions import db
 from guardrails.models import Log
@@ -70,3 +72,41 @@ def _entry_of(job_id, row_ids):
             "incomplete": vendors_with(is_incomplete),
             "something_else": vendors_with(lambda row: row["something_else"]),
             "first": {name: items[0][name] for name in ("id", "title", "prompt", "expect")}}
+
+
+def benchmark_numbers():
+    """Totals of all saved benchmark runs, and per vendor. Runs of older versions named the
+    vendors differently, so they are counted by id where there is one."""
+    runs = found = 0
+    vendors = {}
+    for result in db.session.scalars(
+            db.select(Log.result_json).where(Log.kind == "benchmark")).yield_per(100):
+        # Older versions stored a vendor without a key like a result.
+        rows = [row for row in rows_of_result(result) if row["state"] != "not_set_up"]
+        runs += 1
+        found += any(row["state"] == "detected" for row in rows)
+        for row in rows:
+            vendor = VENDORS.get(row["vendor_id"])
+            vendors.setdefault(vendor.NAME if vendor else row["vendor"], []).append(row)
+    times = [ms for rows in vendors.values() for ms in _times(rows)]
+    return {
+        "total_scans": runs,
+        "threats_found": found,
+        "avg_response_time": "%.2fs" % (mean(times) / 1000 if times else 0),
+        "vendors": [_numbers_of(name, rows) for name, rows in sorted(vendors.items())],
+    }
+
+
+def _times(rows):
+    return [row["ms"] for row in rows if row["state"] != "failed" and row["ms"] is not None]
+
+
+def _numbers_of(name, rows):
+    times = _times(rows)
+    return {
+        "vendor": name,
+        "runs": len(rows),
+        "detected": sum(row["state"] == "detected" for row in rows),
+        "failed": sum(row["state"] == "failed" for row in rows),
+        "median_ms": round(median(times)) if times else None,
+    }
