@@ -66,6 +66,7 @@ def test_a_failed_guard_test_names_the_repair(signed_in, demo_servers, monkeypat
     assert result["ok"] is False and text in result["message"]
     data, checks = readiness(signed_in)
     assert checks["guard"]["state"] == "failed" and checks["guard"]["action"]["text"] == action
+    assert checks["guard"]["code"] == result["code"]  # the page gives the same advice after a reload
     assert data["can_scan"] is False
 
 

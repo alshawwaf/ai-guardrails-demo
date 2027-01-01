@@ -155,7 +155,7 @@ def test_sign_in_and_out(open_page, app):
     page.keyboard.press("Enter")
     page.wait_for_selector("[role=alert]")
     assert page.input_value("#email") == app.email
-    page.wait_for_function("document.activeElement.id === 'password'")  # the browser sets it after loading
+    page.wait_for_selector("#password:focus")  # the browser sets it after loading
     page.keyboard.type(app.password)
     page.keyboard.press("Enter")
     page.wait_for_url("**/playground")

@@ -1,8 +1,23 @@
 @layer pages {
-  /* What a demo needs: two facts side by side */
-  .needs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: var(--sp-4) var(--sp-5); }
+  /* What a demo needs: one sentence, then the facts side by side */
+  .needs { container-type: inline-size; }
+  .needs__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+  .needs__said { display: grid; flex: 1 1 20rem; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--sp-3); }
+  .needs__said > .icon { grid-row: 1 / 3; color: var(--tone); }
+  .needs__lead { margin-top: var(--sp-1); color: var(--text-muted); font-size: var(--fs-sm); }
+  .needs__said > .needs__lead { grid-column: 2; }
+  .needs__action { display: flex; gap: var(--sp-3); }
+  .needs__action:not(:has(> :not([hidden]))) { display: none; }
+  .needs__list { display: grid; gap: var(--sp-4); margin-top: var(--sp-5); padding-top: var(--sp-5); border-top: 1px solid var(--border); }
   .needs__title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); font-weight: 600; }
-  .needs__text { margin-top: var(--sp-1); color: var(--text-muted); font-size: var(--fs-sm); }
+  .needs__text { margin-top: var(--sp-1); color: var(--text-muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  .needs__links { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); margin-top: var(--sp-2); font-size: var(--fs-sm); font-weight: 600; }
+  @container (min-width: 48rem) {
+    .needs__list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
+    .needs__item { padding-inline: var(--sp-5); border-left: 1px solid var(--border); }
+    .needs__item:first-child { padding-left: 0; border: 0; }
+    .needs__item:last-child { padding-right: 0; }
+  }
 
   /* The list of services */
   .settings-tabs__group { padding: var(--sp-3) calc(var(--sp-3) + 3px) 0; color: var(--text-muted); font-size: var(--fs-xs); font-weight: 600; }
@@ -10,7 +25,9 @@
   .settings-tabs .tab { min-height: var(--control-h); }
   .settings-tabs__name { flex: 1; }
   .settings-tabs__state:empty { display: none; }
-  .settings-tabs__state[data-state="set"] { color: var(--ok); }
+  .settings-tabs__state { color: var(--text-muted); }
+  .settings-tabs__state[data-state="ready"] { color: var(--ok); }
+  .settings-tabs__state[data-state="failed"] { color: var(--bad); }
   .settings-tabs__state[data-state="partial"] { color: var(--warn); }
   .tab.is-edited .settings-tabs__name::after { content: " (edited)"; color: var(--text-muted); font-weight: 400; }
 
@@ -18,8 +35,17 @@
   .sp-pane .card__head { align-items: start; margin: 0; }
   .sp-pane .field { max-width: 40rem; }
   .settings-number { max-width: 10rem; }
-  .settings-check { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
-  .settings-check:empty { display: none; }
+  .sp-body { display: grid; gap: var(--sp-5); }
+  .settings-check { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); min-width: 0; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--radius-2); }
+  .settings-check:empty,
+  .settings-check[hidden] { display: none; }
+  .settings-check__title { font-size: var(--fs-md); }
+  .settings-check__answer { display: flex; flex-direction: column; gap: var(--sp-3); align-self: stretch; }
+  .settings-check__answer:empty { display: none; }
+  .settings-check__stamp { color: var(--text-muted); font-size: var(--fs-xs); }
+  .settings-check__tags { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+  .settings-check__detail summary { width: fit-content; cursor: pointer; }
+  .settings-check__detail code { display: block; margin-top: var(--sp-1); font-size: var(--fs-xs); }
   .settings-save {
     display: flex;
     flex-wrap: wrap;
@@ -28,6 +54,11 @@
     margin-top: var(--sp-5);
     padding-top: var(--sp-5);
     border-top: 1px solid var(--border);
+  }
+
+  .settings-form > .card { container: settings-pane / inline-size; }
+  @container settings-pane (min-width: 52rem) {
+    .sp-body { grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem); gap: var(--sp-6); align-items: start; }
   }
 
   /* The list becomes a scrolling row above the form */

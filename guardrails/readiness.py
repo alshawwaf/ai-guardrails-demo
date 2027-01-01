@@ -40,7 +40,8 @@ _SERVICE_OF_PROVIDER = {provider: service for service, provider in MODEL_SERVICE
 
 def _check(check_id, name, state, message, action=None, required=True, contact=None, **more):
     return {"id": check_id, "name": name, "state": state, "message": message, "action": action,
-            "required": required, "tested_at": iso_time(contact.at) if contact else None, **more}
+            "required": required, "tested_at": iso_time(contact.at) if contact else None,
+            "code": contact.code if contact else None, **more}
 
 
 def _open_settings(text, service):

@@ -56,6 +56,33 @@ def _refused_settings(page, app):
     page.wait_for_selector("text=Nothing was saved.")
 
 
+def _test_connections(page, app):
+    page.click("text=/^Test both/")
+    page.wait_for_selector("text=/^Ready/")
+
+
+def _detect_mode(page, app):
+    page.fill("#project_id", "project-detect")
+    page.click("#pane-guardrails >> text=Save and test")
+    page.wait_for_selector("text=Works, but blocks nothing")
+
+
+def _wrong_project(page, app):
+    page.fill("#project_id", "project-unknown")
+    page.click("#pane-guardrails >> text=Save and test")
+    page.wait_for_selector("#pane-guardrails [role=alert]")
+
+
+def _delete_project(page, app):
+    page.context.request.post(app.url + "/settings", form={"project_id": ""})
+
+
+def _choose_default_model(page, app):
+    page.select_option("#default_llm_provider", "openai")
+    page.wait_for_load_state("networkidle")
+    page.click("#default_llm_model")
+
+
 def _open_call(page, app):
     page.click(".opblock-post .opblock-summary-control")
     page.wait_for_selector(".opblock-body")
@@ -100,6 +127,10 @@ VIEWS = {
     "settings": ("/settings", True, None, None),
     "settings-keys": ("/settings", True, _fill_settings, _delete_keys),
     "settings-refused": ("/settings", True, _refused_settings, None),
+    "settings-tested": ("/settings", True, _test_connections, None),
+    "settings-detect": ("/settings", True, _detect_mode, _delete_project),
+    "settings-failed": ("/settings", True, _wrong_project, _delete_project),
+    "settings-default-model": ("/settings#default-model", True, _choose_default_model, None),
     "apidocs": ("/apidocs/", True, None, None),
     "apidocs-call": ("/apidocs/", True, _open_call, None),
     "playground": ("/", True, None, None),
@@ -113,7 +144,8 @@ VIEWS = {
     "logs-quick-view": ("/logs", True, _open_quick_view, None),
     "logs-delete": ("/logs?verdict=blocked&range=24h", True, _ask_before_deleting, None),
 }
-NEED_RUNS = {"dashboard-demo", "dashboard-start", "logs-filtered", "logs-quick-view", "logs-delete"}
+NEED_RUNS = {"settings-tested", "settings-detect", "settings-failed", "settings-default-model",
+             "dashboard-demo", "dashboard-start", "logs-filtered", "logs-quick-view", "logs-delete"}
 
 
 def parse_size(text):

@@ -43,6 +43,7 @@
     "partial"  there is a key, but an address or a name is missing
     "address"  Ollama: an address, no key
     "none"     nothing entered
+    "choice"   not a service: the default model
     ""         not known: after a refused save the fields hold values that were not saved -#}
 
 {% macro key_state(is_set) -%}{{ "set" if is_set else "none" }}{%- endmacro %}
@@ -57,6 +58,8 @@
      "state": key_state(secrets.api_key.configured)},
   ]),
   ("Models", [
+    {"id": "default-model", "name": "Default model", "about": "Answers when a run names no other model. A browser can keep its own choice on the Playground.",
+     "state": "choice"},
     {"id": "openai", "name": "OpenAI", "about": "GPT models in the OpenAI cloud.",
      "state": key_state(secrets.openai_api_key.configured)},
     {"id": "azure-openai", "name": "Azure OpenAI", "about": "A GPT deployment in your Azure subscription.",
@@ -97,22 +100,34 @@
   {% endif %}
 
   {#- What a first demo needs. Only says what is entered, not that it works. -#}
-  {% set models = groups[1][1] %}
-  {% set ollama = models[-1].state %}
-  {% set ready_models = models|selectattr("state", "equalto", "set")|map(attribute="name")|list %}
-  <section class="card card--tight needs" id="readiness" aria-label="What a demo needs">
-    <div class="needs__item" data-need="guard">
-      <p class="needs__title">1. A key for AI Guardrails {{ state_pill(groups[0][1][0].state) }}</p>
-      <p class="needs__text">{{ "The first scan shows whether it works." if secrets.api_key.configured else "Without it, nothing is scanned." }}</p>
+  {% set ollama = groups[1][1][-1].state %}
+  {% set ready_models = groups[1][1]|selectattr("state", "equalto", "set")|map(attribute="name")|list %}
+  <section class="card needs" id="readiness" aria-labelledby="needs-title">
+    <div class="needs__head">
+      <div>
+        <h2 class="needs__headline" id="needs-title">What a demo needs</h2>
+        <p class="needs__lead">A key that works, a policy that blocks, and a model that answers.</p>
+      </div>
+      <div class="needs__action"></div>
     </div>
-    <div class="needs__item" data-need="model">
-      <p class="needs__title">2. A model that answers {{ state_pill("set") if ready_models else state_pill(ollama, "Ollama only" if ollama == "address") }}</p>
-      <p class="needs__text">
-        {%- if ready_models %}{{ ready_models|join(", ") }}.
-        {%- else %}Enter a key for one model service, or use Ollama. Ollama must be running and have a model.
-        {%- endif -%}
-      </p>
-    </div>
+    <ul class="needs__list">
+      <li class="needs__item" data-need="guard">
+        <p class="needs__title">AI Guardrails {{ state_pill(groups[0][1][0].state) }}</p>
+        <p class="needs__text">{{ "The first scan shows whether it works." if secrets.api_key.configured else "Without a key, nothing is scanned." }}</p>
+      </li>
+      <li class="needs__item" data-need="project_mode">
+        <p class="needs__title">Policy</p>
+        <p class="needs__text">Known after the first scan.</p>
+      </li>
+      <li class="needs__item" data-need="model">
+        <p class="needs__title">Model {{ state_pill("set") if ready_models else state_pill(ollama, "Ollama only" if ollama == "address") }}</p>
+        <p class="needs__text">
+          {%- if ready_models %}{{ ready_models|join(", ") }}.
+          {%- else %}Enter a key for one model service, or use Ollama. Ollama must be running and have a model.
+          {%- endif -%}
+        </p>
+      </li>
+    </ul>
   </section>
 
   <form class="split settings-form" method="POST" action="{{ url_for('settings.form') }}" autocomplete="off"{% if errors %} data-refused{% endif %}>
@@ -123,7 +138,7 @@
       <button class="tab sp-item" type="button" role="tab" id="tab-{{ service.id }}" aria-controls="pane-{{ service.id }}"
               aria-selected="{{ 'true' if service.id == 'guardrails' else 'false' }}" data-pane="{{ service.id }}">
         <span class="settings-tabs__name">{{ service.name }}</span>
-        <span class="settings-tabs__state" data-state="{{ service.state }}">
+        <span class="settings-tabs__state" data-state="{{ service.state }}" data-entered="{{ service.state }}">
           {%- if service.state == "set" %}{{ icon("check") }}<span class="sr-only">Key set</span>
           {%- elif service.state == "partial" %}{{ icon("alert") }}<span class="sr-only">Incomplete</span>
           {%- endif -%}
@@ -145,9 +160,31 @@
           </div>
           {{ state_pill(service.state) }}
         </div>
+        <div class="sp-body">
+        <div class="stack stack--loose">
         {% if id == "guardrails" %}
           {{ secret_input("api_key") }}
           {{ text_input("project_id", "Project ID", help="Optional. Without it, the default policy of your account applies.") }}
+        {% elif id == "default-model" %}
+          {#- A provider that does not exist, for example from the environment, stays in the list. Without
+              it the browser would choose the first one, and the next save would store that. -#}
+          {% set saved = values.default_llm_provider %}
+          <div class="field">
+            <label class="field__label" for="default_llm_provider">Provider</label>
+            <select class="select" id="default_llm_provider" name="default_llm_provider">
+              {% for choice in provider_choices %}
+              {% set chosen = choice.id == saved|lower %}
+              <option value="{{ saved if chosen else choice.id }}" data-service="{{ choice.service }}" data-model="{{ choice.model }}"{% if chosen %} selected{% endif %}>
+                {{- (services|selectattr("id", "equalto", choice.service)|first).name -}}
+              </option>
+              {% endfor %}
+              {% if saved|lower not in provider_choices|map(attribute="id")|list %}
+              <option value="{{ saved }}" selected>{{ saved }} (not known)</option>
+              {% endif %}
+            </select>
+          </div>
+          {{ text_input("default_llm_model", "Model", help="Leave empty to use the model this app chooses for the provider.") }}
+          <p class="small muted" id="default-model-note" hidden></p>
         {% elif id == "openai" %}
           {{ secret_input("openai_api_key", empty_placeholder="sk-...") }}
         {% elif id == "azure-openai" %}
@@ -169,8 +206,10 @@
           {{ secret_input("azure_cs_key") }}
           {{ text_input("azure_cs_endpoint", "Endpoint URL", "https://...", "Must start with https://, because the key is sent to this address.") }}
         {% endif %}
-        {#- For the Test button of this service and its answer. Takes no space while it is empty. -#}
+        </div>
+        {#- settings.js puts the test of this service and its answer here. Takes no space while it is empty. -#}
         <div class="settings-check" data-check="{{ id }}"></div>
+        </div>
       </section>
       {% endfor %}{% endfor %}
       <div class="settings-save">
@@ -181,8 +220,8 @@
   </form>
 
   <p class="help">
-    Choose the default model on the <a href="{{ url_for('pages.playground') }}">Playground</a>.
-    Download the LLM Guard models on the <a href="{{ url_for('pages.benchmarking') }}">Benchmark</a> page.
+    LLM Guard, the other product to compare with, runs on this server and needs no key.
+    Choose its scanners and download its models on the <a href="{{ url_for('pages.benchmarking') }}">Benchmark</a> page.
   </p>
 </div>
 {% endblock %}

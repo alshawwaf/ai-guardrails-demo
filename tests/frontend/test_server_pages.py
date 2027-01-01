@@ -122,5 +122,38 @@ def test_a_refused_save_claims_no_state_it_does_not_know(app_module, logged_in_c
 def test_every_service_has_a_place_for_its_test_button(settings_page):
     html = settings_page()
     panes = re.findall(r'id="pane-([\w-]+)"', html)
-    assert len(panes) == 7
+    assert len(panes) == 8  # seven services and the default model
     assert re.findall(r'class="settings-check" data-check="([\w-]+)"', html) == panes
+
+
+def submitted(html):
+    """The fields a browser sends when nobody changes anything."""
+    form = html.split('class="split settings-form"', 1)[1].split("</form>", 1)[0]
+    fields = {}
+    for tag in re.findall(r"<input[^>]*>", form):
+        attributes = dict(re.findall(r'([\w-]+)="([^"]*)"', tag))
+        if attributes["type"] != "checkbox":
+            fields[attributes["name"]] = attributes.get("value", "")
+    for name, options in re.findall(r'<select[^>]* name="(\w+)"[^>]*>(.*?)</select>', form, re.S):
+        chosen = re.findall(r'<option value="([^"]*)"[^>]* selected>', options)
+        assert len(chosen) == 1, name
+        fields[name] = chosen[0]
+    return fields
+
+
+@pytest.mark.parametrize("provider", ["", "openai", "OpenAI", "no-such-provider"])
+def test_saving_the_page_as_it_is_stores_nothing(app_module, logged_in_client, settings_page, monkeypatch, provider):
+    """Otherwise the shown values would win over the environment from then on."""
+    monkeypatch.setenv("DEFAULT_LLM_PROVIDER", provider)
+    monkeypatch.setenv("OLLAMA_API_URL", "http://10.0.0.8:11434")
+    monkeypatch.setenv("OLLAMA_TIMEOUT", "45")
+    fields = submitted(settings_page())
+    assert {"api_key", "ollama_api_url", "default_llm_provider", "default_llm_model"} <= set(fields)
+    assert fields["default_llm_provider"] == (provider or "ollama")
+    assert logged_in_client.post("/settings", data=fields).status_code == 302
+    with app_module.app.app_context():
+        assert app_module.Settings.query.count() == 0
+
+
+def test_the_benchmark_page_is_named_for_llm_guard(settings_page):
+    assert re.search(r'LLM Guard.*href="/benchmarking"', settings_page(), re.S)
