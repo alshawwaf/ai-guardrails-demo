@@ -117,6 +117,8 @@ export function isNotCovered(scenario, covers) {
 
 /** "It failed (ConnectionError: long text)." as {reason, detail}: the detail is for an administrator. */
 export function splitDetail(message) {
+  const [, name, error, kind] = /^Error calling ([^:]+): (\w*(Timeout|ConnectionError)\b.*)$/s.exec(message) ?? [];
+  if (kind) return { reason: `${name} ${kind === "Timeout" ? "did not answer in time" : "could not be reached"}.`, detail: error };
   const [, reason, detail] = /^(.*?)\s*\((\w*(?:Error|Timeout|Exception)\b.*)\)\.?\s*$/s.exec(message) ?? [];
   return detail ? { reason: `${reason.replace(/\.$/, "")}.`, detail } : { reason: message, detail: null };
 }

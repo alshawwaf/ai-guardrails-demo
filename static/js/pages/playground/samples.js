@@ -63,7 +63,7 @@ export function createSamples({ secrets, onChosen, onBusy, onList, onOpen }) {
       scenario && callout("info", "There is no key for AI Guardrails yet, so nothing can be scanned",
         el("p", {}, "Look at a sample to see what a run shows. ", el("a", { href: "/settings#guardrails" }, "Add a key"), " to scan for real.")),
       own.length > 0 && [el("h3", {}, "For this scenario"), el("div", { class: "samples" }, own.map(card))],
-      el("h3", {}, own.length ? "Other samples" : "Or look at a sample first, without a key"),
+      el("h3", {}, own.length ? "Other samples" : scenario ? "Samples" : "Or look at a sample first, without a key"),
       el("div", { class: "samples" }, others.map(card)));
   };
 
