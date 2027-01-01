@@ -39,7 +39,6 @@ export function comparisonPlan(setup) {
   }));
 }
 
-
 /**
  * @param {{unprotected: {trace: object}, protected: {trace: object}}} result the answer of /api/analyze/compare
  * @param {{animate?: boolean, secrets?: string[], onShown?: (difference: HTMLElement) => void}} [options]

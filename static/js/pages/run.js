@@ -19,7 +19,6 @@ import { createSummary } from "./run/summary.js";
 
 const BOTH = "#both"; // the address of a comparison: both of its runs on one page
 
-
 // The made-up codes of the system prompts, so that one that leaked can be named.
 const loadSecrets = async () => (await api.get("/api/scenarios")).system_prompts.map((preset) => preset.secret).filter(Boolean);
 

@@ -13,7 +13,6 @@ const MAX_VISIBLE = 4;
 
 let region = null;
 
-
 /**
  * @param {string} message
  * @param {"info"|"success"|"warning"|"error"} [kind]

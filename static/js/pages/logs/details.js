@@ -59,7 +59,6 @@ const NOTHING = {
   scan_only: "No model was asked. This run only scanned the text.",
 };
 
-
 /**
  * What the user received.
  * @returns {{segments?: {text: string, masked: boolean}[], note?: string}} the text, a sentence, or both

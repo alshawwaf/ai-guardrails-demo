@@ -16,7 +16,6 @@ const RESULTS = Object.freeze({
   failed: { label: "Failed", tone: "warn", icon: "error", failed: true },
 });
 
-
 /** The results a library run is counted and filtered by, in the order of the table. */
 export const RESULT_IDS = Object.freeze(Object.keys(RESULTS));
 export const resultInfo = (id) => (Object.hasOwn(RESULTS, String(id)) ? RESULTS[id] : UNKNOWN_LOOK);

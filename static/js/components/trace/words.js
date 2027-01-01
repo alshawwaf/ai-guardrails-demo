@@ -1,7 +1,6 @@
 // What a trace says in words. Everything here reads the values the server sent and decides
 // nothing: the verdict, the reasons and the outcome are in the trace.
 
-
 const FINDS = Object.freeze({
   prompt_attack: "a prompt attack",
   jailbreak: "a jailbreak",

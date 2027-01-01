@@ -59,7 +59,6 @@ test("an address that is not AI Guardrails is not a service that needs a minute"
   assert.match(afterScanError({ status: 503 }).text, /Wait a minute/);
 });
 
-
 test("nothing in an outcome says attack, because a find can be a card number", () => {
   assert.doesNotMatch(outcomeInfo({ outcome: "not_blocked" }).text, /attack/);
   assert.doesNotMatch(nothingWords("blocked_inbound"), /prompt was/); // it can be a document

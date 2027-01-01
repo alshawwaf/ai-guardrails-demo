@@ -13,7 +13,6 @@
   .trace__line { display: block; text-wrap: pretty; }
   .outcome { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); color: var(--text-muted); font-size: var(--fs-sm); }
 
-
   .only-print { display: none; }
   @media print {
     .only-print { display: block; }
