@@ -93,7 +93,15 @@
 
     h1, h2, h3, h4, .scan__head, .text-box__label, .step__title { break-after: avoid; }
     .verdict, .gp, .outcome, .difference, .run__facts, .callout, .step__scan, tr, li.tool-def { break-inside: avoid; }
-    .step, .scan { break-inside: avoid; animation: none; } /* a step stays whole: a break inside a hidden part separates it from its label */
+    .scan { break-inside: avoid; }
+    /* A long step may go on at the next page, or a third of a page stays empty. Chromium moves a grid
+       as a whole, so a step is a block here. A hidden part stays together with its label. */
+    .step { display: block; padding-left: calc(var(--chip) + var(--sp-4)); animation: none; }
+    .step .step__chip { position: absolute; top: 0; left: 0; }
+    .step__body { display: block; }
+    .step .step__scan { margin-top: var(--sp-2); padding-left: 0; border-left: 0; }
+    .hidden-part { break-inside: avoid; }
+    .doc__bar { break-after: avoid; }
     .step .step__chip { background: none; box-shadow: none; color: var(--tone); }
     .step[data-state="stopped"] .step__chip { border: 4px double var(--tone); }
     p, .text-box__text, .doc__body { orphans: 3; widows: 3; }
