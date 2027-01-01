@@ -6,8 +6,9 @@ The code is in the package guardrails/. Nothing there may import this module.
 import os
 
 from guardrails.config import debug_enabled
-from guardrails.extensions import db, limiter  # noqa: F401
+from guardrails.extensions import db  # noqa: F401
 from guardrails.factory import create_app
+from guardrails.limits import limiter  # noqa: F401
 
 # Names that tests read from here. Patch a name in the module that uses it instead.
 from guardrails.models import Log, Settings  # noqa: F401

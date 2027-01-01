@@ -104,8 +104,8 @@ def test_json_export(app, signed_in):
     response = signed_in.get("/api/logs/export/json")
     assert response.status_code == 200 and response.mimetype == "application/json"
     disposition = response.headers["Content-Disposition"]
-    assert disposition.startswith("attachment; filename=guardrails_logs_")
-    assert disposition.endswith(".json")
+    assert disposition.startswith('attachment; filename="guardrails_logs_')
+    assert disposition.endswith('.json"')
     rows = response.get_json()
     assert [row["prompt"] for row in rows] == ["new", "old"]
     assert set(rows[0]) == {"id", "timestamp", "prompt", "attack_vectors", "result", "request", "error",

@@ -3,7 +3,7 @@
 from flask import Blueprint, jsonify
 
 from guardrails.api.helpers import ApiError, json_body
-from guardrails.extensions import limiter
+from guardrails.limits import CONNECTION_TESTS, limiter
 from guardrails.readiness import SERVICES, check_readiness, try_service
 
 bp = Blueprint("api_readiness", __name__)
@@ -27,7 +27,7 @@ def get_readiness():
 
 
 @bp.route("/api/settings/test", methods=["POST"])
-@limiter.limit("30 per minute")
+@limiter.limit(CONNECTION_TESTS)
 def run_service_test():
     """
     Test one connection with the saved settings.

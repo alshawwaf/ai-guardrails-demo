@@ -268,7 +268,7 @@ def test_login_is_rate_limited(client, admin_credentials):
 
 
 def test_logout_ends_session(logged_in_client):
-    assert logged_in_client.get("/logout").status_code == 302
+    assert logged_in_client.post("/logout").status_code == 302
     _assert_not_signed_in(logged_in_client)
 
 
@@ -1103,17 +1103,15 @@ def test_logout_closes_gateway_session_and_forgets_gw_sid(logged_in_client, gate
     assert ctx.store.count() == 1
     stolen_cookie = logged_in_client.get_cookie("session").value
 
-    assert logged_in_client.get("/logout").status_code == 302
+    assert logged_in_client.post("/logout").status_code == 302
     assert ctx.store.count() == 0
     assert made[0].closed == 1  # Management API session logged out, keys dropped
     with logged_in_client.session_transaction() as sess:
         assert "gw_sid" not in sess and "_user_id" not in sess
 
-    # A copy of the pre-sign-out cookie still signs in (client-side sessions),
-    # but no engine session is left to attach to.
+    # A copy of the cookie from before the sign-out is worthless.
     logged_in_client.set_cookie("session", stolen_cookie)
-    status = logged_in_client.get("/gateway/api/status")
-    assert status.status_code == 200 and status.get_json()["connected"] is False
+    assert logged_in_client.get("/gateway/api/status").status_code == 401
     assert ctx.store.count() == 0
 
 
@@ -1142,7 +1140,7 @@ def test_sign_out_waits_for_a_running_gateway_job(logged_in_client, gateway_stor
     monkeypatch.setattr(ctx.jobs, "is_busy", lambda owner: busy["flag"] and owner == ("admin", sid))
     monkeypatch.setattr("guardrails.security.auth.SIGNOUT_POLL_SECONDS", 0.01)
 
-    assert logged_in_client.get("/logout").status_code == 302
+    assert logged_in_client.post("/logout").status_code == 302
     assert ctx.store.count() == 1 and made[0].closed == 0  # an install is not cut off
     with logged_in_client.session_transaction() as sess:
         assert "gw_sid" not in sess  # nobody can reattach to it meanwhile

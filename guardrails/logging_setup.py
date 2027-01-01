@@ -5,6 +5,9 @@ import os
 import sys
 from logging.handlers import RotatingFileHandler
 
+LOG_FORMAT = "%(asctime)s\t%(levelname)s %(message)s"
+LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+
 
 class SingleLineLogFilter(logging.Filter):
     """Keep every message on one tab-free line.
@@ -42,8 +45,8 @@ def configure_logging(logs_dir):
     logging.basicConfig(
         handlers=[log_file, _standard_output()],
         level=logging.INFO,
-        format="%(asctime)s\t%(levelname)s %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
+        format=LOG_FORMAT,
+        datefmt=LOG_DATE_FORMAT,
     )
     for handler in logging.getLogger().handlers:
         if not any(isinstance(f, SingleLineLogFilter) for f in handler.filters):

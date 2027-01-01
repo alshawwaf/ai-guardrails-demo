@@ -3,7 +3,10 @@
 import csv
 import io
 import json
+import textwrap
 
+CSV_HEADER = ("Timestamp", "Prompt", "Status", "Attack Vectors", "Flagged", "Error", "Verdict",
+              "Kind", "Provider", "Model", "Time (ms)")
 CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -18,16 +21,17 @@ def csv_safe_cell(value):
 
 
 def logs_as_json(logs):
-    return json.dumps([log.to_dict() for log in logs], indent=2)
+    """Yields the parts of a JSON list, so a large export is never in memory as a whole."""
+    opening = "[\n"
+    for log in logs:
+        yield opening + textwrap.indent(json.dumps(log.to_dict(), indent=2), "  ")
+        opening = ",\n"
+    yield "[]" if opening == "[\n" else "\n]"
 
 
 def logs_as_csv(logs):
-    buffer = io.StringIO()
-    writer = csv.writer(buffer)
-    writer.writerow(
-        ["Timestamp", "Prompt", "Status", "Attack Vectors", "Flagged", "Error", "Verdict",
-         "Kind", "Provider", "Model", "Time (ms)"]
-    )
+    """Yields one line per run, after the header."""
+    yield _csv_line(CSV_HEADER)
     cell = csv_safe_cell
     for log in logs:
         status = "Error" if log.error else "Success"
@@ -38,7 +42,7 @@ def logs_as_csv(logs):
             flagged = "Detected only" if result.get("detected") else "No"
         attack_vectors = ", ".join(log.attack_vectors or [])
         error = log.error or ""
-        writer.writerow(
+        yield _csv_line(
             [
                 cell(log.timestamp.strftime("%Y-%m-%d %H:%M:%S")),
                 cell(log.prompt),
@@ -53,4 +57,9 @@ def logs_as_csv(logs):
                 cell(log.total_ms),
             ]
         )
-    return buffer.getvalue()
+
+
+def _csv_line(cells):
+    line = io.StringIO()
+    csv.writer(line).writerow(cells)
+    return line.getvalue()

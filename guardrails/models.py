@@ -55,3 +55,13 @@ class Settings(db.Model):
     __tablename__ = "settings"
     key = db.Column(db.String(50), primary_key=True)
     value = db.Column(db.Text, nullable=True)
+
+
+class SignIn(db.Model):
+    """One browser that is signed in (security/sign_ins.py). Times are seconds since 1970."""
+
+    __tablename__ = "sign_ins"
+    id = db.Column(db.String(64), primary_key=True)  # a hash of the token in the cookie
+    credentials = db.Column(db.String(64), nullable=False)
+    created_at = db.Column(db.Integer, nullable=False)
+    last_seen = db.Column(db.Integer, nullable=False)

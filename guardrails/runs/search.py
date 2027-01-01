@@ -7,10 +7,11 @@ from typing import Optional, Tuple
 
 from sqlalchemy import Text, cast, or_
 
-from guardrails.extensions import db
+from guardrails.extensions import db, needs_app_context
 from guardrails.models import Log
 
 UNKNOWN = "unknown"  # asks for runs without a verdict
+RUNS_IN_A_PART = 200
 SORT_COLUMNS = {
     "time": Log.timestamp,
     "duration": Log.total_ms,
@@ -46,6 +47,24 @@ def find_runs(wanted):
         # The id decides between runs of the same second, so no page repeats a run.
         return query.order_by(column.desc().nulls_last(), Log.timestamp.desc(), Log.id.desc())
     return query.order_by(column.asc().nulls_last(), Log.timestamp.asc(), Log.id.asc())
+
+
+def in_parts(query):
+    """The runs of a query from find_runs(), a few at a time.
+
+    Every part is a short query of its own: a slow download must not keep a read lock on
+    the database. The order is the one of the query.
+    """
+    ids = [row.id for row in query.with_entities(Log.id)]
+    for start in range(0, len(ids), RUNS_IN_A_PART):
+        part = ids[start:start + RUNS_IN_A_PART]
+        found = _runs_with(part)
+        yield from (found[run_id] for run_id in part if run_id in found)
+
+
+@needs_app_context  # a download goes on after the request has ended
+def _runs_with(ids):
+    return {run.id: run for run in Log.query.filter(Log.id.in_(ids))}
 
 
 def _conditions(wanted):

@@ -10,6 +10,7 @@ from guardrails.api.helpers import ApiError, as_bool, choice, json_body
 from guardrails.api.scenarios import read_library
 from guardrails.guard_client import guard_credentials
 from guardrails.library import conversation
+from guardrails.limits import COMPARISONS, MODEL_RUNS, limiter
 from guardrails.pipeline import GuardAccess, RunRequest, run_comparison, run_guarded
 from guardrails.providers.registry import MODEL_PROVIDERS, default_model, default_provider
 from guardrails.runs.store import store_run
@@ -20,6 +21,7 @@ bp = Blueprint("api_analyze", __name__)
 
 
 @bp.route("/api/analyze", methods=["POST"])
+@limiter.limit(MODEL_RUNS)
 def analyze():
     """
     Scan a prompt, send it to a model and scan the reply.
@@ -139,6 +141,7 @@ def analyze():
 
 
 @bp.route("/api/analyze/compare", methods=["POST"])
+@limiter.limit(COMPARISONS)
 def analyze_compare():
     """
     Run one input twice, without protection and with both scans.

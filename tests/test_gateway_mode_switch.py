@@ -38,7 +38,7 @@ print("RESULT " + json.dumps({
     "gateway": client.get("/gateway/").status_code,
     "gateway_api": client.get("/gateway/api/status").status_code,
     "pages": pages,
-    "logout": client.get("/logout").status_code,
+    "logout": client.post("/logout").status_code,
     "reaper": "aiguard-web-reaper" in [t.name for t in threading.enumerate()],
     "routes_imported": "gateway_mode.routes" in sys.modules,
     "sigterm_handled": signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL,

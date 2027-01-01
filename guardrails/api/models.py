@@ -3,6 +3,7 @@
 from flask import Blueprint, jsonify
 
 from guardrails.api.helpers import ApiError, as_bool, json_body
+from guardrails.limits import MODEL_DOWNLOADS, limiter
 from guardrails.scanners.llm_guard import service, store
 from guardrails.scanners.llm_guard.catalogue import SCANNERS, find_scanner
 from guardrails.scanners.llm_guard.vendor import NOT_INSTALLED
@@ -73,6 +74,7 @@ def toggle_model():
 
 
 @bp.route("/api/models/download", methods=["POST"])
+@limiter.limit(MODEL_DOWNLOADS)
 def download_model():
     """
     Download an LLM Guard model in the background. Does not switch the scanner on.

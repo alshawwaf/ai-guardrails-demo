@@ -7,6 +7,7 @@ from flask import Blueprint, jsonify
 from guardrails.agent import AFTER_BLOCK, load_walkthroughs, walk
 from guardrails.api.helpers import ApiError, as_bool, choice, json_body
 from guardrails.guard_client import guard_credentials
+from guardrails.limits import COMPARISONS, limiter
 from guardrails.pipeline import GuardAccess
 from guardrails.providers.registry import default_provider
 from guardrails.runs.store import store_run
@@ -30,6 +31,7 @@ def get_walkthroughs():
 
 
 @bp.route("/api/agent/walkthroughs/<script_id>/run", methods=["POST"])
+@limiter.limit(COMPARISONS)
 def run_walkthrough(script_id):
     """
     Let the scripted agent take its steps, with a live scan before each one.

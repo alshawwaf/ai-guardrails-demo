@@ -4,6 +4,7 @@ from flask import Blueprint, jsonify
 
 from guardrails.api.helpers import ApiError, json_body, read_prompt
 from guardrails.benchmark.compare import safe_scan
+from guardrails.limits import SCANS, limiter
 from guardrails.scanners.registry import VENDORS
 
 bp = Blueprint("api_scans", __name__)
@@ -20,6 +21,7 @@ def _scan(vendor_id, needs_setup=True):
 
 
 @bp.route("/api/scan/guardrails", methods=["POST"])
+@limiter.limit(SCANS)
 def scan_guardrails_endpoint():
     """
     Scan a prompt with AI Guardrails.
@@ -34,6 +36,7 @@ def scan_guardrails_endpoint():
 
 
 @bp.route("/api/scan/azure", methods=["POST"])
+@limiter.limit(SCANS)
 def scan_azure_endpoint():
     """
     Scan a prompt with Azure AI Content Safety.
@@ -48,6 +51,7 @@ def scan_azure_endpoint():
 
 
 @bp.route("/api/scan/llmguard", methods=["POST"])
+@limiter.limit(SCANS)
 def scan_llmguard_endpoint():
     """
     Scan a prompt with LLM Guard. Never downloads a model.

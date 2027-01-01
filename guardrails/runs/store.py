@@ -186,8 +186,10 @@ def delete_run(log_id):
 
 
 def delete_all_runs():
-    db.session.query(Log).delete()
+    """Returns how many there were."""
+    deleted = db.session.query(Log).delete()
     db.session.commit()
+    return deleted
 
 
 def delete_benchmark_runs():

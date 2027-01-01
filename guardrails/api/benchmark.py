@@ -22,7 +22,7 @@ from guardrails.benchmark.entry import benchmark_log_entry, rows_of_run
 from guardrails.benchmark.jobs import EXTENSION
 from guardrails.benchmark.payload import BadBenchmark, read_benchmark_payload
 from guardrails.benchmark.saved import saved_job
-from guardrails.extensions import limiter
+from guardrails.limits import COMPARISONS, JOB_STARTS, limiter
 from guardrails.jobs import JobIsRunning
 from guardrails.library import conversation
 from guardrails.models import Log
@@ -30,6 +30,7 @@ from guardrails.runs.analytics import benchmark_numbers
 from guardrails.runs.store import benchmark_runs, delete_benchmark_runs, store_run
 from guardrails.scanners.registry import VENDORS, describe_vendors
 from guardrails.scanners.result import THREAT_KINDS
+from guardrails.security.audit import audit
 
 HISTORY_MAX = 200
 
@@ -37,7 +38,7 @@ bp = Blueprint("api_benchmark", __name__)
 
 
 @bp.route("/api/compare", methods=["POST"])
-@limiter.limit("10 per minute")
+@limiter.limit(COMPARISONS)
 def compare():
     """
     Scan one prompt with every configured vendor and store the run.
@@ -87,7 +88,7 @@ def get_vendors():
 
 
 @bp.route("/api/benchmark/runs", methods=["POST"])
-@limiter.limit("20 per minute")
+@limiter.limit(JOB_STARTS)
 def start_benchmark():
     """
     Start a benchmark in the background.
@@ -283,6 +284,7 @@ def clear_benchmark():
         description: The number of deleted runs
     """
     deleted = delete_benchmark_runs()
+    audit("Benchmark runs deleted", "%d run(s)" % deleted)
     return jsonify({"status": "success", "deleted": deleted})
 
 

@@ -3,6 +3,7 @@
 from flask import Blueprint, jsonify, request
 
 from guardrails.api.helpers import ApiError, as_bool
+from guardrails.limits import MODEL_LISTS, limiter
 from guardrails.providers.model_lists import read_model_lists
 from guardrails.providers.registry import MODEL_PROVIDERS, default_model, default_provider
 
@@ -39,6 +40,7 @@ def get_providers():
 
 
 @bp.route("/api/providers/models", methods=["GET"])
+@limiter.limit(MODEL_LISTS)
 def get_models():
     """
     Get the models of the providers. The lists are read at the same time and cached.

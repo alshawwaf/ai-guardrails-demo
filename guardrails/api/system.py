@@ -5,7 +5,7 @@ from datetime import datetime
 
 from flask import Blueprint, jsonify
 
-from guardrails.extensions import limiter
+from guardrails.limits import limiter
 
 bp = Blueprint("system", __name__)
 

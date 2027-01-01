@@ -3,7 +3,10 @@
 from flask import Blueprint, redirect, render_template, request, url_for
 from flask_login import login_required
 
+from guardrails.limits import SETTINGS_SAVES, limiter
+from guardrails.security.audit import audit
 from guardrails.settings.form import (
+    changes_for_audit,
     plain_setting_values,
     read_form,
     secret_setting_status,
@@ -33,6 +36,7 @@ def _render_settings(success=False, errors=None, values=None, status=200):
 
 
 @bp.route("/settings", methods=["GET", "POST"])
+@limiter.limit(SETTINGS_SAVES, methods=["POST"])
 @login_required
 def form():
     """Settings page. Secret values are write-only: they are never rendered back."""
@@ -43,4 +47,6 @@ def form():
     if submitted.errors:
         return _render_settings(errors=submitted.errors, values=submitted.values, status=400)
     save_settings(submitted.changes)
+    if submitted.changes:
+        audit("Settings changed", changes_for_audit(submitted.changes))
     return redirect(url_for("settings.form", saved=1))

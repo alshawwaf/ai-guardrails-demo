@@ -32,11 +32,14 @@ from guardrails.database import (
     ensure_sqlite_parent_dir,
     restrict_sqlite_file_mode,
 )
-from guardrails.extensions import bind_app, db, init_swagger, limiter, login_manager
+from guardrails.extensions import bind_app, db, init_swagger, login_manager
+from guardrails.limits import limiter
 from guardrails.logging_setup import configure_logging
 from guardrails.runs.legacy_import import migrate_logs_from_file
 from guardrails.runs.store import record_gateway_log
 from guardrails.runs.upgrade import upgrade_log_rows, upgrade_logs_table
+from guardrails.security.audit import audit_gateway_call, configure_audit_log
+from guardrails.security.auth import report_weak_password
 from guardrails.security.cookies import SessionCookie
 from guardrails.security.gate import enforce_same_origin_and_login
 from guardrails.security.headers import add_security_headers
@@ -57,6 +60,7 @@ def create_app(config=None):
     os.makedirs(instance_dir, mode=0o700, exist_ok=True)
     secure_settings.configure(instance_dir)
     configure_logging(logs_dir)  # before anything can write to the log
+    configure_audit_log(logs_dir)
 
     # root_path: templates, static files and Gateway Mode's data stay at the
     # repository root, next to app.py.
@@ -68,6 +72,7 @@ def create_app(config=None):
     app.secret_key = session_key()
     app.session_interface = SessionCookie()
     prepare_settings_key()
+    report_weak_password()
 
     _add_gate_and_headers(app)
     limiter.init_app(app)  # after the gate: a refused request does not use up a limit
@@ -90,12 +95,17 @@ def _config_from_environment():
         "SESSION_COOKIE_HTTPONLY": True,
         "SESSION_COOKIE_SAMESITE": "Lax",
         "SESSION_COOKIE_SECURE": cookie_secure,
+        # A sign-in ends after this long without a request, and after this long at most.
+        "SESSION_IDLE_MINUTES": env_int("SESSION_IDLE_MINUTES", 480, minimum=5, maximum=10080),
+        "SESSION_MAX_HOURS": env_int("SESSION_MAX_HOURS", 72, minimum=1, maximum=720),
         "REMEMBER_COOKIE_HTTPONLY": True,
         "REMEMBER_COOKIE_SAMESITE": "Lax",
         "REMEMBER_COOKIE_SECURE": cookie_secure,
         "MAX_CONTENT_LENGTH": env_int("MAX_CONTENT_LENGTH", 2 * 1024 * 1024, minimum=1024),
         "SQLALCHEMY_DATABASE_URI": database_uri,
         "SQLALCHEMY_TRACK_MODIFICATIONS": False,
+        # Database errors go to the log, and the values in a statement include prompts.
+        "SQLALCHEMY_ENGINE_OPTIONS": {"hide_parameters": True},
         "TRUSTED_PROXY_HOPS": TRUSTED_PROXY_HOPS,
         # The browser-facing origin(s) of this app, e.g. https://demo.example.com, for a
         # reverse proxy that sends neither the original Host port nor X-Forwarded-*.
@@ -116,6 +126,7 @@ def _add_gate_and_headers(app):
         "CORS_ALLOWED_ORIGINS", configure_cors(app, os.getenv("CORS_ORIGINS", "")))
     app.before_request(enforce_same_origin_and_login)
     app.after_request(add_security_headers)
+    app.after_request(audit_gateway_call)
 
     @app.context_processor
     def template_helpers():

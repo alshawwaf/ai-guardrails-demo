@@ -176,6 +176,18 @@ def read_form(form):
     return SubmittedForm({**secrets, **plain}, values, errors)
 
 
+def changes_for_audit(changes):
+    """The names of the changed settings, and the server an address now names. No values."""
+    parts = []
+    for key, value in changes.items():
+        setting = BY_KEY[key]
+        text = setting.label + (" removed" if value is None else " changed")
+        if value and setting.kind in (HTTP_URL, HTTPS_URL):
+            text += " to %s" % urlsplit(value).netloc
+        parts.append(text)
+    return ", ".join(parts)
+
+
 def _read_secrets(form):
     """A blank field keeps the saved secret; "clear_<field>" removes it."""
     changes, errors = {}, []

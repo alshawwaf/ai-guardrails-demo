@@ -8,7 +8,7 @@ from guardrails.api.analyze import guard_access, requested_run
 from guardrails.api.helpers import ApiError, choice, choice_of_ids, json_body, log_query_errors
 from guardrails.api.scenarios import read_library
 from guardrails.batch import EXTENSION, saved_batch
-from guardrails.extensions import limiter
+from guardrails.limits import JOB_STARTS, limiter
 from guardrails.jobs import JobIsRunning
 
 PAUSE_MAX_SECONDS = 30
@@ -22,7 +22,7 @@ def _batches():
 
 
 @bp.route("/api/scenarios/runs", methods=["POST"])
-@limiter.limit("20 per minute")
+@limiter.limit(JOB_STARTS)
 def start_batch():
     """
     Run scenarios in the background. Both scans are always on.

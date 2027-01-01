@@ -6,29 +6,33 @@ import os
 import threading
 import time
 
-from flask import current_app
-from flask_login import UserMixin
+from flask import current_app, session
+from flask_login import UserMixin, login_user, logout_user
 from werkzeug.security import check_password_hash
 
 from guardrails.config import PLACEHOLDER_PASSWORDS
 from guardrails.extensions import login_manager
+from guardrails.security.sign_ins import end_sign_in, sign_in_is_valid, start_sign_in
 from guardrails.textsafe import clean_log_text
+
+ADMIN_ID = "admin"
+GOOD_PASSWORD_LENGTH = 12
+
+# Gateway Mode keeps one engine Session (logged in to the Management API, with
+# the keys in memory) per (user id, session["gw_sid"]). Signing out ends it and
+# signing in starts from a fresh Flask session, so the next person to sign in
+# on the same browser never inherits it. A running job (install, rollback) is
+# not cut off: the Session is closed as soon as the job ends.
+GATEWAY_EXTENSION = "gateway_mode"
+GATEWAY_SESSION_KEY = "gw_sid"
+SIGNOUT_POLL_SECONDS = 1.0
+SIGNOUT_MAX_WAIT_SECONDS = 6 * 60 * 60
 
 
 class User(UserMixin):
-    def __init__(self, id):
-        self.id = id
-        self.email = os.getenv("DEFAULT_ADMIN_EMAIL")
+    """The admin."""
 
-    def get_id(self):
-        return self.id
-
-
-@login_manager.user_loader
-def load_user(user_id):
-    if user_id == "admin":
-        return User(id="admin")
-    return None
+    id = ADMIN_ID
 
 
 LOGIN_NOT_CONFIGURED_MSG = (
@@ -49,6 +53,50 @@ def _env_unquoted(name):
     if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in ("'", '"'):
         return stripped[1:-1]
     return value
+
+
+def _account():
+    """What a sign-in is tied to: changing any of it signs everybody out."""
+    return admin_login_config()[:3]
+
+
+@login_manager.user_loader
+def load_user(user_id):
+    if user_id != ADMIN_ID:
+        return None
+    if sign_in_is_valid(_account()):
+        return User()
+    # Over, perhaps without a sign-out: its management session must not stay open.
+    end_gateway_session(ADMIN_ID, session.pop(GATEWAY_SESSION_KEY, None), reason="sign-in ended")
+    return None
+
+
+def sign_in():
+    """Sign this browser in, in a fresh session: nothing from before carries over."""
+    _leave_session()
+    start_sign_in(_account())
+    login_user(User())
+
+
+def sign_out():
+    """End the sign-in, the session and the connection to a management server."""
+    _leave_session()
+    logout_user()  # also marks a remember-me cookie of an older version for deletion
+
+
+def _leave_session():
+    end_gateway_session(ADMIN_ID, session.get(GATEWAY_SESSION_KEY))
+    end_sign_in()
+    session.clear()
+
+
+def report_weak_password():
+    """Warn at the start about a password that is quickly guessed."""
+    _email, pw_hash, password, problem = admin_login_config()
+    if problem is None and not pw_hash and len(password) < GOOD_PASSWORD_LENGTH:
+        logging.warning(
+            "DEFAULT_ADMIN_PASSWORD has fewer than %d characters. Use a longer one when other "
+            "people can reach this app.", GOOD_PASSWORD_LENGTH)
 
 
 def admin_login_config():
@@ -73,17 +121,6 @@ def password_matches(submitted, pw_hash, password):
     return hmac.compare_digest(
         submitted.encode("utf-8"), password.encode("utf-8")
     )
-
-
-# Gateway Mode keeps one engine Session (logged in to the Management API, with
-# the keys in memory) per (user id, session["gw_sid"]). Signing out ends it and
-# signing in starts from a fresh Flask session, so the next person to sign in
-# on the same browser never inherits it. A running job (install, rollback) is
-# not cut off: the Session is closed as soon as the job ends.
-GATEWAY_EXTENSION = "gateway_mode"
-GATEWAY_SESSION_KEY = "gw_sid"
-SIGNOUT_POLL_SECONDS = 1.0
-SIGNOUT_MAX_WAIT_SECONDS = 6 * 60 * 60
 
 
 def end_gateway_session(user_id, gw_sid, reason="sign-out"):

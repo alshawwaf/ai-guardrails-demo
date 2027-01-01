@@ -4,20 +4,11 @@ from functools import wraps
 
 from flasgger import Swagger
 from flask import has_app_context
-from flask_limiter import Limiter
-from flask_limiter.util import get_remote_address
 from flask_login import LoginManager
 from flask_sqlalchemy import SQLAlchemy
 
-from guardrails.config import rate_limit_daily, rate_limit_hourly, rate_limit_storage
-
 db = SQLAlchemy()
 login_manager = LoginManager()
-limiter = Limiter(
-    key_func=get_remote_address,
-    default_limits=[f"{rate_limit_daily} per day", f"{rate_limit_hourly} per hour"],
-    storage_uri=rate_limit_storage,
-)
 
 swagger_template = {
     "swagger": "2.0",

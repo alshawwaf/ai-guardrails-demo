@@ -1,8 +1,9 @@
 """Saved runs: list, delete, export."""
 
 from datetime import datetime
+from itertools import chain
 
-from flask import Blueprint, jsonify, make_response, request
+from flask import Blueprint, Response, jsonify, request
 
 from guardrails.api.helpers import (
     ApiError,
@@ -13,9 +14,11 @@ from guardrails.api.helpers import (
     positive_int_arg,
     text_arg,
 )
+from guardrails.limits import EXPORTS, LOG_SEARCHES, limiter
 from guardrails.runs.export import logs_as_csv, logs_as_json
-from guardrails.runs.search import SORT_COLUMNS, UNKNOWN, RunFilter, filter_choices, find_runs
+from guardrails.runs.search import SORT_COLUMNS, UNKNOWN, RunFilter, filter_choices, find_runs, in_parts
 from guardrails.runs.store import delete_all_runs, delete_run
+from guardrails.security.audit import audit
 from guardrails.verdicts import KINDS, VERDICTS
 
 LOGS_PER_PAGE_MAX = 200
@@ -45,6 +48,7 @@ def _requested_logs():
 
 
 @bp.route("/api/logs", methods=["GET"])
+@limiter.limit(LOG_SEARCHES)
 @log_query_errors
 def get_logs():
     """
@@ -165,6 +169,7 @@ def delete_log(log_id):
     """
     if not delete_run(log_id):
         raise ApiError("There is no run with this id", 404)
+    audit("Run deleted", log_id)
     return jsonify({"success": True})
 
 
@@ -180,11 +185,12 @@ def clear_logs():
       200:
         description: All logs cleared successfully
     """
-    delete_all_runs()
+    audit("All runs deleted", "%d run(s)" % delete_all_runs())
     return jsonify({"success": True})
 
 
 @bp.route("/api/logs/export/json", methods=["GET"])
+@limiter.limit(EXPORTS)
 @log_query_errors
 def export_logs_json():
     """
@@ -205,16 +211,11 @@ def export_logs_json():
       200:
         description: JSON file download
     """
-    json_data = logs_as_json(_requested_logs())
-    filename = f"guardrails_logs_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-
-    response = make_response(json_data)
-    response.headers["Content-Disposition"] = f"attachment; filename={filename}"
-    response.headers["Content-Type"] = "application/json"
-    return response
+    return _download(logs_as_json(in_parts(_requested_logs())), "json", "application/json")
 
 
 @bp.route("/api/logs/export/csv", methods=["GET"])
+@limiter.limit(EXPORTS)
 @log_query_errors
 def export_logs_csv():
     """
@@ -235,9 +236,13 @@ def export_logs_csv():
       200:
         description: CSV file download
     """
-    csv_data = logs_as_csv(_requested_logs())
-    filename = f"guardrails_logs_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
-    response = make_response(csv_data)
-    response.headers["Content-Type"] = "text/csv; charset=utf-8"
-    response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return _download(logs_as_csv(in_parts(_requested_logs())), "csv", "text/csv; charset=utf-8")
+
+
+def _download(parts, ending, content_type):
+    # The first runs are read here, so a database error is still answered as an error.
+    first = [next(parts), next(parts, "")]
+    filename = "guardrails_logs_%s.%s" % (datetime.now().strftime("%Y%m%d_%H%M%S"), ending)
+    response = Response(chain(first, parts), content_type=content_type)
+    response.headers["Content-Disposition"] = 'attachment; filename="%s"' % filename
     return response
