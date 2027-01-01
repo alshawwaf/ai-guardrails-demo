@@ -83,13 +83,6 @@ export function railSteps(status, planOutdated = false) {
   };
 }
 
-/** On a narrow screen the line is wider than the page: bring the step of this page into view. */
-function showCurrentStep() {
-  const link = qs("[data-step-link][aria-current]");
-  const list = link.closest(".gw-rail__list");
-  list.scrollLeft += link.getBoundingClientRect().left - list.getBoundingClientRect().left;
-}
-
 export function drawRail(status) {
   const steps = railSteps(status, isPlanOutdated());
   qsa("[data-step-link]").forEach((link) => {
@@ -102,5 +95,4 @@ export function drawRail(status) {
     qs("[data-step-note]", link).textContent = note;
     qs("[data-step-state]", link).textContent = WAY[state] ? ` (${WAY[state]})` : "";
   });
-  showCurrentStep();
 }
