@@ -1,4 +1,4 @@
-"""Preflight checks before the demo (spec 6).
+"""Preflight checks before the demo.
 
 :func:`run_preflight` runs twelve read-only checks, always in this order (the ids are
 fixed: the CLI and the web console key on them):
@@ -50,9 +50,12 @@ from urllib.parse import urlsplit
 from . import gateways as _gateways
 from . import probe as _probe
 from . import redact as _redact
+from . import tlsutil
 from .errors import AiguardError, MgmtApiError
 from . import mgmt as _mgmt
 from .mgmt import api_version_tuple, release_for_api
+from .runlog import NullLog
+from .steps import HTTPS_ON, HTTPS_RULE, OUTBOUND_CA, Step
 
 __all__ = [
     "CheckResult",
@@ -65,7 +68,7 @@ __all__ = [
     "MGMT_UPGRADE_FIX",
     "HTTPS_FIX",
     "TRUST_CA_FIX",
-    "NAT_HINT",
+    "nat_hint",
     "LAST_INSTALL_WINDOW_HOURS",
     "action",
 ]
@@ -106,12 +109,15 @@ API_WRITE_FIX: List[str] = [
 MGMT_UPGRADE_FIX: List[str] = [
     "Upgrade the management server to R82.20 (Management API 2.2), or connect to an R82.20 "
     "management server",
-    "Check the version on the management server: api status (or aiguard status)",
+    Step("Check the version on the management server: api status (or aiguard status)",
+         web="Check the version shown on Connect, or run api status on the management server"),
 ]
 
 TRUST_CA_FIX: List[str] = [
-    "aiguard trust-ca  (shows how to trust it)",
-    "or pass --outbound-ca <outbound-ca.pem>",
+    Step("aiguard trust-ca  (shows how to trust it)",
+         web='Press "Export outbound CA" on Preflight so the demo traffic trusts it (or paste '
+             'the PEM there)', action=OUTBOUND_CA),
+    Step("or pass --outbound-ca <outbound-ca.pem>", web=""),
 ]
 
 _STATUSES = ("pass", "fail", "warn", "skip")
@@ -121,9 +127,10 @@ _COMMAND_NOT_FOUND = "generic_err_command_not_found"
 
 
 def HTTPS_FIX(gw_name: str) -> List[str]:
-    """Fix steps for HTTPS Inspection being off (spec 6, check 6)."""
+    """Fix steps for HTTPS Inspection being off."""
     return [
-        "aiguard fix https-inspection  (asks for approval)",
+        Step("aiguard fix https-inspection  (asks for approval)",
+             web='Press "Turn on for me" on Preflight (asks for approval)', action=HTTPS_ON),
         "Or SmartConsole > %s > HTTPS Inspection > Step 1 create/import the outbound CA > "
         "Step 2 deploy it to clients > Step 3 enable HTTPS Inspection (Deployment Mode: Full "
         "inspection), then install the Access Control policy" % gw_name,
@@ -257,18 +264,6 @@ class PreflightReport:
 # --------------------------------------------------------------------------- helpers
 
 
-class _NullLog(object):
-    path = None
-
-    def event(self, *a: Any, **k: Any) -> int:
-        return 0
-
-    debug = info = warn = error = hint = event
-
-    def exception(self, err: BaseException, component: str) -> int:
-        return 0
-
-
 def _now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -307,15 +302,6 @@ def _uniq(items: Iterable[str]) -> List[str]:
         if item and item not in out:
             out.append(item)
     return out
-
-
-def _ident(value: Any) -> Optional[str]:
-    if isinstance(value, dict):
-        name = value.get("name") or value.get("uid")
-        return str(name) if name else None
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    return None
 
 
 def _commands(client: Any) -> set:
@@ -519,7 +505,10 @@ def _check_https_gw(gw: Any) -> CheckResult:
                        "Agent Security needs Full mode." % gw.name,
                        blocking=True,
                        evidence=_evidence(enable_https_inspection=True, deployment_mode=mode),
-                       fix=["aiguard fix https-inspection  (asks for approval; sets Full mode)",
+                       fix=[Step("aiguard fix https-inspection  (asks for approval; sets Full "
+                                 "mode)",
+                                 web='Press "Turn on for me" on Preflight (asks for approval; '
+                                     'sets Full mode)', action=HTTPS_ON),
                             "Or SmartConsole > %s > HTTPS Inspection > Deployment Mode: Full "
                             "inspection, then install the Access Control policy" % gw.name],
                        fixable="https-inspection", action=_https_action(gw.name))
@@ -553,8 +542,10 @@ def _check_outbound_ca(client: Any, gw: Any, cmds: set) -> CheckResult:
                        "Inspection can be enabled.",
                        fix=["SmartConsole > %s > HTTPS Inspection > Step 1: create or import "
                             "the outbound CA" % gw.name,
-                            "Step 2: deploy it to the demo computers (aiguard trust-ca shows "
-                            "how)",
+                            Step("Step 2: deploy it to the demo computers (aiguard trust-ca "
+                                 "shows how)",
+                                 web="Step 2: deploy it to the demo computers (the outbound CA "
+                                     "panel on Preflight shows how)", action=OUTBOUND_CA),
                             "Publish, then run preflight again"])
     issued = cert.get("issued-by") or cert.get("subject")
     return _result("outbound_ca", "pass",
@@ -614,21 +605,24 @@ def _check_tls_path(hosts: Sequence[str], *, ca_file: Optional[str], timeout: fl
                          "Inspection policy matches %s, or the Inspect rule's source does not "
                          "include this computer" % name)
                 fix.extend([
-                    "aiguard fix https-inspection --add-rule  (asks for approval; adds an "
-                    "Inspect rule for this computer at the top of the HTTPS Inspection policy)",
-                    "Or SmartConsole > Security Policies > HTTPS Inspection: find the Bypass "
-                    "rule or bypassed category that matches %s and put an Inspect rule for "
-                    "this computer above it" % name,
-                    "Make sure the Inspect rule's Source includes this computer (%s)"
-                    % (local_ip or "its IP address"),
+                    Step("aiguard fix https-inspection --add-rule  (asks for approval; adds an "
+                         "Inspect rule for {host} at the top of the HTTPS Inspection policy)",
+                         web='Press "Add the Inspect rule for me" on Preflight (asks for '
+                             'approval; adds an Inspect rule for {host} at the top of the '
+                             'HTTPS Inspection policy)', action=HTTPS_RULE),
+                    Step("Or SmartConsole > Security Policies > HTTPS Inspection: find the "
+                         "Bypass rule or bypassed category that matches %s and put an Inspect "
+                         "rule for {host} above it" % name),
+                    Step("Make sure the Inspect rule's Source includes {host} (%s)"
+                         % (local_ip or "its IP address")),
                     "Install the Access Control policy (HTTPS Inspection is installed with it) "
                     "and check that Install Policy Details shows Succeeded, then run preflight "
                     "again",
                 ])
             else:
                 fix.extend(HTTPS_FIX(getattr(gw, "name", "the gateway")) + [
-                    "Make sure this computer's internet traffic goes through %s"
-                    % getattr(gw, "name", "the gateway"),
+                    Step("Make sure {host}'s internet traffic goes through %s"
+                         % getattr(gw, "name", "the gateway")),
                     "Then run preflight again",
                 ])
             sentences.append(text)
@@ -639,9 +633,15 @@ def _check_tls_path(hosts: Sequence[str], *, ca_file: Optional[str], timeout: fl
             msg = r.get("verify_error") or ""
             evidence[name] = "untrusted chain: %s" % msg
             evidence.setdefault("verify_message", msg)
-            sentences.append("%s: Traffic is being inspected, but this computer does not trust "
-                             "the gateway's outbound CA. Apps will fail with certificate "
-                             "errors." % name)
+            if r.get("inspected") is None:
+                sentences.append("%s: cannot tell whether the traffic is inspected, because this "
+                                 "computer has no list of trusted CAs" % name)
+                fix.extend((r.get("error") or {}).get("fix") or [])
+                continue
+            sentences.append("%s: Traffic is probably being inspected, but this computer does "
+                             "not trust the CA that signed the certificate. Apps will fail with "
+                             "certificate errors until it trusts the gateway's outbound CA"
+                             % name)
             fix.extend(TRUST_CA_FIX)
             untrusted = True
             continue
@@ -651,8 +651,8 @@ def _check_tls_path(hosts: Sequence[str], *, ca_file: Optional[str], timeout: fl
             evidence[name] = "cannot connect: %s" % (r.get("connect_error") or err.get("what") or "")
             sentences.append("Cannot reach %s:%d from this computer" % (name, logical_port))
             fix.extend((err.get("fix") or []) + [
-                "Check proxy settings (HTTPS_PROXY), DNS and the route from this computer to "
-                "the internet through %s" % getattr(gw, "name", "the gateway")])
+                tlsutil.direct_step("Check DNS and the route from {host} to the internet "
+                                    "through %s ({note})" % getattr(gw, "name", "the gateway"))])
             continue
         # tls_error: a verification problem other than an unknown CA, or a handshake failure.
         if r.get("verify_error"):
@@ -705,17 +705,22 @@ def _check_client_path(gw: Any, local_ip: Optional[str]) -> CheckResult:
                    "%s is not on a network directly attached to %s; make sure its traffic to "
                    "the internet goes through %s" % (local_ip, gw.name, gw.name),
                    evidence=_evidence(local_ip=local_ip, networks=shown),
-                   fix=["Check this computer's default gateway / route to the internet: it must "
-                        "pass through %s (traceroute api.openai.com)" % gw.name,
+                   fix=[Step("Check {host}'s default gateway / route to the internet: it must "
+                             "pass through %s (traceroute api.openai.com)" % gw.name),
                         "If a router sits between them, that is fine as long as the traffic "
                         "crosses %s" % gw.name,
-                        NAT_HINT % {"ip": local_ip}])
+                        nat_hint(local_ip)])
 
 
-NAT_HINT = ("If this computer is behind NAT or runs in Docker, %(ip)s is not the address the "
-            "gateway sees: set the address the gateway sees (web console: Connect > Network "
-            "address translation; CLI: --local-ip IP or AIGUARD_LOCAL_IP), or use scope any or an "
-            "existing network object")
+def nat_hint(ip: str) -> Step:
+    """What to check when the gateway may see another address than ``ip``."""
+    return Step("If {host} is behind NAT or runs in Docker, %s is not the address the gateway "
+                "sees: set the address the gateway sees (web console: Connect > Network address "
+                "translation; CLI: --local-ip IP or AIGUARD_LOCAL_IP), or use scope any or an "
+                "existing network object" % ip,
+                web="If {host} is behind NAT or runs in Docker, %s is not the address the "
+                    "gateway sees: set the address the gateway sees (Connect > Network address "
+                    "translation), or use scope Any or an existing network object" % ip)
 
 
 def _in(ip: str, net: Any) -> bool:
@@ -726,22 +731,17 @@ def _in(ip: str, net: Any) -> bool:
 
 
 def _check_package(client: Any, gw: Any, package: Optional[str]) -> CheckResult:
-    name = (package or "").strip() or getattr(gw, "policy_package", None)
+    name, names = _gateways.choose_package(client, gw, package)
     if not name:
-        pkgs = client.show_all("show-packages", {"details-level": "standard"}, key="packages")
-        names = [str(p.get("name")) for p in pkgs if isinstance(p, dict) and p.get("name")]
-        if len(names) == 1:
-            name = names[0]
-        else:
-            shown = ", ".join(names) or "none"
-            return _result("package", "fail",
-                           "Cannot tell which policy package to change for %s: the gateway "
-                           "reports no installed policy and the server has %d packages (%s)."
-                           % (gw.name, len(names), shown),
-                           blocking=True, evidence=_evidence(packages=names),
-                           fix=["Choose the package: --package <name> (one of: %s)" % shown,
-                                "Or install a policy on %s first (SmartConsole > Install Policy)"
-                                % gw.name])
+        shown = ", ".join(names) or "none"
+        return _result("package", "fail",
+                       "Cannot tell which policy package to change for %s: the gateway "
+                       "reports no installed policy and the server has %d packages (%s)."
+                       % (gw.name, len(names), shown),
+                       blocking=True, evidence=_evidence(packages=names),
+                       fix=[_gateways.package_step("Choose the package: ", " (one of: %s)" % shown),
+                            "Or install a policy on %s first (SmartConsole > Install Policy)"
+                            % gw.name])
     try:
         pkg = client.call("show-package", {"name": name, "details-level": "full"})
     except MgmtApiError as exc:
@@ -750,12 +750,9 @@ def _check_package(client: Any, gw: Any, package: Optional[str]) -> CheckResult:
         return _result("package", "fail", "Policy package '%s' was not found." % name,
                        blocking=True, evidence=_evidence(package=name),
                        fix=["Check the name in SmartConsole > Security Policies (Manage policies "
-                            "and layers)", "Then pass --package <name>"])
+                            "and layers)", _gateways.package_step("Then pass ")])
     real = str(pkg.get("name") or name)
-    layers = pkg.get("threat-layers")
-    names = [n for n in (_ident(x) for x in layers)] if isinstance(layers, list) else []
-    names = [n for n in names if n]
-    layer = next((n for n in names if n.endswith("Threat Prevention")), names[0] if names else None)
+    layer = _gateways.find_threat_layer(client, pkg, real)
     if not layer:
         return _result("package", "fail",
                        "Policy package %s has no Threat Prevention policy (threat layer)." % real,
@@ -869,6 +866,34 @@ def _installed_since(gw: Any, kind: str, start: Optional[int]) -> Optional[bool]
     return at >= start
 
 
+TASK_PAGE = 50
+TASK_PAGES = 4
+
+
+def _install_tasks(client: Any, name: str, package: Optional[str],
+                   hours: int) -> Tuple[List[Dict[str, Any]], int, bool]:
+    """``(installations on this gateway, tasks read, more tasks exist)``. The server lists
+    tasks of every kind, newest first: on a busy one the last installation can be on a later
+    page, so more pages are read until one is found."""
+    read = 0
+    for _page in range(TASK_PAGES):
+        payload = {"status": "all", "from-date": _tasks_since(hours), "details-level": "full",
+                   "limit": TASK_PAGE}
+        if read:
+            payload["offset"] = read
+        reply = client.call("show-tasks", payload)
+        reply = reply if isinstance(reply, dict) else {}
+        raw = reply.get("tasks") if isinstance(reply.get("tasks"), list) else []
+        read += len(raw)
+        found = [t for t in raw if isinstance(t, dict) and _is_install_task(t)
+                 and _mentions(t, name, package)]
+        total = reply.get("total")
+        more = bool(raw) and (total > read if isinstance(total, int) else len(raw) >= TASK_PAGE)
+        if found or not more:
+            return found, read, more
+    return [], read, True
+
+
 def _check_last_install(client: Any, gw: Any, cmds: set, *,
                         hours: int = LAST_INSTALL_WINDOW_HOURS) -> CheckResult:
     """Did the last policy installation on the gateway succeed for both policy types?
@@ -918,19 +943,17 @@ def _check_last_install(client: Any, gw: Any, cmds: set, *,
     if _has(client, cmds, "show-tasks") is False:
         return skip("This management server has no show-tasks command, so the last policy "
                     "installation on %s could not be checked." % name)
-    payload = {"status": "all", "from-date": _tasks_since(hours), "details-level": "full",
-               "limit": 50}
     try:
-        reply = client.call("show-tasks", payload)
+        tasks, read, more = _install_tasks(client, name, package, hours)
     except MgmtApiError as exc:
         return skip("Could not read the task list (show-tasks: %s), so the last policy "
                     "installation on %s was not checked." % (exc.what, name))
-    raw_tasks = reply.get("tasks") if isinstance(reply, dict) else None
-    tasks = [t for t in (raw_tasks if isinstance(raw_tasks, list) else []) if isinstance(t, dict)]
-    tasks = [t for t in tasks if _is_install_task(t) and _mentions(t, name, package)]
     tasks.sort(key=lambda t: (_mgmt.task_start_posix(t) or 0,
                               _mgmt.api_date_posix(t.get("last-update-time")) or 0),
                reverse=True)
+    if not tasks and more:
+        return skip("No policy installation on %s among the latest %d tasks (show-tasks). Older "
+                    "tasks were not checked." % (name, read))
     if not tasks:
         return skip("No policy installation on %s in the last %d hours (show-tasks)."
                     % (name, hours))
@@ -1062,7 +1085,7 @@ def check_last_install(client: Any, gw: Any, *, log: Any = None) -> CheckResult:
     """Only the ``last_install`` check (read-only), e.g. right before a demo run: the same
     result :func:`run_preflight` gives for it. Never raises for a failed check (a
     management error becomes a warning); the result is logged."""
-    log = log if log is not None else (getattr(client, "log", None) or _NullLog())
+    log = log if log is not None else (getattr(client, "log", None) or NullLog())
     try:
         res = _check_last_install(client, gw, _commands(client))
     except AiguardError as exc:
@@ -1095,7 +1118,7 @@ def run_preflight(client: Any, gw: Any, *, probe_hosts: Sequence[str] = DEFAULT_
     Never raises for a failed check; only programming errors escape (the engine wraps
     them). Each check is logged; ``CheckResult.log_line`` points at its line.
     """
-    log = log if log is not None else (getattr(client, "log", None) or _NullLog())
+    log = log if log is not None else (getattr(client, "log", None) or NullLog())
     t0 = time.monotonic()
     hosts = [str(h).strip() for h in (probe_hosts or DEFAULT_PROBE_HOSTS) if str(h).strip()]
     log.info("preflight", "start", gateway=gw.name, probe_hosts=hosts, local_ip=local_ip,

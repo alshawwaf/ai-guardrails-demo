@@ -1,4 +1,4 @@
-"""Tests for the ``aiguard`` command line (aiguard.cli, spec 9.1).
+"""Tests for the ``aiguard`` command line (aiguard.cli).
 
 ``cli.main([...])`` runs against FakeMgmtServer / FakeProviderServer on 127.0.0.1 over TLS
 verified with a CA generated at test time. Answers are scripted with a Console subclass;
@@ -8,6 +8,8 @@ that none of them reaches the console, the logs or the state file.
 """
 from __future__ import annotations
 
+import ast
+import base64
 import io
 import json
 import os
@@ -26,9 +28,10 @@ if _HERE not in sys.path:
 
 from fakes import FakeMgmtServer, FakeProviderServer, make_gateway, make_log, make_test_pki  # noqa: E402
 
-from aiguard import __version__, cli  # noqa: E402
+from aiguard import __version__, cli, scenes  # noqa: E402
 from aiguard.engine import Session  # noqa: E402
 from aiguard.runlog import latest_log  # noqa: E402
+from aiguard.state import State  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROVIDER_ENV = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY")
@@ -425,7 +428,7 @@ def test_demo_matches_gateway_logs(mgmt, pki, factory, keys, aiguard_home):
     srv = mgmt()
     # the fake provider is reached at 127.0.0.1, so that is the destination the gateway logs
     for _ in range(3):
-        srv.add_log(make_log(src="127.0.0.1", host="127.0.0.1"))
+        srv.add_log(make_log(src="127.0.0.1", host="127.0.0.1", time_="when shown"))
     code, con = run(["demo", "--scene", "injection", "--no-pause", "--gateway", "HQ-GW"] +
                     conn(srv, pki), factory)
     out = con.text
@@ -615,18 +618,24 @@ def test_pyproject_packaging():
     assert project["scripts"] == {"aiguard": "aiguard.cli:main"}
     assert data["build-system"]["build-backend"] == "setuptools.build_meta"
     st = data["tool"]["setuptools"]
-    assert set(st["packages"]) == {"aiguard", "aiguard.templates"}
+    on_disk = {".".join(p.parent.relative_to(REPO_ROOT).parts)
+               for p in (REPO_ROOT / "aiguard").rglob("__init__.py")}
+    assert set(st["packages"]) == on_disk       # the list is explicit: a new folder must be added
     assert st["package-data"]["aiguard.templates"] == ["*.json"]
     assert data["tool"]["setuptools"]["dynamic"]["version"] == {"attr": "aiguard.__version__"}
     assert list((REPO_ROOT / "aiguard" / "templates").glob("*.json"))
 
 
 def test_cli_source_has_no_banned_calls():
-    src = (REPO_ROOT / "aiguard" / "cli.py").read_text(encoding="utf-8")
-    for banned in ("subprocess", "os.system", "eval(", "exec(", "pickle", "verify=False",
-                   "CERT_NONE", "check_hostname = False", "_create_unverified_context",
-                   "shell=True"):
-        assert banned not in src, banned
+    files = sorted((REPO_ROOT / "aiguard" / "cli").rglob("*.py"))
+    assert len(files) > 15
+    for path in files:
+        src = path.read_text(encoding="utf-8")
+        ast.parse(src, filename=str(path), feature_version=(3, 8))
+        for banned in ("subprocess", "os.system", "eval(", "exec(", "pickle", "verify=False",
+                       "CERT_NONE", "check_hostname = False", "_create_unverified_context",
+                       "shell=True"):
+            assert banned not in src, (path.name, banned)
 
 
 # --------------------------------------------------------------------------- review fixes
@@ -900,3 +909,83 @@ def test_setup_wizard_offers_env_values_as_default_answers(mgmt, pki, factory, k
     assert not any("Server type" in p or "Target gateway" in p for p in con.prompts), con.prompts
     assert re.search(r"Gateway\s+HQ-GW", con.text), con.text
     assert writes(srv) == []
+
+
+# --------------------------------------------------------------------------- audit: cli
+
+
+def test_rollback_shows_the_earlier_https_setting(mgmt, pki, factory, keys, aiguard_home):
+    srv = mgmt(scenario="https_learning")
+    code, con = run(["fix", "https-inspection"] + conn(srv, pki), factory,
+                    answers=["APPROVE"])
+    assert code == cli.EXIT_OK, con.text
+    assert "deployment mode learning -> full" in con.text
+    assert "Rollback: Put these settings of HQ-GW back: deployment mode learning" in con.text
+    code, con = run(["rollback", "--no-install", "--yes"] + conn(srv, pki), factory)
+    assert code == cli.EXIT_OK, con.text
+    assert "Put these settings of HQ-GW back: deployment mode learning" in con.text
+    assert "the policy is not installed" in con.text
+    assert "Partly rolled back" in con.text and "aiguard rollback" in con.text
+    assert srv.gateway("HQ-GW")["https-inspection"]["deployment-mode"] == "learning"
+    # without an installation nothing is left to do; with one the same point is finished
+    code, con = run(["rollback", "--no-install", "--yes"] + conn(srv, pki), factory)
+    assert code == cli.EXIT_ERROR and "nothing to roll back" in con.text
+    code, con = run(["rollback", "--yes"] + conn(srv, pki), factory)
+    assert code == cli.EXIT_OK and "Partly" not in con.text, con.text
+
+
+def test_rollback_picks_a_point_of_the_connected_domain(mgmt, pki, factory, keys, aiguard_home):
+    srv = mgmt(server_type="MDS", domains=("Corp-EMEA", "Lab"))
+    state = State(aiguard_home / "state.json")
+    for name in ("Corp-EMEA", "Lab"):
+        state.add_rollback({"id": "point-" + name, "server": "127.0.0.1",
+                            "domain": name, "status": "installed", "gateway": "HQ-GW",
+                            "summary": "demo in " + name, "objects": []})
+    code, con = run(["rollback", "--domain", "Corp-EMEA"] + conn(srv, pki), factory,
+                    answers=["n"])
+    assert "demo in Corp-EMEA" in con.text and "demo in Lab" not in con.text
+
+
+def test_trust_ca_converts_a_binary_certificate(factory, tmp_path, pki, aiguard_home):
+    der = tmp_path / "ca.cer"
+    der.write_bytes(pki.ca_der)
+    code, con = run(["trust-ca", "--from-file", str(der), "--os", "linux"], factory)
+    assert code == cli.EXIT_OK, con.text
+    dest = aiguard_home / "outbound-ca.pem"
+    assert str(dest) in con.text and str(der) not in con.text.split("Saved")[1]
+    assert ssl.PEM_cert_to_DER_cert(dest.read_text(encoding="ascii")) == pki.ca_der
+    b64 = tmp_path / "ca.b64"
+    b64.write_bytes(base64.encodebytes(pki.ca_der))
+    assert run(["trust-ca", "--from-file", str(b64)], factory)[0] == cli.EXIT_OK
+
+
+def test_trust_ca_refuses_what_is_not_a_certificate(factory, tmp_path, aiguard_home):
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import BestAvailableEncryption, pkcs12
+
+    p12 = tmp_path / "ca.p12"
+    p12.write_bytes(pkcs12.serialize_key_and_certificates(
+        b"fake", ec.generate_private_key(ec.SECP256R1()), None, None,
+        BestAvailableEncryption(b"fake-password")))
+    code, con = run(["trust-ca", "--from-file", str(p12)], factory)
+    assert code == cli.EXIT_ERROR and "PKCS#12" in con.text
+    for content in (b"\x30\x03\x02\x01\x05", b"hello", base64.b64encode(b"hello world!")):
+        other = tmp_path / "other.cer"
+        other.write_bytes(content)
+        assert run(["trust-ca", "--from-file", str(other)], factory)[0] == cli.EXIT_ERROR
+    assert not (aiguard_home / "outbound-ca.pem").exists()
+
+
+def test_guided_demo_does_not_claim_blocks_that_did_not_happen(factory, keys, aiguard_home):
+    code, con = run(["demo", "--guided", "--no-pause"], factory, answers=[""])
+    pii = next(s for s in scenes.SCENES if s.id not in ("everyday", "injection") and s.after
+               and s.requires is None)
+    assert code == cli.EXIT_MISMATCH
+    assert pii.after not in con.text and scenes.NOT_PROVEN in con.text
+
+
+def test_status_names_a_damaged_state_file(factory, keys, aiguard_home):
+    (aiguard_home / "state.json").write_text("{ damaged", encoding="utf-8")
+    code, con = run(["status"], factory)
+    assert code == cli.EXIT_OK and "Damaged state file" in con.text
+    assert "state.json.corrupt-" in con.text

@@ -133,7 +133,7 @@ def assert_no_secrets(secret_values, texts):
 
 def add_block_logs(srv, n):
     for _ in range(n):
-        srv.add_log(make_log(src=CLIENT_IP, host="127.0.0.1"))
+        srv.add_log(make_log(src=CLIENT_IP, host="127.0.0.1", time_="when shown"))
 
 
 # --------------------------------------------------------------------------- fixtures
@@ -311,6 +311,9 @@ def test_web_console_flow(request, mgmt, pki, provider, lakera_srv, monkeypatch,
 
     ctx = app_module.app.extensions["gateway_mode"]
     ctx.store.close_all()
+    # the key saved in Settings is only used on the server the operator configured
+    monkeypatch.setenv("AIGUARD_MGMT_SERVER", "127.0.0.1")
+    monkeypatch.setenv("AIGUARD_MGMT_PORT", str(mgmt.port))
     sessions = []
 
     def factory(*, home):

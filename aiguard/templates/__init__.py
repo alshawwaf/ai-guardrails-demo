@@ -1,4 +1,4 @@
-"""Data-driven policy templates (spec 4.1).
+"""Data-driven policy templates.
 
 Built-in templates are JSON files next to this module (package data):
 
@@ -11,9 +11,16 @@ Optional per-step keys: ``min_api_version`` (the step becomes a "You do this" ma
 on an older Management API) and ``api_payload`` (``{"2": {...}}``: fields merged into the
 payload when the server's API is at least that version).
 
+The ``rollback`` of a ``set`` step gives only the command and the text: the values to write back
+are the ones the server reports when the plan is built. The ``rollback`` of a script made of
+``confp_cli set`` commands gets the values read just before the script runs; the ones in the
+template are used when they cannot be read. Its ``setting`` names what the script sets
+("content moderation on {gateway}"), for the text of the rollback point.
+
 The lab can adjust a template without code changes: a file
 ``<aiguard home>/templates/<id>.json`` (same format) overrides the built-in one with
-that id. Template ids are restricted to ``[a-z0-9][a-z0-9_-]*`` so a name can never
+that id. An item of ``conflict_fix`` is a string, or ``{"text", "web"}`` when the command
+line and the web console need different words. Template ids are restricted to ``[a-z0-9][a-z0-9_-]*`` so a name can never
 point outside those two directories.
 
 Files are read with :mod:`importlib.resources` (works from a source checkout, a wheel
@@ -123,13 +130,20 @@ def _override_dir(home: Optional[Union[str, Path]]) -> Path:
 
 
 def _read_override(name: str, home: Optional[Union[str, Path]]) -> Optional[str]:
+    """The lab's own copy, or None when there is none. A copy that exists but cannot be read
+    is an error: using the built-in file instead would apply something else than asked."""
     path = _override_dir(home) / (name + _SUFFIX)
     try:
-        if path.is_file():
-            return path.read_text(encoding="utf-8")
-    except OSError:
+        return path.read_text(encoding="utf-8")
+    except (FileNotFoundError, NotADirectoryError):
         return None
-    return None
+    except UnicodeDecodeError as exc:
+        why, fix = "It is not UTF-8 text (%s)." % exc.reason, "Save the file as UTF-8"
+    except OSError as exc:
+        why, fix = "%s." % (exc.strerror or type(exc).__name__), "Check the file's permissions"
+    raise _err("Cannot read the template file %s" % path, why=why,
+               fix=[fix, "Or remove the file to use the built-in template"],
+               details={"source": str(path)})
 
 
 def template_names(home: Optional[Union[str, Path]] = None) -> List[str]:
@@ -213,6 +227,16 @@ def _check_strings(where: str, value: Any) -> None:
         raise _err("Template %s must be a list of strings" % where)
 
 
+def _check_fix(where: str, value: Any) -> None:
+    """Strings, or {"text", "web"} where the web console needs other words."""
+    def is_step(x: Any) -> bool:
+        return isinstance(x, str) or (isinstance(x, dict) and set(x) == {"text", "web"}
+                                      and all(isinstance(v, str) for v in x.values()))
+
+    if value is not None and not (isinstance(value, list) and all(map(is_step, value))):
+        raise _err("Template %s must be a list of strings or {\"text\", \"web\"} objects" % where)
+
+
 def validate_template(tpl: Any, *, expected_id: Optional[str] = None) -> None:
     """Raise :class:`PlanError` when ``tpl`` does not follow the template format.
 
@@ -265,8 +289,8 @@ def validate_template(tpl: Any, *, expected_id: Optional[str] = None) -> None:
                 if not isinstance(w, str) or w.lstrip("!") not in WHEN_OPTIONS:
                     raise _err("Template %s has an unknown 'when' %r" % (where, w),
                                why="Valid options: %s" % ", ".join(WHEN_OPTIONS))
-        for key in ("manual_steps", "conflict_fix"):
-            _check_strings("%s '%s'" % (where, key), step.get(key))
+        _check_strings("%s 'manual_steps'" % where, step.get("manual_steps"))
+        _check_fix("%s 'conflict_fix'" % where, step.get("conflict_fix"))
         mav = step.get("min_api_version")
         if mav is not None and (not isinstance(mav, str) or not re.match(r"^\d+(\.\d+)*$", mav)):
             raise _err("Template %s 'min_api_version' must be a version text like \"2\"" % where)

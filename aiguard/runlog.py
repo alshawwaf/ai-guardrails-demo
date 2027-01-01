@@ -1,4 +1,4 @@
-"""Run log (spec 2.3): one human-readable ``.log`` and one ``.jsonl`` per run.
+"""Run log: one human-readable ``.log`` and one ``.jsonl`` per run.
 
 Human line format::
 
@@ -12,6 +12,10 @@ The first line of every log is::
 Each :meth:`RunLog.event` returns the 1-based line number of its first human
 line, so errors can say "Details: log line N". Everything written passes
 :func:`aiguard.redact.redact` / :func:`aiguard.redact.redact_obj`.
+
+Writing an event never raises: a full disk must not stop a policy change half way. Events
+that could not be written are counted (:attr:`RunLog.failures`) and :attr:`RunLog.problem`
+says so in one sentence for the user.
 """
 
 from __future__ import annotations
@@ -25,17 +29,22 @@ import platform
 import socket
 import threading
 import traceback
+from collections import deque
 from pathlib import Path
-from typing import IO, Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
+from typing import (IO, Any, Callable, Deque, Dict, Iterable, List, Optional, Sequence, Set, Tuple,
+                    Union)
 
 from . import __version__
 from . import paths as _paths
 from . import redact as _redact
 
-__all__ = ["RunLog", "latest_log", "LEVELS"]
+__all__ = ["RunLog", "NullLog", "latest_log", "LEVELS"]
 
 LEVELS = ("DEBUG", "INFO", "WARN", "ERROR", "HINT")
 _LEVEL_ALIASES = {"WARNING": "WARN", "ERR": "ERROR", "CRITICAL": "ERROR", "FATAL": "ERROR"}
+
+#: How many records :meth:`RunLog.tail` can serve from memory.
+RECENT_RECORDS = 2000
 
 _INDENT = " " * 30  # = len("HH:MM:SS.mmm ") + 5 + 2 + 9 + 1
 
@@ -44,6 +53,11 @@ _INDENT = " " * 30  # = len("HH:MM:SS.mmm ") + 5 + 2 + 9 + 1
 _LINE_SAFE = {c: "\ufffd" for c in list(range(0x00, 0x20)) + [0x7F] if c not in (0x09, 0x0A)}
 _LINE_SAFE.update({0x0D: "\n", 0x0B: "\n", 0x0C: "\n", 0x85: "\n", 0x2028: "\n",
                    0x2029: "\n", 0x1C: "\n", 0x1D: "\n", 0x1E: "\n"})
+
+
+# A lone surrogate (from broken input) has no UTF-8 form: it is written as \udXXX, which
+# is also how JSON spells it.
+_ERRORS = "backslashreplace"
 
 
 def _norm_level(level: Any) -> str:
@@ -119,7 +133,21 @@ def _hostname() -> str:
 def _create_exclusive(path: Path) -> IO[str]:
     """Create a new file (fails if it exists), owner read/write only."""
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    return os.fdopen(fd, "w", encoding="utf-8", newline="\n")
+    return os.fdopen(fd, "w", encoding="utf-8", errors=_ERRORS, newline="\n")
+
+
+class NullLog(object):
+    """Stand-in when no RunLog is given (never writes anything)."""
+
+    path = None
+
+    def event(self, *a: Any, **k: Any) -> int:
+        return 0
+
+    debug = info = warn = error = hint = event
+
+    def exception(self, err: BaseException, component: str) -> int:
+        return 0
 
 
 class RunLog:
@@ -144,6 +172,12 @@ class RunLog:
         self._lock = threading.Lock()
         self._line = 0
         self._closed = False
+        self.failures = 0                      # events that could not be written
+        self._last_failure = ""
+        # (level, component, JSON text) of the newest records
+        self._recent: Deque[Tuple[str, str, str]] = deque(maxlen=RECENT_RECORDS)
+        self._levels: Dict[str, int] = {}
+        self._components: Set[str] = set()
         logs = _paths.logs_dir(self.home)
         self.path, self.jsonl_path, self._fh, self._jh = self._open_new(logs)
         self._write_event(
@@ -185,16 +219,36 @@ class RunLog:
         # Events after close() are still recorded (append mode) rather than lost;
         # a later close() closes the reopened files again.
         if self._fh is None or self._fh.closed:
-            self._fh = open(self.path, "a", encoding="utf-8", newline="\n")
+            self._fh = open(self.path, "a", encoding="utf-8", errors=_ERRORS, newline="\n")
             self._closed = False
         if self._jh is None or self._jh.closed:
-            self._jh = open(self.jsonl_path, "a", encoding="utf-8", newline="\n")
+            self._jh = open(self.jsonl_path, "a", encoding="utf-8", errors=_ERRORS, newline="\n")
             self._closed = False
 
     # ------------------------------------------------------------------ writing
 
     def _write_event(self, level: str, component: str, msg: Any,
                      fields: Dict[str, Any], first: bool = False) -> int:
+        """The line number, or 0 when the event could not be written (see the module text)."""
+        try:
+            return self._write(level, component, msg, fields, first)
+        except Exception as exc:  # noqa: BLE001 - logging must not stop the work it describes
+            self.failures += 1
+            self._last_failure = "%s: %s" % (type(exc).__name__, exc)
+            return 0
+
+    @property
+    def problem(self) -> Optional[str]:
+        """One sentence for the user when events are missing from the log, else None."""
+        if not self.failures:
+            return None
+        return _redact.redact(
+            "%d log entr%s could not be written to %s (%s). The work itself went on. Check the "
+            "free disk space." % (self.failures, "y" if self.failures == 1 else "ies", self.path,
+                                  self._last_failure))
+
+    def _write(self, level: str, component: str, msg: Any, fields: Dict[str, Any],
+               first: bool) -> int:
         level = _norm_level(level)
         component = str(component or "-")
         now = _dt.datetime.now().astimezone()
@@ -229,7 +283,6 @@ class RunLog:
         text = "\n".join(lines)
 
         with self._lock:
-            self._ensure_open()
             line_no = self._line + 1
             record = {
                 "ts": now.isoformat(timespec="milliseconds"),
@@ -239,11 +292,16 @@ class RunLog:
                 "fields": safe_fields,
                 "line": line_no,
             }
+            as_json = json.dumps(record, ensure_ascii=False, default=str)
+            self._recent.append((level, component.lower(), as_json))
+            self._levels[level] = self._levels.get(level, 0) + 1
+            self._components.add(component)
+            self._ensure_open()     # may fail (full disk): the event stays readable in memory
             self._fh.write(text + "\n")
-            self._fh.flush()
-            self._jh.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
-            self._jh.flush()
             self._line += len(lines)
+            self._fh.flush()
+            self._jh.write(as_json + "\n")
+            self._jh.flush()
 
         echo = self.echo
         if echo is not None:
@@ -301,7 +359,7 @@ class RunLog:
                     traceback.format_exception(type(err), err, err.__traceback__)).rstrip()
         line = self._write_event("ERROR", component, what, data)
         try:
-            setattr(err, "log_line", line)
+            setattr(err, "log_line", line or None)
         except Exception:  # noqa: BLE001 - exceptions with __slots__
             pass
         return line
@@ -322,37 +380,32 @@ class RunLog:
         """Last ``n`` structured records, optionally filtered.
 
         ``level`` / ``component`` match exactly (case-insensitive); each may be
-        a list or a comma-separated string (``"WARN,ERROR"``).
+        a list or a comma-separated string (``"WARN,ERROR"``). Served from memory; the file
+        is read only when the newest :data:`RECENT_RECORDS` records are not enough.
         """
         if n is None or n <= 0:
             return []
         levels = _filter_set(level, upper=True)
         comps = _filter_set(component, upper=False)
         with self._lock:
-            if self._jh is not None and not self._jh.closed:
-                self._jh.flush()
+            recent = list(self._recent)
+            total = sum(self._levels.values())
+        hits = [json.loads(text) for lvl, comp, text in recent
+                if (not levels or lvl in levels) and (not comps or comp in comps)]
+        if len(hits) < n and total > len(recent):
             try:
                 with open(self.jsonl_path, "r", encoding="utf-8") as f:
-                    raw_lines = f.readlines()
+                    stored = _last_matching(f, n, levels, comps)
+                if len(stored) >= len(hits):    # fewer: some events could not be written
+                    return stored
             except OSError:
-                return []
-        out: List[dict] = []
-        for raw in raw_lines:
-            raw = raw.strip()
-            if not raw:
-                continue
-            try:
-                rec = json.loads(raw)
-            except ValueError:
-                continue
-            if not isinstance(rec, dict):
-                continue
-            if levels and _norm_level(rec.get("level")) not in levels:
-                continue
-            if comps and str(rec.get("component", "")).lower() not in comps:
-                continue
-            out.append(rec)
-        return out[-n:]
+                pass
+        return hits[-n:]
+
+    def totals(self) -> Dict[str, Any]:
+        """``{"levels": {level: events}, "components": [names]}`` for the whole run."""
+        with self._lock:
+            return {"levels": dict(self._levels), "components": sorted(self._components)}
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -360,17 +413,15 @@ class RunLog:
         """Write ``session end`` and close the files. Idempotent."""
         if self._closed:
             return
-        try:
-            self._write_event("INFO", "session", "end", {"lines": self._line + 1})
-        finally:
-            with self._lock:
-                self._closed = True
-                for fh in (self._fh, self._jh):
-                    try:
-                        if fh is not None:
-                            fh.close()
-                    except OSError:
-                        pass
+        self._write_event("INFO", "session", "end", {"lines": self._line + 1})
+        with self._lock:
+            self._closed = True
+            for fh in (self._fh, self._jh):
+                try:
+                    if fh is not None:
+                        fh.close()
+                except OSError:
+                    pass
 
     def __enter__(self) -> "RunLog":
         return self
@@ -380,6 +431,23 @@ class RunLog:
 
     def __repr__(self) -> str:
         return "RunLog(%s)" % self.path
+
+
+def _last_matching(lines: Iterable[str], n: int, levels: Set[str], comps: Set[str]) -> List[dict]:
+    out: Deque[dict] = deque(maxlen=n)
+    for raw in lines:
+        try:
+            rec = json.loads(raw)
+        except ValueError:      # empty, or still being written
+            continue
+        if not isinstance(rec, dict):
+            continue
+        if levels and _norm_level(rec.get("level")) not in levels:
+            continue
+        if comps and str(rec.get("component", "")).lower() not in comps:
+            continue
+        out.append(rec)
+    return list(out)
 
 
 def _filter_set(value: Optional[Union[str, Sequence[str]]], *, upper: bool) -> set:

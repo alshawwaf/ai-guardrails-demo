@@ -1,4 +1,4 @@
-"""Gateway Mode: the AI Guard Demo Kit web console (spec 9.2).
+"""Gateway Mode: the AI Guard Demo Kit web console.
 
 ``init_gateway_mode(app, get_setting=..., record_log=...)`` registers the ``gateway``
 blueprint at ``/gateway``. ``get_setting(key)`` returns a (decrypted) Settings value or
@@ -8,7 +8,7 @@ Engine sessions are kept in memory per signed-in user and browser (see store.py)
 run the app with a single worker process when Gateway Mode is used. Run logs and the
 rollback state go to ``AIGUARD_HOME`` when set, else ``<app root>/logs/aiguard``.
 
-Sign-out (app.py ``end_gateway_session``) relies on this stable contract: the context is
+The app's sign-out (``end_gateway_session``) relies on this stable contract: the context is
 ``app.extensions["gateway_mode"]``; an engine session is keyed by ``owner = (str(user id),
 session["gw_sid"])``; ``ctx.jobs.is_busy(owner)`` says whether a job of that owner runs and
 ``ctx.store.drop(owner, reason=...)`` closes its session (idempotent: False when there is
@@ -18,7 +18,8 @@ Shutdown: the sessions are logged out (and a running change gets a few seconds t
 then its unpublished part is discarded) by an ``atexit`` hook. ``docker stop`` sends
 SIGTERM, which Python does not turn into an exit on its own (and PID 1 ignores by
 default), so a SIGTERM handler that raises ``SystemExit`` is installed when nothing else
-handles SIGTERM. CA files left behind by a process that was killed are deleted at start.
+handles SIGTERM. CA files left behind by a process that was killed are deleted at start, unless
+another process holds the lock on the instance folder (see lock.py).
 """
 
 from __future__ import annotations
@@ -79,7 +80,7 @@ def init_gateway_mode(app: Any, get_setting: Optional[Callable[..., Any]] = None
     ctx = GatewayContext(home=gateway_home(app),
                          ca_dir=Path(app.instance_path) / "aiguard" / "ca",
                          get_setting=get_setting, record_log=record_log)
-    ctx.store.purge_ca_dir()          # left behind by a process that was killed
+    ctx.claim_instance()
     app.extensions[EXT_KEY] = ctx
     app.register_blueprint(bp)
     ctx.start_reaper()

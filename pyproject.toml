@@ -14,6 +14,8 @@ name = "aiguard-demo-kit"
 dynamic = ["version"]
 description = "AI Guard Demo Kit: set up and demonstrate Check Point AI Agent Security on a gateway"
 requires-python = ">=3.8"
+readme = "README.md"
+license = {text = "MIT"}
 dependencies = []
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -21,11 +23,15 @@ classifiers = [
     "Environment :: Console",
 ]
 
+[project.urls]
+Source = "https://github.com/alshawwaf/ai-guardrails-demo"
+
 [project.scripts]
 aiguard = "aiguard.cli:main"
 
 [tool.setuptools]
-packages = ["aiguard", "aiguard.templates"]
+packages = ["aiguard", "aiguard.cli", "aiguard.cli.commands", "aiguard.planning",
+            "aiguard.templates"]
 include-package-data = false
 
 [tool.setuptools.package-data]

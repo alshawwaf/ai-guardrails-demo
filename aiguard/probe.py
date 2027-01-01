@@ -1,4 +1,4 @@
-"""Send prompts to LLM developer APIs through the gateway and judge the result (spec 5.1).
+"""Send prompts to LLM developer APIs through the gateway and judge the result.
 
 Ported from ``ai_guard_test.py`` and extended:
 
@@ -15,17 +15,18 @@ Ported from ``ai_guard_test.py`` and extended:
 * :func:`local_ip_for` -- the source IP this computer uses towards a host
   (UDP ``connect`` trick; no packet is sent to the host).
 
-Verdicts (spec section 10):
+Verdicts:
 
 * ``BLOCKED`` -- a 3xx whose ``Location`` contains ``/UserCheck/``, a non-JSON
   block page (UserCheck / Check Point markers), or the connection was reset,
   aborted or closed after the prompt was sent ("connection terminated by the
-  network").
+  network"). When the certificate shows that the gateway did not decrypt the
+  connection, it cannot have read the prompt: only UserCheck markers still count.
 * ``ALLOWED`` -- a JSON reply from the provider, whatever the status: a 401
   with the provider's JSON error still means the prompt crossed the gateway.
 * ``UNKNOWN`` -- no reply before the timeout (a silent drop is possible;
-  ``correlate`` may upgrade it with a gateway log), or a reply that is neither
-  JSON nor a block page.
+  ``correlate`` may upgrade it with a gateway log), a reply that is neither
+  JSON nor a block page, or a closed connection that was not inspected.
 * ``ERROR`` -- the prompt was never sent: cannot connect, TLS handshake or
   certificate verification failed (the result carries the five-field error).
 
@@ -49,12 +50,14 @@ import socket
 import ssl
 import time
 from typing import Any, Callable, Dict, Optional, Tuple
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from . import __version__
 from . import redact as _redact
 from . import tlsutil
+from . import validate as _validate
 from .errors import AiguardError, ConnectError
+from .steps import Step
 
 __all__ = [
     "PROVIDERS",
@@ -206,15 +209,17 @@ def resolve_key(provider: str, api_key: Optional[str] = None) -> Tuple[str, str]
             key, source = env_value, "env"
         else:
             return DUMMY_KEY, "dummy"
-    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in key):
-        raise AiguardError(
-            "The %s API key contains control characters" % p.get("label", provider),
-            code="probe.bad_key",
-            why="A key with line breaks or control characters cannot be sent in an HTTP header.",
-            fix=["Copy the key again without spaces or line breaks"],
-            state="Nothing was sent.",
-        )
     _redact.register_secret(key)
+    try:
+        key = _validate.header_key(key)
+    except ValueError as exc:
+        raise AiguardError(
+            "The %s API key %s" % (p.get("label", provider), exc),
+            code="probe.bad_key",
+            why="Such a key cannot be sent in an HTTP header.",
+            fix=["Copy the key again from the provider's web page, without spaces or line breaks"],
+            state="Nothing was sent.",
+        ) from None
     return key, source
 
 
@@ -420,9 +425,9 @@ def _connect_error(exc: BaseException, host: str, port: int, *, tcp_ok: bool,
                  "never sent. A proxy or a firewall rule (URL Filtering / Application "
                  "Control) may be closing connections to %s, or the server does not speak "
                  "TLS 1.2+." % host),
-            fix=["Check SmartConsole Logs for %s from this computer (Drop / Block / Reject)"
-                 % host,
-                 "Check proxy settings on this computer (HTTPS_PROXY)",
+            fix=[Step("Check SmartConsole Logs for %s from {host} (Drop / Block / Reject)"
+                      % host),
+                 tlsutil.direct_step("Check for a transparent proxy on the way ({note})"),
                  "Try again: openssl s_client -connect %s:%d -servername %s </dev/null"
                  % (host, port, host)],
             state="The prompt was not sent.",
@@ -431,25 +436,24 @@ def _connect_error(exc: BaseException, host: str, port: int, *, tcp_ok: bool,
     if isinstance(exc, socket.gaierror):
         what = "Cannot resolve %s (DNS)" % host
         why = "This computer could not look up the address of %s." % host
-        fix = ["Check DNS on this computer: nslookup %s" % host,
-               "Check proxy settings (HTTPS_PROXY) if the network only allows a proxy"]
+        fix = [Step("Check DNS on {host}: nslookup %s" % host),
+               tlsutil.direct_step("Use a network that allows direct connections: {note}")]
     elif isinstance(exc, (socket.timeout, TimeoutError)):
         what = "Cannot reach %s:%d from this computer (no answer in %gs)" % (host, port, timeout)
         why = ("TCP connection attempts got no answer. A firewall may be dropping them, or "
                "there is no route to the internet from here.")
-        fix = ["Check the route from this computer to %s:%d (default gateway, proxy)"
-               % (host, port),
-               "Check SmartConsole Logs for Drop entries from this computer to %s" % host]
+        fix = [tlsutil.direct_step("Check the route from {host} to %s:%d (default gateway); {note}"
+                                   % (host, port)),
+               Step("Check SmartConsole Logs for Drop entries from {host} to %s" % host)]
     elif isinstance(exc, ConnectionRefusedError):
         what = "Connection to %s:%d was refused" % (host, port)
         why = "Something answered with a TCP reset: nothing listens there, or a device refused it."
         fix = ["Check the address and port",
-               "Check proxy settings (HTTPS_PROXY) and firewalls between this computer and %s"
-               % host]
+               tlsutil.direct_step("Check firewalls between {host} and %s ({note})" % host)]
     else:
         what = "Cannot reach %s:%d from this computer" % (host, port)
         why = "The TCP connection failed (see the message)."
-        fix = ["Check the network route, proxy (HTTPS_PROXY) and DNS for %s" % host]
+        fix = [tlsutil.direct_step("Check the network route and DNS for %s ({note})" % host)]
     return ConnectError(what, code="probe.connect", server_said=said, why=why, fix=fix,
                         state="The prompt was not sent.", details=details)
 
@@ -457,40 +461,18 @@ def _connect_error(exc: BaseException, host: str, port: int, *, tcp_ok: bool,
 # --------------------------------------------------------------------------- target
 
 
-def _parse_base_url(base_url: str) -> Tuple[str, int, str]:
-    text = str(base_url or "").strip()
+def parse_base_url(base_url: str) -> Tuple[str, int, str]:
+    """``(host, port, path prefix)`` of ``https://host[:port][/path]``; raises
+    :class:`AiguardError` (``probe.bad_url``) for anything else."""
     try:
-        parts = urlsplit(text)
-        port = parts.port
+        return _validate.https_url(base_url)
     except ValueError as exc:
-        raise AiguardError("Invalid base URL: %s" % _redact.redact(text),
-                           code="probe.bad_url", server_said=str(exc),
-                           fix=["Use https://host[:port][/path]"],
-                           state="Nothing was sent.") from exc
-    if parts.scheme.lower() != "https":
         raise AiguardError(
-            "The base URL must start with https://",
-            code="probe.bad_url",
-            why="Prompts are only sent over verified TLS (HTTPS Inspection needs HTTPS too).",
+            "The base URL %s" % exc, code="probe.bad_url",
+            why="Prompts are only sent over verified HTTPS, and keys only in headers, never in "
+                "a URL.",
             fix=["Use https://host[:port][/path]"],
-            state="Nothing was sent.",
-        )
-    if not parts.hostname:
-        raise AiguardError("The base URL has no host name", code="probe.bad_url",
-                           fix=["Use https://host[:port][/path]"], state="Nothing was sent.")
-    if parts.username or parts.password or "@" in parts.netloc:
-        raise AiguardError(
-            "The base URL must not contain credentials",
-            code="probe.bad_url",
-            why="Keys are sent in headers only, never in URLs.",
-            fix=["Remove user:password@ from the URL and pass the key separately"],
-            state="Nothing was sent.",
-        )
-    if parts.query or parts.fragment:
-        raise AiguardError("The base URL must not have a query string or fragment",
-                           code="probe.bad_url", fix=["Use https://host[:port][/path]"],
-                           state="Nothing was sent.")
-    return parts.hostname, int(port or 443), parts.path.rstrip("/")
+            state="Nothing was sent.") from None
 
 
 def _target(p: Dict[str, Any], model: str, base_url: Optional[str]) -> Tuple[str, int, str]:
@@ -498,7 +480,7 @@ def _target(p: Dict[str, Any], model: str, base_url: Optional[str]) -> Tuple[str
     if base_url is None and p.get("endpoint_env"):
         base_url = os.environ.get(p["endpoint_env"], "").strip() or None
     if base_url:
-        host, port, prefix = _parse_base_url(base_url)
+        host, port, prefix = parse_base_url(base_url)
         if prefix and not (path == prefix or path.startswith(prefix + "/")):
             # SDK-style base URLs often end in the API version (".../v1"): don't repeat it.
             path = prefix + path
@@ -630,10 +612,10 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
         dummy_key=(key_source == "dummy"), evidence="", prompt_id=pid, model=model_name,
         url=url, key_source=key_source, sent_epoch=sent_epoch,
     )
-    digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:12]
+    digest = hashlib.sha256(prompt.encode("utf-8", "backslashreplace")).hexdigest()[:12]
     _log(log, "info", "send", id=rid, provider=name, url=url, model=model_name,
          prompt_id=pid, expect=expect, prompt_len=len(prompt), prompt_sha256=digest,
-         prompt_head=_redact.redact(prompt[:60]), key=key_source, timeout=timeout)
+         prompt_head=_redact.redact(prompt)[:60], key=key_source, timeout=timeout)
 
     t0 = time.monotonic()
     conn = _ProbeConnection(host, port, context=ctx, timeout=timeout)
@@ -644,8 +626,7 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
         except ssl.SSLCertVerificationError as exc:
             err = tlsutil.trust_error(exc, host, "provider", port=port, ca_file=ca_file)
             _log_exception(log, err)
-            category = err.details.get("category")
-            result.inspected = True if category == "untrusted" else None
+            result.inspected = err.details.get("inspected")
             result.verdict, result.reason = "ERROR", err.what
             result.evidence = "TLS verification failed: %s" % (err.server_said or "")
             result.error = err.to_dict()
@@ -690,17 +671,15 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
                                  "is possible" % (result.http_status, timeout))
             return result
         except _TERMINATED as exc:
-            result.verdict = "BLOCKED"
-            result.evidence = "connection terminated by the network (%s)" % type(exc).__name__
-            result.reason = ("The connection was closed after the prompt was sent (%s). The "
-                             "gateway ends blocked requests this way." % type(exc).__name__)
+            _set_terminated(result, type(exc).__name__,
+                            "The connection was closed after the prompt was sent (%s)."
+                            % type(exc).__name__)
             return result
         except ssl.SSLError as exc:
-            result.verdict = "BLOCKED"
-            result.evidence = "connection terminated by the network (TLS alert: %s)" % (
-                getattr(exc, "reason", None) or type(exc).__name__)
-            result.reason = ("The TLS session was aborted after the prompt was sent (%s)."
-                             % _redact.redact(str(exc))[:160])
+            _set_terminated(result, "TLS alert: %s" % (getattr(exc, "reason", None)
+                                                       or type(exc).__name__),
+                            "The TLS session was aborted after the prompt was sent (%s)."
+                            % _redact.redact(str(exc))[:160])
             return result
         except http.client.HTTPException as exc:
             result.verdict = "UNKNOWN"
@@ -719,7 +698,7 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
                 why=("The TLS handshake worked, then the network failed before the reply arrived "
                      "(for example a lost route or a VPN that went down). This is not a block "
                      "by the gateway."),
-                fix=["Check this computer's network connection (route, VPN, proxy) to %s" % host,
+                fix=[Step("Check {host}'s network connection (route, VPN, proxy) to %s" % host),
                      "Send the prompt again"],
                 state="The prompt may or may not have reached the provider.",
                 details={"host": host, "port": port, "error": "%s: %s" % (type(exc).__name__, exc)})
@@ -730,6 +709,9 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
         result.snippet = _snippet(raw)
         verdict, evidence = classify_http(resp.status, result.content_type, raw,
                                           location=location)
+        if verdict == "BLOCKED" and result.inspected is False and "usercheck" not in evidence.lower():
+            # It came from the provider's side of an unbroken TLS connection.
+            verdict, evidence = "UNKNOWN", "%s, but %s" % (evidence, _not_inspected(result))
         result.verdict, result.evidence = verdict, evidence
         result.reason = _reason(verdict, evidence, result)
         return result
@@ -746,6 +728,27 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
              inspected=result.inspected, issuer=result.issuer, local_ip=result.local_ip,
              remote_ip=result.remote_ip, location=result.location,
              snippet=result.snippet or None, dummy_key=result.dummy_key)
+
+
+def is_bare_termination(result: ProbeResult) -> bool:
+    """The only evidence is a connection that ended (no block page, no redirect)."""
+    return str(result.evidence or "").startswith("connection terminated")
+
+
+def _not_inspected(result: ProbeResult) -> str:
+    return ("HTTPS Inspection did not decrypt this connection (issuer %s), so the gateway could "
+            "not read the prompt" % (result.issuer or "a public CA"))
+
+
+def _set_terminated(result: ProbeResult, how: str, what: str) -> None:
+    """Judge a connection that ended after the prompt was sent."""
+    result.evidence = "connection terminated by the network (%s)" % how
+    if result.inspected is False:
+        result.verdict = "UNKNOWN"
+        result.reason = "%s This is not proof of a block: %s." % (what, _not_inspected(result))
+    else:
+        result.verdict = "BLOCKED"
+        result.reason = "%s The gateway ends blocked requests this way." % what
 
 
 def _reason(verdict: str, evidence: str, r: ProbeResult) -> str:
@@ -772,13 +775,18 @@ def tls_probe(host: str, port: int = 443, *, ca_file: Optional[str] = None,
     tls_version, category, connect_error, error (five-field dict), ms``.
 
     ``status``: ``inspected`` (issuer not a public CA), ``not_inspected`` (public CA),
-    ``untrusted`` (verification failed: self-signed / unknown issuer -> inspected by a
-    CA this computer does not trust), ``tls_error`` (other verification or handshake
+    ``untrusted`` (verification failed: self-signed / unknown issuer -> probably inspected
+    by a CA this computer does not trust; ``inspected`` is None when this computer has no
+    CA list to compare with), ``tls_error`` (other verification or handshake
     failure) or ``connect_error``. A bad ``ca_file`` raises TlsTrustError.
     """
-    name = (host or "").strip().strip("[]")
-    if not name:
+    if not (host or "").strip():
         raise AiguardError("No host given", code="probe.bad_host")
+    try:
+        name = _validate.hostname(host)
+    except ValueError as exc:
+        raise AiguardError("The host to test %s" % exc, code="probe.bad_host",
+                           state="No connection was made.") from None
     port = int(port or 443)
     timeout = _check_timeout(timeout)
     ctx = tlsutil.make_context(ca_file)
@@ -798,7 +806,7 @@ def tls_probe(host: str, port: int = 443, *, ca_file: Optional[str] = None,
         category = err.details.get("category")
         out["verify_error"] = err.server_said
         out["category"] = category
-        out["inspected"] = True if category == "untrusted" else None
+        out["inspected"] = err.details.get("inspected")
         out["status"] = "untrusted" if category == "untrusted" else "tls_error"
         out["error"] = err.to_dict()
     except (OSError, ssl.SSLError, ValueError) as exc:

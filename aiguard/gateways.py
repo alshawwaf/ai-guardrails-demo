@@ -1,4 +1,4 @@
-"""Gateway discovery (spec 3.4, section 10).
+"""Gateway discovery.
 
 * :func:`discover` -- ``show-gateways-and-servers`` (details-level full, paged): security
   gateways and clusters only (cluster members, management and log servers are left
@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import redact as _redact
 from .errors import MgmtApiError
 from .mgmt import api_date_posix, api_date_text
+from .steps import Step
 
 __all__ = [
     "GatewayInfo",
@@ -44,7 +45,7 @@ __all__ = [
     "CLUSTER_INTERFACE_LIMIT",
 ]
 
-# Keys every GatewayInfo.blades dict has (spec 3.4) ...
+# Keys every GatewayInfo.blades dict has ...
 BLADE_KEYS: Tuple[str, ...] = (
     "firewall", "application_control", "url_filtering", "content_awareness", "ips",
     "anti_bot", "anti_virus", "threat_emulation", "https_inspection", "ai_security",
@@ -578,3 +579,53 @@ def policy_state(client: Any, name: str, *, log: Any = None) -> Optional[Dict[st
                  policy=_redact.redact_obj(pol))
             return dict(pol)
     return None
+
+
+# --------------------------------------------------------------------------- policy package
+
+
+def object_name(value: Any) -> Optional[str]:
+    """Name (or uid) of an API object reference (dict or text)."""
+    if isinstance(value, dict):
+        name = value.get("name") or value.get("uid")
+        return str(name) if name else None
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def package_step(lead: str, note: str = "") -> Step:
+    """The fix step for a missing or unknown policy package."""
+    web_lead = {"Choose the package: ": "Choose the package: type its name in ",
+                "Then pass ": "Then type it in "}[lead]
+    return Step("%s--package <name>%s" % (lead, note),
+                web='%s"Policy package" (Preflight or Configure)%s' % (web_lead, note))
+
+
+def choose_package(client: Any, gw: Any, wanted: Optional[str]) -> Tuple[Optional[str], List[str]]:
+    """``(package, every package name)``: the one asked for, else the one installed on the
+    gateway, else the only one on the server. The list is read (and filled) only when the
+    first two are unknown; the package is None when there are several to choose from."""
+    name = (wanted or "").strip() or getattr(gw, "policy_package", None)
+    if name:
+        return name, []
+    pkgs = client.show_all("show-packages", {"details-level": "standard"}, key="packages")
+    names = [str(p.get("name")) for p in pkgs if isinstance(p, dict) and p.get("name")]
+    return (names[0] if len(names) == 1 else None), names
+
+
+def find_threat_layer(client: Any, pkg: Dict[str, Any], package: str) -> Optional[str]:
+    """The package's Threat Prevention layer, or None when it has none."""
+    layers = pkg.get("threat-layers")
+    if isinstance(layers, list):
+        names = [n for n in (object_name(x) for x in layers) if n]
+        return next((n for n in names if n.endswith("Threat Prevention")),
+                    names[0] if names else None)
+    if pkg.get("threat-prevention") is False:
+        return None
+    # The reply did not list layers at all: look for "<package> Threat Prevention".
+    found = client.show_all("show-threat-layers", {"details-level": "standard"}, key="threat-layers")
+    names = [n for n in (object_name(x) for x in found) if n]
+    preferred = ("%s Threat Prevention" % package).lower()
+    return next((n for n in names if n.lower() == preferred),
+                names[0] if len(names) == 1 else None)

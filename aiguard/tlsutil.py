@@ -1,4 +1,4 @@
-"""TLS helpers (spec 2.5). Verification is always on.
+"""TLS helpers. Verification is always on.
 
 * :func:`make_context` -- default trust store (+ optional ``--ca-file``), TLS 1.2+.
 * :class:`VerifiedHTTPSConnection` -- ``http.client.HTTPSConnection`` that can
@@ -20,16 +20,18 @@ import datetime as _dt
 import hashlib
 import http.client
 import ipaddress
+import os
 import re
-import socket
 import ssl
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .errors import TlsTrustError
+from .steps import OUTBOUND_CA, Step
 
 __all__ = [
     "make_context",
+    "system_ca_available",
     "VerifiedHTTPSConnection",
     "peer_summary",
     "fingerprint",
@@ -38,6 +40,22 @@ __all__ = [
     "trust_error",
     "classify_verify_error",
 ]
+
+# Fix steps that mention proxies: nothing in the kit reads the proxy variables.
+_DIRECT = "%s connects directly and does not use HTTPS_PROXY"
+
+
+def direct_step(text: str) -> Step:
+    """A fix step about the network path; ``{note}`` becomes the sentence about proxies."""
+    return Step(text.replace("{note}", _DIRECT % "aiguard"),
+                web=text.replace("{note}", _DIRECT % "AI Guard"))
+
+
+#: Where the web console takes the management server's CA.
+MGMT_CA = '"Management CA certificate (PEM)" on Connect'
+OLDER_PYTHON = Step("Or run aiguard with Python 3.8-3.12, which do not apply the strict checks",
+                    web="Or run this app with Python 3.12 or older, which does not apply the "
+                        "strict checks")
 
 # --------------------------------------------------------------------------- context
 
@@ -59,9 +77,13 @@ def make_context(ca_file: Optional[str] = None) -> ssl.SSLContext:
                 why="--ca-file must point to a PEM file with the certificate(s) to trust.",
                 fix=[
                     "Check the path and the file name: %s" % path,
-                    "Export the certificate again (management: the Gaia portal / ICA "
-                    "certificate; gateway: SmartConsole > Gateway > HTTPS Inspection > "
-                    "Step 2 export) and pass --ca-file <file.pem>",
+                    Step("Export the certificate again (management: the Gaia portal / ICA "
+                         "certificate; gateway: SmartConsole > Gateway > HTTPS Inspection > "
+                         "Step 2 export) and pass --ca-file <file.pem>",
+                         web="Export the certificate again and paste it in the console: the "
+                             "Gaia portal / ICA certificate on Connect, the gateway's outbound "
+                             "CA (SmartConsole > Gateway > HTTPS Inspection > Step 2 export) on "
+                             "Preflight"),
                 ],
                 state="No connection was made.",
                 details={"ca_file": str(path)},
@@ -71,7 +93,8 @@ def make_context(ca_file: Optional[str] = None) -> ssl.SSLContext:
                 "CA file is not a file: %s" % path,
                 code="tls.ca_file_invalid",
                 why="--ca-file takes one PEM file, not a directory.",
-                fix=["Pass the PEM file itself: --ca-file %s" % (path / "<file.pem>")],
+                fix=[Step("Pass the PEM file itself: --ca-file %s" % (path / "<file.pem>"),
+                          web="Upload the PEM file itself")],
                 state="No connection was made.",
                 details={"ca_file": str(path)},
             )
@@ -89,12 +112,24 @@ def make_context(ca_file: Optional[str] = None) -> ssl.SSLContext:
                 fix=[
                     "Make sure the file is readable by this user" if unreadable else
                     "Convert DER to PEM: openssl x509 -inform der -in <file.cer> -out <file.pem>",
-                    "Then pass --ca-file <file.pem>",
+                    Step("Then pass --ca-file <file.pem>", web="Then paste it in " + MGMT_CA),
                 ],
                 state="No connection was made.",
                 details={"ca_file": str(path)},
             ) from exc
     return ctx
+
+
+def system_ca_available() -> bool:
+    """Does this computer have a list of trusted CAs at all (a file, a directory or the
+    Windows store)? Without one, every certificate looks like it has an unknown issuer."""
+    if ssl.create_default_context().cert_store_stats().get("x509_ca"):
+        return True
+    capath = ssl.get_default_verify_paths().capath   # read by OpenSSL only when needed
+    try:
+        return bool(capath and os.listdir(capath))
+    except OSError:
+        return False
 
 
 # --------------------------------------------------------------------------- connection
@@ -372,7 +407,16 @@ def trust_error(e: BaseException, host: str, purpose: str, *, port: Optional[int
                                                  server_name)
     else:
         what, why, fix, state = _provider_text(category, host, port, target, ca_file)
-        if category == "untrusted":
+        # An unknown issuer means "probably inspected"; without a CA list it means nothing.
+        details["inspected"] = (True if category == "untrusted" and system_ca_available()
+                                else None)
+        if category == "untrusted" and details["inspected"] is None:
+            why = ("This computer has no list of trusted CAs, so Python cannot verify any "
+                   "certificate, and aiguard cannot tell whether the traffic is inspected.")
+            fix = ["Install the CA list for Python (Linux: the ca-certificates package; Python "
+                   "from python.org on macOS: run Install Certificates.command), then try "
+                   "again"] + fix
+        elif category == "untrusted":
             # A UI can offer this as a button (the fix text keeps the CLI command).
             details["action"] = {"id": "outbound-ca",
                                  "label": "Trust the outbound CA for the demo traffic",
@@ -385,17 +429,21 @@ def _management_text(category: str, host: str, port: int, target: str,
                      ca_file: Optional[str], server_name: Optional[str]
                      ) -> Tuple[str, str, List[str], str]:
     state = "No connection was made. Nothing was changed."
-    fp_step = ("Before trusting a certificate, compare its SHA1 fingerprint with the one "
-               "`api fingerprint` prints on the management server (Expert mode). On this "
-               "computer: " + _fp_command(host, port, server_name))
-    sk_step = ("Replace the Gaia portal certificate with one signed by the Check Point ICA "
+    fp_step = Step("Before trusting a certificate, compare its SHA1 fingerprint with the one "
+                   "`api fingerprint` prints on the management server (Expert mode). On {host}: "
+                   + _fp_command(host, port, server_name))
+    sk_text = ("Replace the Gaia portal certificate with one signed by the Check Point ICA "
                "that lists this address (%s) and the server's hostname as Subject "
                "Alternative Names (sk164382). Then export the ICA or portal certificate to "
-               "a PEM file and pass --ca-file <file.pem>" % host)
-    name_step = ("Or, if the certificate's Common Name / SAN is a DNS name, keep the address "
-                 "and add --server-name <name in the certificate> --ca-file <file.pem>: "
-                 "aiguard connects to %s and checks the certificate against that name"
-                 % host)
+               "a PEM file and " % host)
+    sk_step = Step(sk_text + "pass --ca-file <file.pem>", web=sk_text + "paste it in " + MGMT_CA)
+    name_text = "Or, if the certificate's Common Name / SAN is a DNS name, keep the address and "
+    name_step = Step(name_text + "add --server-name <name in the certificate> --ca-file "
+                     "<file.pem>: aiguard connects to %s and checks the certificate against "
+                     "that name" % host,
+                     web=name_text + 'enter that name in "Name in the certificate" on Connect, '
+                     'with the CA in "Management CA certificate (PEM)": AI Guard connects to %s '
+                     'and checks the certificate against that name' % host)
     if category in ("ip_mismatch", "hostname_mismatch"):
         what = "The management server's certificate is not valid for %s" % target
         if category == "ip_mismatch" or _is_ip(target):
@@ -429,31 +477,35 @@ def _management_text(category: str, host: str, port: int, target: str,
             "portal certificate is ICA-signed",
             "Compare its SHA1 fingerprint with `api fingerprint` on the server: "
             "openssl x509 -in <file.pem> -noout -fingerprint -sha1",
-            "Pass it with --ca-file <file.pem> (web console: paste the PEM text)",
+            Step("Pass it with --ca-file <file.pem> (web console: paste the PEM text)",
+                 web="Paste it in %s (Certificate trust)" % MGMT_CA),
         ]
         if _is_ip(host) and not server_name:
-            fix.append("Connecting by IP address: the default certificate has no IP in its "
-                       "Subject Alternative Name, so the name check fails next. Use "
-                       "--server-name <name in the certificate>, or replace the certificate "
-                       "with an ICA-signed one that lists the IP (sk164382)")
+            lead = ("Connecting by IP address: the default certificate has no IP in its Subject "
+                    "Alternative Name, so the name check fails next. ")
+            rest = (", or replace the certificate with an ICA-signed one that lists the IP "
+                    "(sk164382)")
+            fix.append(Step(lead + "Use --server-name <name in the certificate>" + rest,
+                            web=lead + "Enter the name from the certificate in \"Name in the "
+                            "certificate\" on Connect" + rest))
         return what, why, fix, state
     if category in ("expired", "not_yet_valid"):
         what = ("The management server's certificate has expired" if category == "expired"
                 else "The management server's certificate is not valid yet")
         why = "Certificates are only accepted inside their validity dates."
-        fix = ["Check the date, time and time zone on this computer and on the management "
-               "server", "Renew the Gaia portal certificate (sk164382), export it and pass "
-               "--ca-file <file.pem>"]
+        renew = "Renew the Gaia portal certificate (sk164382), export it and "
+        fix = [Step("Check the date, time and time zone on {host} and on the management server"),
+               Step(renew + "pass --ca-file <file.pem>", web=renew + "paste it in " + MGMT_CA)]
         return what, why, fix, state
     if category == "strict":
         what = "Python rejected the management server's certificate chain"
         why = ("Python 3.13 and later check certificates strictly (RFC 5280). The "
                "certificate or its CA is missing an extension Python requires (see the "
                "server message).")
-        fix = ["Re-issue the Gaia portal certificate signed by the Check Point ICA "
-               "(sk164382) and export the ICA certificate for --ca-file",
-               "Or run aiguard with Python 3.8-3.12, which do not apply the strict checks",
-               fp_step]
+        reissue = ("Re-issue the Gaia portal certificate signed by the Check Point ICA (sk164382) "
+                   "and export the ICA certificate")
+        fix = [Step(reissue + " for --ca-file", web=reissue + " and paste it in " + MGMT_CA),
+               OLDER_PYTHON, fp_step]
         return what, why, fix, state
     if category == "not_tls":
         what = "%s:%d did not answer with TLS" % (host, port)
@@ -476,16 +528,21 @@ def _management_text(category: str, host: str, port: int, target: str,
 def _provider_text(category: str, host: str, port: int, target: str,
                    ca_file: Optional[str]) -> Tuple[str, str, List[str], str]:
     state = "The request was not sent."
-    deploy = ("Deploy the gateway's outbound CA to this computer: SmartConsole > Gateway > "
-              "HTTPS Inspection > Step 2 (export the certificate, then deploy it with GPO or "
-              "import it into this computer's trust store; `aiguard trust-ca` shows the "
-              "commands)")
-    pass_ca = "Or pass --outbound-ca <outbound-ca.pem>"
+    deploy_text = ("Deploy the gateway's outbound CA to {host}: SmartConsole > Gateway > HTTPS "
+                   "Inspection > Step 2 (export the certificate, then deploy it with GPO or "
+                   "import it into {host}'s trust store; ")
+    deploy = Step(deploy_text + "`aiguard trust-ca` shows the commands)",
+                  web=deploy_text + "the outbound CA panel on Preflight shows how)",
+                  action=OUTBOUND_CA)
+    pass_ca = Step("Or pass --outbound-ca <outbound-ca.pem>",
+                   web='Or press "Export outbound CA" on Preflight (or paste the outbound CA '
+                       'there)', action=OUTBOUND_CA)
     if category == "untrusted":
         what = "This computer does not trust the certificate presented for %s" % host
-        why = ("A gateway (HTTPS Inspection) or a proxy re-signed the certificate for %s "
-               "with a CA this computer does not trust. Inspection is happening; this "
-               "computer just does not trust the gateway's outbound CA yet." % host)
+        why = ("The certificate for %s was signed by a CA this computer does not know. Most "
+               "likely the gateway (HTTPS Inspection) or a proxy re-signed it and its outbound "
+               "CA is not trusted here yet. An incomplete CA list on this computer gives the "
+               "same message." % host)
         if ca_file:
             why += (" The CA file %s does not contain the CA that signed it: export the "
                     "outbound CA from the gateway again." % ca_file)
@@ -495,8 +552,9 @@ def _provider_text(category: str, host: str, port: int, target: str,
         why = ("HTTPS Inspection re-signs certificates with the original name, so a name "
                "mismatch usually means a proxy, captive portal or DNS entry is redirecting "
                "%s." % host)
-        fix = ["Check DNS for %s on this computer (nslookup %s)" % (host, host),
-               "Check proxy settings (HTTPS_PROXY) and any captive portal",
+        fix = [Step("Check DNS for %s on {host} (nslookup %s)" % (host, host)),
+               direct_step("Check for a transparent proxy or a captive portal on this network "
+                           "({note})"),
                "See who issued it: openssl s_client -connect %s:%d -servername %s </dev/null"
                " | openssl x509 -noout -subject -issuer" % (host, port, host)]
         return what, why, fix, state
@@ -504,7 +562,7 @@ def _provider_text(category: str, host: str, port: int, target: str,
         what = "The certificate presented for %s is outside its validity dates" % host
         why = ("Either this computer's clock is wrong or the certificate (or the gateway's "
                "outbound CA) has expired.")
-        fix = ["Check the date, time and time zone on this computer",
+        fix = [Step("Check the date, time and time zone on {host}"),
                "Check the outbound CA validity: SmartConsole > Gateway > HTTPS Inspection > "
                "Step 1", pass_ca]
         return what, why, fix, state
@@ -515,10 +573,10 @@ def _provider_text(category: str, host: str, port: int, target: str,
                "requires (see the server message).")
         fix = ["Re-create the gateway's outbound CA with standard CA extensions "
                "(SmartConsole > Gateway > HTTPS Inspection > Step 1), then deploy it again",
-               "Or run aiguard with Python 3.8-3.12, which do not apply the strict checks"]
+               OLDER_PYTHON]
         return what, why, fix, state
     what = "TLS connection to %s:%d failed" % (host, port)
     why = "The TLS handshake failed (see the server message)."
-    fix = ["Check that this computer can reach %s:%d (proxy, DNS, firewall)" % (host, port),
+    fix = [Step("Check that {host} can reach %s:%d (proxy, DNS, firewall)" % (host, port)),
            deploy, pass_ca]
     return what, why, fix, state

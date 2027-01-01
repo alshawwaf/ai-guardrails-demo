@@ -1,4 +1,4 @@
-"""End-to-end tests for aiguard.engine.Session (spec 8) and aiguard.report.
+"""End-to-end tests for aiguard.engine.Session and aiguard.report.
 
 FakeMgmtServer (Management API), FakeProviderServer (an LLM API behind a "gateway" that
 blocks some prompts) and FakeLakeraServer (Lakera Guard) run on 127.0.0.1 over TLS that
@@ -27,6 +27,7 @@ from fakes import (FakeLakeraServer, FakeMgmtServer, FakeProviderServer,  # noqa
                    make_gateway, make_log, make_test_pki)
 
 from aiguard import engine as engine_mod  # noqa: E402
+from aiguard import redact  # noqa: E402
 from aiguard import report as report_mod  # noqa: E402
 from aiguard.engine import GUARD_KEY_WARNING, WILL_VALIDATE_LATER, Session  # noqa: E402
 from aiguard.errors import AiguardError, ApprovalError, LakeraError  # noqa: E402
@@ -494,6 +495,87 @@ def test_confirm_enforcement_not_blocked_is_diagnosed(make_session, mgmt, pki, p
     assert any("no gateway log" in x for x in session.enforcement["diagnosis"])
 
 
+def test_confirm_enforcement_ignores_an_old_log(make_session, mgmt, pki, provider):
+    """A timeout plus a Prevent log of an earlier run is not "enforcement confirmed"."""
+    srv = mgmt()
+    session = make_session()
+    ready(session, srv, pki)
+    now = dt.datetime.now(dt.timezone.utc)
+    srv.add_log(make_log(src="127.0.0.1", host="127.0.0.1",
+                         time_=now - dt.timedelta(seconds=148)))
+    provider.default_behavior = "timeout"
+    try:
+        r = session.confirm_enforcement()
+        assert r.verdict == "UNKNOWN" and r.evidence == "timeout" and r.log_match is None
+        assert session.enforcement["confirmed"] is False
+        assert any("not evidence for this prompt" in x for x in session.enforcement["diagnosis"])
+        assert session.summary()["with_log"] == 0
+        # the log of an earlier timeout is not used twice
+        srv.add_log(make_log(src="127.0.0.1", host="127.0.0.1", time_=at(r, 0.1)))
+        session.correlate()
+        assert r.verdict == "BLOCKED" and r.evidence == "gateway log"
+        r2 = session.confirm_enforcement()
+        assert r2.verdict == "UNKNOWN" and session.enforcement["confirmed"] is False
+    finally:
+        provider.default_behavior = None
+
+
+def test_dropped_connection_confirms_only_with_inspection_or_a_log(make_session, mgmt, pki,
+                                                                  provider, monkeypatch):
+    srv = mgmt()
+    session = make_session()
+    ready(session, srv, pki)
+    provider.default_behavior = "reset"
+    try:
+        r = session.confirm_enforcement()
+        assert r.inspected is True and session.enforcement["confirmed"] is True
+
+        def unreadable(sock):
+            raise ValueError("no certificate facts")
+
+        monkeypatch.setattr("aiguard.tlsutil.peer_summary", unreadable)
+        r = session.confirm_enforcement()
+        assert r.verdict == "BLOCKED" and r.inspected is None
+        assert session.enforcement["confirmed"] is False
+        assert "nothing shows that the gateway did it" in session.enforcement["diagnosis"][0]
+
+        real = session._correlate_results
+
+        def log_then_correlate(results):
+            srv.add_log(make_log(src="127.0.0.1", host="127.0.0.1", time_=at(results[-1])))
+            return real(results)
+
+        monkeypatch.setattr(session, "_correlate_results", log_then_correlate)
+        session.clear_results()     # one log cannot be told apart between same-second prompts
+        r = session.confirm_enforcement()
+        assert r.log_match["timely"] is True and session.enforcement["confirmed"] is True
+    finally:
+        provider.default_behavior = None
+
+
+def test_dropped_connection_with_a_public_certificate_is_not_enforcement(make_session, tmp_path):
+    public = make_test_pki(tmp_path, ca_cn="DigiCert Global G2", ca_org="DigiCert Inc")
+    with FakeProviderServer(public, default_behavior="reset") as srv:
+        session = make_session(provider_ca_file=public.ca_pem_path,
+                               provider_base_urls={"openai": srv.base_url})
+        r = session.confirm_enforcement()
+    assert r.verdict == "UNKNOWN" and session.enforcement["confirmed"] is False
+    assert session.enforcement["diagnosis"][0].startswith("HTTPS Inspection did not decrypt")
+
+
+def test_no_upgrade_when_the_connection_was_not_inspected(make_session, mgmt, pki):
+    srv = mgmt()
+    session = make_session()
+    connect(session, srv, pki)
+    now = dt.datetime.now(dt.timezone.utc)
+    r = fake_result(verdict="UNKNOWN", evidence="timeout", http_status=None, ms=1500,
+                    inspected=False, issuer="DigiCert", sent_epoch=now.timestamp())
+    session.results.append(r)
+    srv.add_log(make_log(src="127.0.0.1", host="api.openai.com", action="Prevent", time_=now))
+    session.correlate()
+    assert r.log_match and r.verdict == "UNKNOWN"
+
+
 def test_moderation_scene_warns_when_not_enabled(make_session, mgmt, pki):
     srv = mgmt()
     session = make_session()
@@ -577,7 +659,8 @@ def test_report_escapes_and_redacts(tmp_path):
     assert "<script>" not in html and "&lt;script&gt;" in html
     assert "&lt;b&gt;page&lt;/b&gt;" in html
     assert secret not in html and secret not in json_path.read_text(encoding="utf-8")
-    assert oct(json_path.stat().st_mode & 0o777) == oct(0o600)
+    if os.name == "posix":      # Windows has no permission bits to check
+        assert oct(json_path.stat().st_mode & 0o777) == oct(0o600)
     j2, h2 = report_mod.write_report(data, directory=tmp_path)
     assert j2 != json_path and h2 != html_path       # never overwrites
 
@@ -1062,3 +1145,300 @@ def test_errors_carry_machine_readable_actions(make_session, mgmt, pki):
         session.outbound_ca()
     assert ei.value.code == "plan.no_outbound_ca"
     assert ei.value.details["action"]["id"] == "outbound-ca"
+
+
+# --------------------------------------------------------------------------- audit: engine
+
+
+def test_close_that_comes_while_the_lock_is_released_still_closes(make_session, mgmt, pki):
+    """close() gives up waiting, and the operation ends before close() sets its flag."""
+    srv = mgmt()
+    session = make_session(busy_timeout=0.05)
+    ready(session, srv, pki)
+    real_lock = session._lock
+
+    class LateLock:
+        """acquire() times out once, although the lock is free right after that."""
+        timed_out = False
+
+        def acquire(self, *args, **kw):
+            if not self.timed_out and (args or kw):
+                self.timed_out = True
+                return False
+            return real_lock.acquire(*args, **kw)
+
+        def release(self):
+            real_lock.release()
+
+    session._lock = LateLock()
+    session.close()
+    assert session.client is None
+    assert srv.call_names()[-1] == "logout"
+
+
+def test_close_during_keepalive_is_carried_out(make_session, mgmt, pki, monkeypatch):
+    srv = mgmt()
+    session = make_session(busy_timeout=0.05)
+    ready(session, srv, pki)
+
+    def slow(_client):
+        t = threading.Thread(target=session.close)
+        t.start()
+        t.join(5)
+
+    monkeypatch.setattr(session, "_keepalive_if_idle", slow)
+    session.keepalive()
+    assert session.client is None
+
+
+def test_close_forgets_the_ai_key_in_the_plan(make_session, mgmt, pki):
+    srv = mgmt()
+    session = make_session()
+    ready(session, srv, pki)
+    key = secrets.token_hex(32)
+    session.set_lakera(key, "project-42")
+    plan = session.build_plan(PlanOptions(gateway="HQ-GW"))
+    result = session.apply(plan.plan_id)
+    assert key in repr([s.payload for s in plan.steps])
+    session.close()
+    assert session.plan is None
+    assert key not in repr([s.payload for s in plan.steps])
+    assert key not in repr([s.payload for s in result.steps]) and not plan._secrets
+
+
+@pytest.mark.parametrize("change", ["key", "project", "nothing"])
+def test_a_new_ai_key_or_project_drops_the_plan(make_session, mgmt, pki, change):
+    srv = mgmt()
+    session = make_session()
+    ready(session, srv, pki)
+    key = secrets.token_hex(32)
+    session.set_lakera(key, "project-42")
+    session.build_plan(PlanOptions(gateway="HQ-GW"))
+    session.set_lakera(secrets.token_hex(32) if change == "key" else key,
+                       "project-43" if change == "project" else "project-42")
+    assert (session.plan is None) is (change != "nothing")
+
+
+def test_rollback_keeps_the_moderation_answer_when_a_later_step_fails(make_session, mgmt, pki):
+    srv = mgmt()
+    session = make_session()
+    ready(session, srv, pki)
+    session.set_lakera(secrets.token_hex(32), "project-42")
+    plan = session.build_plan(PlanOptions(gateway="HQ-GW", moderation=True))
+    applied = session.apply(plan.plan_id)
+    assert session.moderation_enabled is True
+    srv.scenarios = set(srv.scenarios) | {"install_fails"}
+    result = session.rollback(applied.rollback_id)
+    assert not result.ok
+    assert srv.state.moderation == {"HQ-GW": False} and session.moderation_enabled is False
+
+
+def test_status_says_what_a_rollback_does_and_what_is_wrong(make_session, mgmt, pki,
+                                                            aiguard_home):
+    (aiguard_home / "state.json").write_text("{ damaged", encoding="utf-8")
+    first = make_session()
+    first.status()                                  # the first read sets the file aside
+    srv = mgmt()
+    session = make_session()
+    ready(session, srv, pki)
+    session.set_lakera(secrets.token_hex(32), "project-42")
+    session.apply(session.build_plan(PlanOptions(gateway="HQ-GW")).plan_id)
+    status = session.status()
+    assert any("state.json.corrupt-" in w for w in status["warnings"])
+    undo = status["rollbacks"][0]["undo"]
+    assert [u["step"] for u in undo] == ["rule", "profile", "client_host"]
+    assert all(u["describe"] and u["command"].startswith("delete-") for u in undo)
+
+
+def test_closing_line_claims_a_block_only_with_proof(make_session):
+    session = make_session()
+    after = engine_mod._scenes.get_scene("injection").after
+
+
+    def result(verdict, expect, **kw):
+        values = {f.name: None for f in dataclasses.fields(ProbeResult)
+                  if f.default is dataclasses.MISSING}
+        values.update(verdict=verdict, expect=expect, inspected=True, **kw)
+        return ProbeResult(**values)
+
+    block = result("BLOCKED", "block", evidence="usercheck")
+    session._proves_enforcement = lambda r: r.evidence == "usercheck"
+    assert session.closing_line("injection", [block, block]) == after
+    unsure = dataclasses.replace(block, evidence="timeout")
+    missed = result("ALLOWED", "block")
+    for results in ([], [block, unsure], [block, missed]):
+        text = session.closing_line("injection", results)
+        assert text and text != after
+    fine = result("ALLOWED", "allow")
+    everyday = engine_mod._scenes.get_scene("everyday").after
+    assert session.closing_line("everyday", [fine]) == everyday
+    assert session.closing_line("everyday", [dataclasses.replace(fine, inspected=None)]) != everyday
+
+
+def test_report_redacts_a_prompt_before_it_shortens_it():
+    key = "fakeword" + secrets.token_hex(20)
+    redact.register_secret(key, keep_tail=False)
+    for pad in range(report_mod.PROMPT_CHARS - 40, report_mod.PROMPT_CHARS, 7):
+        assert key[:12] not in report_mod._short_prompt("x" * pad + " " + key)["prompt"]
+
+
+# --------------------------------------------------------------------------- one server per key
+
+
+def test_the_ai_key_is_forgotten_on_another_management_server(make_session, mgmt, pki, lakera_srv):
+    first, second = mgmt(), mgmt()
+    session = make_session()
+    ready(session, first, pki)
+    key = lakera_srv.valid_key
+    session.set_lakera(key, lakera_srv.project_id)
+    session.build_plan(PlanOptions(gateway="HQ-GW"))
+    assert connect(session, first, pki)["lakera_cleared"] is False       # the same server
+    assert session.lakera["masked_key"] and session.plan is not None
+    assert ready(session, second, pki) and session.plan is None
+    assert session.lakera["masked_key"] == ""
+    with pytest.raises(AiguardError):
+        session.build_plan(PlanOptions(gateway="HQ-GW", lakera_project_id=lakera_srv.project_id))
+    assert second.find("threat-profile", "AIGuard-Demo") is None
+    assert key not in json.dumps(second.calls, default=str)
+
+
+def test_a_key_set_before_connecting_belongs_to_the_first_server(make_session, mgmt, pki,
+                                                                 lakera_srv):
+    first, second = mgmt(), mgmt()
+    session = make_session()
+    session.set_lakera(lakera_srv.valid_key, lakera_srv.project_id)
+    assert connect(session, first, pki)["lakera_cleared"] is False
+    assert session.lakera["masked_key"]
+    assert connect(session, second, pki)["lakera_cleared"] is True
+
+
+def test_a_plan_is_not_applied_on_another_server(make_session, mgmt, pki, lakera_srv):
+    srv = mgmt()
+    session = make_session()
+    ready(session, srv, pki)
+    session.set_lakera(lakera_srv.valid_key, lakera_srv.project_id)
+    plan = session.build_plan(PlanOptions(gateway="HQ-GW"))
+    plan.server = "192.0.2.77"
+    with pytest.raises(AiguardError) as ei:
+        session.apply(plan.plan_id)
+    assert "another management server" in ei.value.what and srv.state.publish_count == 0
+
+
+def test_a_failed_reconnect_keeps_the_working_session(make_session, mgmt, pki, lakera_srv):
+    srv, refuses = mgmt(), mgmt(scenario="forbidden_ip")
+    session = make_session()
+    ready(session, srv, pki)
+    session.set_lakera(lakera_srv.valid_key, lakera_srv.project_id)
+    plan = session.build_plan(PlanOptions(gateway="HQ-GW"))
+    with pytest.raises(AiguardError) as ei:
+        connect(session, refuses, pki)
+    assert "You are still connected to 127.0.0.1." in ei.value.state
+    assert session.client.logged_in and session.client.port == srv.port
+    assert session.plan is plan and session.gateway.name == "HQ-GW"
+    assert session.apply(plan.plan_id).ok
+    # a login that works ends the old one
+    connect(session, srv, pki)
+    assert len(srv.state.sessions) == 1
+
+
+def test_the_https_fix_does_not_replace_the_demo_plan(make_session, mgmt, pki, lakera_srv):
+    srv = mgmt()
+    srv.gateway("HQ-GW")["enable-https-inspection"] = False
+    session = make_session()
+    ready(session, srv, pki)
+    session.set_lakera(lakera_srv.valid_key, lakera_srv.project_id)
+    demo = session.build_plan(PlanOptions(gateway="HQ-GW"))
+    fix = session.build_https_plan()
+    assert session.plan is demo and session.https_plan is fix
+    status = session.status()
+    assert status["plan"]["plan_id"] == demo.plan_id
+    assert status["https_plan"]["plan_id"] == fix.plan_id
+    res = session.apply(fix.plan_id)
+    assert res.ok and session.plan is demo
+    assert session.rollback(res.rollback_id).ok
+    assert session.https_plan is None and session.plan is demo
+
+
+def test_the_demo_policy_is_known_after_a_reconnect(make_session, mgmt, pki):
+    srv = mgmt()
+    session = make_session()
+    assert session.demo_policy()["state"] == "unknown"
+    res = apply_demo(session, srv, pki)
+    assert session.demo_policy()["state"] == "installed"
+    session.build_plan(PlanOptions(gateway="HQ-GW"))        # a newer plan changes nothing yet
+    assert session.status()["step"] == "demo"
+
+    later = make_session()
+    ready(later, srv, pki)
+    known = later.status()["demo_policy"]
+    assert known["state"] == "installed" and known["rollback_id"] == res.rollback_id
+    assert known["installed_at"]
+    assert later.rollback(res.rollback_id).ok
+    assert later.demo_policy()["state"] == "not_installed"
+    assert session.demo_policy()["state"] == "not_installed"
+
+
+@pytest.mark.parametrize("statuses,state", [
+    ([], "not_installed"),
+    (["discarded"], "not_installed"),
+    (["published"], "not_installed"),
+    (["installed"], "installed"),
+    (["installed", "published"], "installed"),
+    (["rolled-back", "installed"], "installed"),
+    (["installed", "rolled-back"], "unknown"),
+    (["installed", "publish-unknown"], "unknown"),
+    (["rollback-partial"], "unknown"),
+    (["rolled-back"], "not_installed"),
+])
+def test_demo_policy_state_reads_the_rollback_points(statuses, state):
+    from aiguard.state import demo_policy_state
+
+    points = [{"id": str(i), "status": s} for i, s in enumerate(statuses)]
+    points.append({"id": "fix", "status": "installed", "template": "https-inspection"})
+    found = demo_policy_state(points)
+    assert found["state"] == state and found["text"]
+
+
+# --------------------------------------------------------------------------- review
+
+
+def test_close_forgets_the_ai_key_of_an_earlier_apply(make_session, mgmt, pki):
+    """The demo apply is kept next to the last apply, also after a new plan and the HTTPS fix."""
+    srv = mgmt()
+    srv.gateway("HQ-GW")["enable-https-inspection"] = False
+    session = make_session()
+    ready(session, srv, pki)
+    key = secrets.token_hex(32)
+    session.set_lakera(key, "project-42")
+    applied = session.apply(session.build_plan(PlanOptions(gateway="HQ-GW")).plan_id)
+    session.build_plan(PlanOptions(gateway="HQ-GW"))
+    session.apply(session.build_https_plan().plan_id)
+    assert key in repr([s.payload for s in applied.steps])
+    session.close()
+    assert key not in repr([s.payload for s in applied.steps])
+
+
+def test_a_key_set_after_the_session_expired_stays_with_its_server(make_session, mgmt, pki,
+                                                                   lakera_srv):
+    first, second = mgmt(), mgmt()
+    session = make_session()
+    ready(session, first, pki)
+    session.client._creds = {}          # cannot log in again
+    first.state.sessions.clear()
+    with pytest.raises(AiguardError):
+        session.client.call("show-session", {})
+    assert session.status()["session_expired"] is True
+    session.set_lakera(lakera_srv.valid_key, lakera_srv.project_id)
+    assert connect(session, second, pki)["lakera_cleared"] is True
+    assert session.lakera["masked_key"] == ""
+
+
+def test_status_lists_this_servers_points_behind_those_of_another(make_session, mgmt, pki):
+    srv = mgmt()
+    session = make_session()
+    connect(session, srv, pki)
+    ours = session.state.add_rollback({"server": "127.0.0.1", "status": "installed",
+                                       "objects": []})
+    for _ in range(10):
+        session.state.add_rollback({"server": "192.0.2.77", "status": "installed", "objects": []})
+    assert [p["id"] for p in session.status()["rollbacks"]] == [ours]

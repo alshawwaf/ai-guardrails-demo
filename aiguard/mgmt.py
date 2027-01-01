@@ -1,4 +1,4 @@
-"""Check Point Management API client (spec 3.1 - 3.3, section 10).
+"""Check Point Management API client.
 
 * :class:`MgmtClient` -- JSON over verified HTTPS (``tlsutil.VerifiedHTTPSConnection``),
   one connection per call. Every call is logged to the :class:`~aiguard.runlog.RunLog`
@@ -40,7 +40,10 @@ from urllib.parse import urlsplit
 from . import __version__
 from . import redact as _redact
 from . import tlsutil
+from . import validate as _validate
 from .errors import AiguardError, ConnectError, MgmtApiError
+from .runlog import NullLog
+from .steps import Step
 
 __all__ = [
     "MgmtClient",
@@ -56,6 +59,7 @@ __all__ = [
     "outbound_certificate_info",
     "failing_rule",
     "REQUESTED_SESSION_TIMEOUT",
+    "parse_iso8601",
     "api_date_posix",
     "api_date_text",
     "task_start_posix",
@@ -263,18 +267,12 @@ def outbound_certificate_info(reply: Optional[Dict[str, Any]]) -> Dict[str, Any]
     return out
 
 
-class _NullLog(object):
-    """Stand-in when no RunLog is given (never writes anything)."""
+# They open, keep or end a session; they never change the policy.
+_SESSION_COMMANDS = frozenset({"login", "login-to-domain", "logout", "discard", "keepalive"})
 
-    path = None
 
-    def event(self, *a: Any, **k: Any) -> int:
-        return 0
-
-    debug = info = warn = warning = error = hint = event
-
-    def exception(self, err: BaseException, component: str) -> int:
-        return 0
+def _changes_nothing(command: str) -> bool:
+    return command.startswith(("show-", "test-", "verify-")) or command == "keepalive"
 
 
 def _is_read_only_command(command: str) -> bool:
@@ -294,27 +292,38 @@ def _parse_server(server: str, port: int) -> Tuple[str, int, str]:
             code="connect.no_server",
             why="aiguard needs the IP address or name of the Security Management Server "
                 "(or Multi-Domain Server).",
-            fix=["Pass --server <address> (web console: the Server field)"],
+            fix=[Step("Pass --server <address> (web console: the Server field)",
+                      web="Enter the management server address on Connect")],
             state="No connection was made.")
-    prefix = ""
-    if "://" not in text and (text.count(":") == 1 or text.startswith("[")):
-        text = "https://" + text
-    if "://" in text:
-        parts = urlsplit(text)
-        host = parts.hostname or ""
-        try:
-            if parts.port:
-                port = parts.port
-        except ValueError:
-            pass
-        path = (parts.path or "").rstrip("/")
-        if path.endswith("/web_api"):
-            path = path[: -len("/web_api")]
-        prefix = path
-    else:
-        host = text
-    host = host.strip().strip("[]")
-    return host, int(port or 443), prefix
+    url = text if "://" in text else "https://" + text
+    try:
+        _scheme, host, own_port, prefix = _validate.split_url(url)
+        real_port = own_port or _validate.port_number(port or 443)
+    except ValueError as exc:
+        raise ConnectError(
+            "The management server address %s" % exc,
+            code="connect.bad_port" if "port" in str(exc) else "connect.bad_server",
+            why="aiguard could not read '%s' as an address." % _redact.redact(text)[:100],
+            fix=["Use an IP address or a name, with the port after a colon when it is not 443: "
+                 "192.0.2.10 or mgmt.example.com:4434"],
+            state="No connection was made.") from None
+    if prefix.endswith("/web_api"):
+        prefix = prefix[: -len("/web_api")]
+    return host, real_port, prefix
+
+
+def _parse_server_name(name: Optional[str]) -> Optional[str]:
+    """The name to check the certificate against, or None."""
+    if not (name or "").strip():
+        return None
+    try:
+        return _validate.hostname(name)
+    except ValueError as exc:
+        raise ConnectError(
+            "The certificate name %s" % exc, code="connect.bad_server_name",
+            fix=["Use the Common Name or a Subject Alternative Name from the management "
+                 "server's certificate"],
+            state="No connection was made.") from None
 
 
 def _decode_body(data: Any) -> Any:
@@ -363,7 +372,7 @@ def _html_text(text: str, limit: int = 500) -> str:
     if not body:
         m = re.search(r"(?is)<title[^>]*>(.*?)</title>", text)
         body = html.unescape(m.group(1)).strip() if m else text.strip()
-    return body[:limit]
+    return _redact.redact(body)[:limit]
 
 
 _FAILING_RULE_RE = re.compile(
@@ -398,8 +407,10 @@ def _cap(text: str) -> str:
 
 
 def _truncate(obj: Any, limit: int = 2000) -> Any:
-    """Keep error bodies in logs readable."""
+    """Keep error bodies in logs readable. Redacts first: a secret cut in half by the limit
+    is no longer recognised."""
     if isinstance(obj, str) and len(obj) > limit:
+        obj = _redact.redact(obj)
         return obj[:limit] + "...(%d more characters)" % (len(obj) - limit)
     return obj
 
@@ -439,8 +450,8 @@ def _explain(command: str, http_status: Optional[int], body: Any, *,
     common = dict(command=command, http_status=status)
 
     if not isinstance(parsed, dict):
-        text = parsed if isinstance(parsed, str) else json.dumps(parsed)[:2000]
-        said = _html_text(text) if "<" in text else text.strip()[:500]
+        text = parsed if isinstance(parsed, str) else json.dumps(parsed)
+        said = _html_text(text) if "<" in text else _redact.redact(text.strip())[:500]
         low = text.lower()
         details = {"body": _truncate(text), "server": server, "port": port}
         if status == 403 or "permission to access" in low or "access to the api server is forbidden" in low:
@@ -505,8 +516,10 @@ def _explain(command: str, http_status: Optional[int], body: Any, *,
             why="Since R81 the Management API accepts at most 3 remote logins per minute for "
                 "each administrator and domain.",
             fix=["Wait one minute, then try again",
-                 "Do not run several aiguard sessions or scripts with this administrator at the "
-                 "same time: aiguard reuses one session per run"],
+                 Step("Do not run several aiguard sessions or scripts with this administrator at "
+                      "the same time: aiguard reuses one session per run",
+                      web="Do not use several browsers or scripts with this administrator at "
+                          "the same time: each one logs in")],
             state="Not logged in. Nothing was changed." if command == "login" else None,
             details=details, **common)
 
@@ -601,7 +614,8 @@ def _explain(command: str, http_status: Optional[int], body: Any, *,
             fix = ["SmartConsole > Manage & Settings > Permissions & Administrators > Permission "
                    "Profiles > (profile) > Gateways: Run One Time Script",
                    "Publish, then connect again",
-                   "Or run the gateway commands by hand (aiguard shows them)"]
+                   Step("Or run the gateway commands by hand (aiguard shows them)",
+                        web="Or run the gateway commands by hand (AI Guard shows them)")]
             why = "The administrator's permission profile does not allow running scripts on gateways."
         else:
             fix = [_API_LOGIN_PERMISSION, "Publish, then connect again"]
@@ -636,7 +650,9 @@ def _explain(command: str, http_status: Optional[int], body: Any, *,
             "This management server does not support the requested API version",
             code="mgmt.api_version", server_said=said_all,
             why="The request asked for a Management API version this server does not have.",
-            fix=["Check the management version with `aiguard status`", _CHECK_LOG],
+            fix=[Step("Check the management version with `aiguard status`",
+                      web="Check the management version shown on Connect after you connect"),
+                 _CHECK_LOG],
             details=details, **common)
 
     if status is not None and status >= 500:
@@ -717,6 +733,32 @@ def _level_for(kind: Any) -> str:
     return "info"
 
 
+def parse_iso8601(text: str) -> Optional[_dt.datetime]:
+    """A time from ISO 8601 text as Check Point writes it ("+0300", any number of decimals);
+    UTC when it has no zone. None when it cannot be read."""
+    value = text.strip()
+    if not value:
+        return None
+    if value.endswith(("Z", "z")):
+        value = value[:-1] + "+00:00"
+    # +0000 -> +00:00 (Python 3.8 fromisoformat needs the colon)
+    value = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", value)
+    # more than 6 fractional digits
+    value = re.sub(r"(\.\d{6})\d+", r"\1", value)
+    # 1-5 fractional digits are fine for 3.11+, pad for 3.8-3.10
+    m = re.search(r"\.(\d{1,5})(?=[+-]|$)", value)
+    if m:
+        value = value[:m.start(1)] + m.group(1).ljust(6, "0") + value[m.end(1):]
+    value = value.replace(" ", "T", 1) if re.match(r"^\d{4}-\d{2}-\d{2} \d", value) else value
+    try:
+        ts = _dt.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=_dt.timezone.utc)
+    return ts.astimezone(_dt.timezone.utc)
+
+
 def api_date_posix(value: Any) -> Optional[int]:
     """Milliseconds since the epoch from an ApiDateReply (``{posix, iso-8601}``), a
     number, or an ISO 8601 text; None when it cannot be read."""
@@ -727,21 +769,8 @@ def api_date_posix(value: Any) -> Optional[int]:
         value = value.get("iso-8601")
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return int(value)
-    if isinstance(value, str) and value.strip():
-        text = value.strip()
-        if text.endswith("Z"):
-            text = text[:-1] + "+00:00"
-        m = re.match(r"^(.*[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)([+-]\d{2})(\d{2})$", text)
-        if m:   # Check Point writes "+0300"
-            text = "%s%s:%s" % m.groups()
-        try:
-            ts = _dt.datetime.fromisoformat(text)
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=_dt.timezone.utc)
-            return int(ts.timestamp() * 1000)
-        except ValueError:
-            return None
-    return None
+    ts = parse_iso8601(value) if isinstance(value, str) else None
+    return int(ts.timestamp() * 1000) if ts is not None else None
 
 
 def api_date_text(value: Any) -> Optional[str]:
@@ -858,9 +887,9 @@ class MgmtClient(object):
         self.port: int = real_port
         self.base_path: str = prefix + "/web_api"
         self.ca_file: Optional[str] = str(ca_file) if ca_file else None
-        self.server_name: Optional[str] = (server_name or "").strip() or None
+        self.server_name: Optional[str] = _parse_server_name(server_name)
         self.timeout: float = float(timeout or 60)
-        self.log = log if log is not None else _NullLog()
+        self.log = log if log is not None else NullLog()
         self.task_poll: float = 2.0
         try:
             self._context: ssl.SSLContext = tlsutil.make_context(self.ca_file)
@@ -929,18 +958,30 @@ class MgmtClient(object):
 
     # ------------------------------------------------------------------ transport
 
-    def _connect_error(self, kind: str, exc: BaseException, timeout: float) -> ConnectError:
+    def _connect_error(self, kind: str, exc: BaseException, timeout: float, *,
+                       command: str, sent: bool) -> ConnectError:
+        """``sent``: the TLS connection was up, so the server may have the request."""
         target = "%s:%d" % (self.server, self.port)
         port_step = ("Check the address and port %d: the Management API uses the Gaia portal "
                      "web port (443 by default; some servers use 4434, see the url in "
                      "`api status`)" % self.port)
         api_step = ("On the management server run: api status (expect 'Overall API Status: "
                     "Started'); if it is stopped: api start")
-        fw_step = ("Check that firewalls between this computer and the management server allow "
-                   "TCP %d" % self.port)
-        state = "No connection was made. Nothing was changed."
+        fw_step = Step("Check that firewalls between {host} and the management server allow "
+                       "TCP %d" % self.port)
+        check_first: List[str] = []
+        if not sent:
+            state = "No connection was made. Nothing was changed."
+        elif _changes_nothing(command):
+            state = "The request was sent, but no full reply arrived. Nothing was changed."
+        else:
+            state = "The request may or may not have been processed; nothing else was sent."
+            if command not in _SESSION_COMMANDS:
+                check_first = ["Check in SmartConsole whether the change is already there before "
+                               "you try again"]
         said = "%s: %s" % (type(exc).__name__, exc)
-        details = {"server": self.server, "port": self.port, "error": said}
+        details = {"server": self.server, "port": self.port, "error": said,
+                   "request_sent": sent}
         if kind == "refused":
             return ConnectError(
                 "Cannot connect to the management server at %s (connection refused)" % target,
@@ -948,6 +989,14 @@ class MgmtClient(object):
                 why="Nothing accepted the connection on port %d. The Management API may be "
                     "stopped, or the port is wrong." % self.port,
                 fix=[port_step, api_step, fw_step], state=state, details=details)
+        if kind == "timeout" and sent:
+            return ConnectError(
+                "The management server at %s did not answer within %gs" % (target, timeout),
+                code="connect.timeout", server_said=said,
+                why="The server accepted the connection, but no reply to %s arrived in time. It "
+                    "may be busy, or still working on the request." % command,
+                fix=check_first + [api_step, "Try again in a moment"],
+                state=state, details=details)
         if kind == "timeout":
             return ConnectError(
                 "The management server at %s did not answer within %gs" % (target, timeout),
@@ -961,30 +1010,33 @@ class MgmtClient(object):
                 code="connect.dns", server_said=said,
                 why="This computer's DNS does not know that name.",
                 fix=["Check the spelling of the server name",
-                     "Or connect by IP address and add --server-name <name in the certificate>",
-                     "Check this computer's DNS settings (nslookup %s)" % self.server],
+                     Step("Or connect by IP address and add --server-name <name in the "
+                          "certificate>",
+                          web='Or connect by IP address and enter the name from the certificate '
+                              'in "Name in the certificate" on Connect'),
+                     Step("Check {host}'s DNS settings (nslookup %s)" % self.server)],
                 state=state, details=details)
-        if kind == "unreachable":
+        if kind == "unreachable" and not sent:
             return ConnectError(
                 "No network route to the management server %s" % target,
                 code="connect.unreachable", server_said=said,
                 why="This computer has no route to that address (wrong network, VPN down, or "
                     "the address is wrong).",
-                fix=[port_step, "Check this computer's network connection and VPN", fw_step],
+                fix=[port_step, Step("Check {host}'s network connection and VPN"), fw_step],
                 state=state, details=details)
         if kind == "reset":
             return ConnectError(
                 "The management server %s closed the connection" % target,
                 code="connect.reset", server_said=said,
-                why="The connection was closed before a full reply arrived.",
-                fix=[api_step, fw_step, "Try again"],
-                state="The request may or may not have been processed; nothing else was sent.",
-                details=details)
+                why=("The connection was closed before a full reply arrived." if sent else
+                     "The connection was closed before the request could be sent."),
+                fix=check_first + [api_step, fw_step, "Try again"],
+                state=state, details=details)
         return ConnectError(
             "Cannot talk to the management server at %s" % target,
             code="connect.error", server_said=said,
             why="A network error stopped the request.",
-            fix=[port_step, api_step, fw_step], state=state, details=details)
+            fix=check_first + [port_step, api_step, fw_step], state=state, details=details)
 
     def _note_peer(self, conn: tlsutil.VerifiedHTTPSConnection) -> None:
         peer = getattr(conn, "peer", None)
@@ -1021,18 +1073,23 @@ class MgmtClient(object):
         if sid:
             headers["X-chkp-sid"] = sid
         path = "%s/%s" % (self.base_path, command)
+
+        def fail(kind: str, exc: BaseException) -> ConnectError:
+            return self._connect_error(kind, exc, t, command=command, sent=sent)
+
+        sent = False     # True from the moment the request can reach the server
         attempts = 2 if _is_read_only_command(command) else 1
         for attempt in range(attempts):
             t0 = time.monotonic()
             conn = tlsutil.VerifiedHTTPSConnection(self.server, self.port, context=self._context,
                                                    server_hostname=self.server_name, timeout=t)
-            phase = "connect"
+            sent = False
             err: Optional[AiguardError] = None
             retry = False
             try:
                 conn.connect()
                 self._note_peer(conn)
-                phase = "request"
+                sent = True
                 conn.request("POST", path, body=body, headers=headers)
                 resp = conn.getresponse()
                 data = resp.read()
@@ -1047,31 +1104,31 @@ class MgmtClient(object):
                 eof = isinstance(exc, (ssl.SSLEOFError, ssl.SSLZeroReturnError))
                 if eof and attempt + 1 < attempts:
                     retry = True
-                elif phase == "connect":
+                elif not sent:
                     err = tlsutil.trust_error(exc, self.server, "management", port=self.port,
                                               ca_file=self.ca_file, server_name=self.server_name)
                 else:
-                    err = self._connect_error("reset", exc, t)
+                    err = fail("reset", exc)
             except socket.gaierror as exc:
-                err = self._connect_error("dns", exc, t)
+                err = fail("dns", exc)
             except (socket.timeout, TimeoutError) as exc:
-                err = self._connect_error("timeout", exc, t)
+                err = fail("timeout", exc)
             except ConnectionRefusedError as exc:
-                err = self._connect_error("refused", exc, t)
+                err = fail("refused", exc)
             except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
                     http.client.RemoteDisconnected, http.client.IncompleteRead) as exc:
                 if attempt + 1 < attempts:
                     retry = True
                 else:
-                    err = self._connect_error("reset", exc, t)
+                    err = fail("reset", exc)
             except OSError as exc:
                 unreachable = {getattr(errno, n, None) for n in
                                ("EHOSTUNREACH", "ENETUNREACH", "EHOSTDOWN", "ENETDOWN",
                                 "WSAEHOSTUNREACH", "WSAENETUNREACH")} - {None}
                 kind = "unreachable" if exc.errno in unreachable else "other"
-                err = self._connect_error(kind, exc, t)
+                err = fail(kind, exc)
             except http.client.HTTPException as exc:
-                err = self._connect_error("other", exc, t)
+                err = fail("other", exc)
             finally:
                 try:
                     conn.close()
@@ -1111,7 +1168,8 @@ class MgmtClient(object):
             err = MgmtApiError(
                 "Unexpected reply to %s (not a JSON object)" % command,
                 command=command, http_status=status, code="mgmt.bad_reply",
-                server_said=(_html_text(parsed) if isinstance(parsed, str) else str(parsed))[:300],
+                server_said=(_html_text(parsed) if isinstance(parsed, str) else
+                             _redact.redact(str(parsed)))[:300],
                 why="The server answered with HTTP %d but the body is not a Management API JSON "
                     "object." % status,
                 fix=["Check the address and port point at the Management API", _CHECK_LOG],
@@ -1177,7 +1235,8 @@ class MgmtClient(object):
                 "Not logged in to the management server", command=command,
                 code="mgmt.not_logged_in",
                 why="%s needs a Management API session." % command,
-                fix=["Connect first (aiguard setup, or Connect in the web console)"])
+                fix=[Step("Connect first (aiguard setup, or Connect in the web console)",
+                          web="Connect first (Connect page)")])
             err.log_line = self.log.exception(err, "mgmt")
             raise err
         return self._call(command, payload, sid=self.sid, timeout=timeout, expect_json=expect_json)
@@ -1200,8 +1259,10 @@ class MgmtClient(object):
                 "No management credentials were given", command="login",
                 code="mgmt.no_credentials",
                 why="Log in needs an API key, or a username and password.",
-                fix=["CLI: --api-key-env <VARIABLE> (or --user; the password is asked for)",
-                     "Web console: fill in API key, or username and password"],
+                fix=[Step("CLI: --api-key-env <VARIABLE> (or --user; the password is asked for)",
+                          web=""),
+                     Step("Web console: fill in API key, or username and password",
+                          web="Fill in API key, or username and password")],
                 state="Not logged in. Nothing was changed.")
             err.log_line = self.log.exception(err, "mgmt")
             raise err

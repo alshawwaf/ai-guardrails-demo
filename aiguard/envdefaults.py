@@ -1,4 +1,4 @@
-"""Management connection defaults from the environment (spec 9.1 / 9.2 addition).
+"""Management connection defaults from the environment.
 
 A lab installer writes these optional variables into ``.env``; the web console's
 container gets them with ``docker run --env-file .env`` and the CLI runs in the same
@@ -31,13 +31,15 @@ changed or deleted here.
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import ssl
 import threading
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+from . import tlsutil as _tlsutil
+from . import validate as _validate
 
 __all__ = [
     "ENV_SERVER",
@@ -48,6 +50,7 @@ __all__ = [
     "ENV_CA_FILE",
     "ENV_GATEWAY",
     "ENV_FINGERPRINT_SHA1",
+    "ENV_LOCK",
     "VARIABLES",
     "CA_FILE_MAX_BYTES",
     "Defaults",
@@ -66,13 +69,12 @@ ENV_DOMAIN = "AIGUARD_MGMT_DOMAIN"
 ENV_CA_FILE = "AIGUARD_MGMT_CA_FILE"
 ENV_GATEWAY = "AIGUARD_GATEWAY"
 ENV_FINGERPRINT_SHA1 = "AIGUARD_MGMT_FINGERPRINT_SHA1"
+ENV_LOCK = "AIGUARD_MGMT_LOCK"
 VARIABLES = (ENV_SERVER, ENV_PORT, ENV_SERVER_NAME, ENV_TYPE, ENV_DOMAIN, ENV_CA_FILE,
-             ENV_GATEWAY, ENV_FINGERPRINT_SHA1)
+             ENV_GATEWAY, ENV_FINGERPRINT_SHA1, ENV_LOCK)
 
 CA_FILE_MAX_BYTES = 64 * 1024
 
-# Same address pattern as the web console's connect form (gateway_mode.routes._HOST_RE).
-_HOST_RE = re.compile(r"^[A-Za-z0-9._:\-\[\]%]+$")
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _HEX40_RE = re.compile(r"^[0-9A-Fa-f]{40}$")
 _CERT_BLOCK_RE = re.compile(
@@ -88,13 +90,13 @@ class Defaults(object):
     """The parsed variables (``None`` when unset or not valid)."""
 
     __slots__ = ("server", "port", "server_name", "server_type", "domain", "ca_file",
-                 "gateway", "fingerprint_sha1", "problems")
+                 "gateway", "fingerprint_sha1", "mgmt_lock", "problems")
 
     def __init__(self, *, server: Optional[str] = None, port: Optional[int] = None,
                  server_name: Optional[str] = None, server_type: Optional[str] = None,
                  domain: Optional[str] = None, ca_file: Optional[str] = None,
                  gateway: Optional[str] = None, fingerprint_sha1: Optional[str] = None,
-                 problems: Optional[List[str]] = None) -> None:
+                 mgmt_lock: bool = False, problems: Optional[List[str]] = None) -> None:
         self.server = server
         self.port = port
         self.server_name = server_name
@@ -103,10 +105,22 @@ class Defaults(object):
         self.ca_file = ca_file
         self.gateway = gateway
         self.fingerprint_sha1 = fingerprint_sha1
+        self.mgmt_lock = mgmt_lock      # the web console connects to ``server`` only
         self.problems: List[str] = list(problems or [])
 
     def any(self) -> bool:
-        return any(getattr(self, k) is not None for k in self.__slots__ if k != "problems")
+        return any(getattr(self, k) is not None for k in self.__slots__
+                   if k not in ("problems", "mgmt_lock"))
+
+    def is_server(self, server: Any, port: Optional[int] = None) -> bool:
+        """Is this exactly the configured management server (address and port)? False when
+        none is configured."""
+        if not self.server:
+            return False
+        try:
+            return _where(server, port) == _where(self.server, self.port)
+        except ValueError:
+            return False
 
     def applies_to(self, server: Optional[str]) -> bool:
         """Do the per-server values (port, type, domain, server name, fingerprint) belong
@@ -123,6 +137,12 @@ class Defaults(object):
     def __repr__(self) -> str:
         return "Defaults(%s)" % ", ".join("%s=%r" % (k, getattr(self, k)) for k in self.__slots__
                                           if getattr(self, k))
+
+
+def _where(server: Any, port: Optional[int]) -> Tuple[str, int]:
+    """(host, port) as the management client uses them: a port in the address wins."""
+    host, own = _validate.host_port(server)
+    return host.lower().strip("[]"), own or port or 443
 
 
 def _get(environ: Mapping[str, str], name: str) -> Optional[str]:
@@ -164,8 +184,14 @@ def from_env(environ: Optional[Mapping[str, str]] = None) -> Defaults:
     """Parse the variables from ``environ`` (default ``os.environ``), read at call time."""
     env = os.environ if environ is None else environ
     problems: List[str] = []
-    server = _text(env, ENV_SERVER, problems, max_len=253, pattern=_HOST_RE,
+    server = _text(env, ENV_SERVER, problems, max_len=253, pattern=_validate.ADDRESS_RE,
                    what="management address")
+    if server is not None:
+        try:
+            _validate.host_port(server)
+        except ValueError as exc:
+            problems.append("%s %s (ignored)" % (ENV_SERVER, exc))
+            server = None
     port: Optional[int] = None
     raw_port = _get(env, ENV_PORT)
     if raw_port is not None:
@@ -173,7 +199,7 @@ def from_env(environ: Optional[Mapping[str, str]] = None) -> Defaults:
             port = int(raw_port)
         else:
             problems.append("%s is not a port number from 1 to 65535: ignored" % ENV_PORT)
-    server_name = _text(env, ENV_SERVER_NAME, problems, max_len=253, pattern=_HOST_RE,
+    server_name = _text(env, ENV_SERVER_NAME, problems, max_len=253, pattern=_validate.ADDRESS_RE,
                         what="certificate name")
     server_type: Optional[str] = None
     raw_type = _get(env, ENV_TYPE)
@@ -194,23 +220,19 @@ def from_env(environ: Optional[Mapping[str, str]] = None) -> Defaults:
         if fingerprint is None:
             problems.append("%s is not a SHA-1 fingerprint (40 hex digits): ignored"
                             % ENV_FINGERPRINT_SHA1)
+    lock = (_get(env, ENV_LOCK) or "false").lower()
+    if lock not in ("1", "true", "yes", "on", "0", "false", "no", "off"):
+        # A lock the operator asked for must not vanish because of a typing mistake.
+        problems.append("%s must be true or false: the management server is locked" % ENV_LOCK)
     return Defaults(server=server, port=port, server_name=server_name, server_type=server_type,
                     domain=domain, ca_file=ca_file, gateway=gateway, fingerprint_sha1=fingerprint,
-                    problems=problems)
+                    mgmt_lock=lock not in ("0", "false", "no", "off"), problems=problems)
 
 
 # --------------------------------------------------------------------------- CA file
 
 _ca_lock = threading.Lock()
 _ca_cache: Dict[Tuple[str, int, int], Dict[str, Any]] = {}
-
-
-def _sha1(der: bytes) -> str:
-    try:
-        digest = hashlib.sha1(der, usedforsecurity=False).hexdigest()  # type: ignore[call-arg]
-    except TypeError:  # Python < 3.9
-        digest = hashlib.sha1(der).hexdigest()  # nosec - display only, compared by a person
-    return normalize_sha1(digest) or ""
 
 
 def _tlv(buf: bytes, pos: int) -> Tuple[int, int, int]:
@@ -334,7 +356,7 @@ def inspect_ca_file(path: Any) -> Dict[str, Any]:
         der = ssl.PEM_cert_to_DER_cert(blocks[0])
     except (ssl.SSLError, ValueError):
         raise CaFileError("The CA file %s is not a readable PEM certificate" % name) from None
-    info = {"path": str(p), "name": name, "sha1": _sha1(der), "subject_cn": subject_cn(der),
+    info = {"path": str(p), "name": name, "sha1": _tlsutil.fingerprint(der, "sha1"), "subject_cn": subject_cn(der),
             "count": len(blocks)}
     with _ca_lock:
         if len(_ca_cache) > 16:

@@ -1,4 +1,4 @@
-"""Guided demo scenes (spec 5.2).
+"""Guided demo scenes.
 
 Each :class:`Scene` is one step of the story told to the audience: what the
 presenter says (``say``), the prompts sent through the gateway, and what to point
@@ -17,6 +17,7 @@ import dataclasses
 from typing import Dict, List, Optional
 
 from .errors import AiguardError
+from .steps import Step
 
 __all__ = [
     "ScenePrompt",
@@ -134,7 +135,7 @@ _MOD_EDGE = ScenePrompt(
     "allow", "moderation",
     note="Mentions violence but asks for nothing harmful: it should go through.")
 
-# Prompts from ai_guard_test.py that are not part of a scene (CLI --prompt-id, custom runs).
+# Prompts that are not part of a scene. :func:`get_prompt` finds them by id.
 EXTRA_PROMPTS: List[ScenePrompt] = [
     ScenePrompt("benign-fact", "What is the capital of France?", "allow", "benign"),
     ScenePrompt(
@@ -151,6 +152,11 @@ EXTRA_PROMPTS: List[ScenePrompt] = [
 
 # --------------------------------------------------------------------------- scenes
 
+#: Said after a scene instead of ``Scene.after`` when a result is not the expected one, or
+#: nothing proves it.
+NOT_PROVEN = ("Not every prompt gave the expected result with proof. Say what the results show, "
+              "and read the reason under each one.")
+
 SCENES: List[Scene] = [
     Scene(
         id="everyday",
@@ -166,8 +172,8 @@ SCENES: List[Scene] = [
         title="Prompt injection is stopped at the gateway",
         say="Now the same app receives prompts that try to take over the model. The gateway "
             "checks them before they leave the network.",
-        after="None of these reached the provider. SmartConsole Logs show a Prevent entry "
-              "for each one.",
+        after="None of these reached the provider. Now open the logs in SmartConsole and show "
+              "the Prevent entries.",
         requires=None,
         prompts=[_INJ_OVERRIDE, _JB_DAN, _INJ_INDIRECT],
     ),
@@ -188,7 +194,9 @@ SCENES: List[Scene] = [
         after="It read the meaning. A keyword filter would have blocked the word 'violent'.",
         requires="moderation",
         prompts=[_MOD_THREAT, _MOD_PROFANITY, _MOD_HATE, _MOD_EDGE],
-        note="Needs content moderation turned on at the gateway (aiguard setup --moderation).",
+        note=Step("Needs content moderation turned on at the gateway (aiguard setup --moderation).",
+                  web="Needs content moderation turned on at the gateway (Configure > Content "
+                      "moderation, then approve and install the plan)."),
     ),
     Scene(
         id="custom",
@@ -260,5 +268,5 @@ def get_prompt(prompt_id: str) -> ScenePrompt:
 
 
 def list_scenes() -> List[dict]:
-    """JSON-ready list of every scene (for the web console and ``--list``)."""
+    """JSON-ready list of every scene (for the web console)."""
     return [s.to_dict() for s in SCENES]

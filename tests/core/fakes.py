@@ -836,7 +836,9 @@ def make_log(*, src: str = "10.1.1.50", host: str = "api.openai.com", action: st
              time_: Optional[Union[str, datetime.datetime]] = None, rule_name: str = "AI Guard Demo",
              profile: str = "AIGuard-Demo", gateway: str = "HQ-GW", **fields: Any) -> Dict[str, Any]:
     """A show-logs entry shaped like the official examples (for FakeMgmtServer.add_log).
-    The AI Agent Security ``product`` string is not confirmed by Check Point docs."""
+    The AI Agent Security ``product`` string is not confirmed by Check Point docs.
+    ``time_="when shown"``: the time of the show-logs call, for a test that must add the log
+    before the prompt is sent and may run on a slow computer."""
     if isinstance(time_, datetime.datetime):
         t = _iso_z(time_.astimezone(datetime.timezone.utc))
     else:
@@ -872,7 +874,7 @@ class FakeMgmtServer(_FakeServerBase):
     the last snapshot.
 
     Scenario names (string, comma/space separated string, or iterable): see ``SCENARIOS``.
-    Extra (not in the build spec) scenarios: ``cluster`` (adds LAB-CL), ``ai_guard_names``
+    Extra scenarios: ``cluster`` (adds LAB-CL), ``ai_guard_names``
     (server uses ai-guard* / test-ai-guard-api-key), ``ai_key_param_rejected`` (the AI test
     command refuses the ``api-key`` parameter), ``script_tasks_only`` (run-script replies with
     ``tasks`` only, like the real schema), ``publish_fails``, ``read_only`` (every session is
@@ -894,7 +896,8 @@ class FakeMgmtServer(_FakeServerBase):
     SCENARIOS = frozenset({
         "forbidden_ip", "bad_login", "install_fails", "https_off", "script_denied", "locked", "autonomous",
         "rate_limited", "old_version", "bad_ai_key",
-        "cluster", "ai_guard_names", "ai_key_param_rejected", "script_tasks_only", "publish_fails", "read_only",
+        "cluster", "ai_guard_names", "ai_key_param_rejected", "script_tasks_only", "script_no_read",
+        "publish_fails", "read_only",
         "ai_unsupported", "outbound_needs_name", "partial_install_failed", "https_learning",
     })
 
@@ -2339,6 +2342,14 @@ class FakeMgmtServer(_FakeServerBase):
         chunk, meta = self._page(out, p)
         return dict(meta, tasks=chunk)
 
+    def _script_output(self, script: str, target: str) -> str:
+        """``confp_cli get`` prints the present value; everything else prints ``ok``."""
+        params = re.findall(r"confp_cli get -p (\S+)", script)
+        if not params or "script_no_read" in self.scenarios:
+            return "ok"
+        value = "true" if self.state.moderation.get(target) else "false"
+        return "\n".join("aiguard %s=%s" % (p, value) for p in params)
+
     def _c_run_script(self, ctx: "_Ctx", p: Dict[str, Any]) -> Dict[str, Any]:
         if "script_denied" in self.scenarios:
             raise _ApiError(403, "generic_err_permission_denied", "Run one time script permission is required")
@@ -2375,10 +2386,11 @@ class FakeMgmtServer(_FakeServerBase):
             if m:
                 for t in targets:
                     self.state.moderation[t] = m.group(1) == "true"
-        ok = base64.b64encode(b"ok").decode("ascii")
         details = [{"target": t, "gatewayName": t, "statusCode": "succeeded",
                     "statusDescription": "Script finished running successfully on %s" % t,
-                    "responseMessage": ok, "responseError": ""} for t in targets]
+                    "responseMessage": base64.b64encode(
+                        self._script_output(script or "", t).encode("ascii")).decode("ascii"),
+                    "responseError": ""} for t in targets]
         tid = self._new_task(name, kind="script", details_ok=details)
         reply: Dict[str, Any] = {"tasks": [{"target": t, "task-id": tid} for t in targets]}
         if "script_tasks_only" not in self.scenarios:
@@ -2410,6 +2422,9 @@ class FakeMgmtServer(_FakeServerBase):
         else:
             flt = str(nq.get("filter", "") or "")
             logs = [copy.deepcopy(entry) for entry in reversed(self.state.logs) if _log_matches(entry, flt)]
+            for entry in logs:
+                if entry.get("time") == "when shown":
+                    entry["time"] = _iso_z()
         page = logs[:limit]
         return {"logs": page, "logs-count": len(page), "query-id": "q_" + _uid()}
 

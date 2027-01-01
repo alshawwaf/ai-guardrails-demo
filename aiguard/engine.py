@@ -1,4 +1,4 @@
-"""Shared orchestration for the CLI and the web console (spec 8).
+"""Shared orchestration for the CLI and the web console.
 
 A :class:`Session` holds one demo run: the Management API connection, the chosen
 gateway, preflight, plan / apply / rollback, the AI Agent Security key, and the
@@ -69,8 +69,10 @@ from . import plan as _plan
 from . import preflight as _preflight
 from . import probe as _probe
 from . import redact as _redact
+from . import retention as _retention
 from . import report as _report
 from . import scenes as _scenes
+from . import validate as _validate
 from .errors import AiguardError, ConnectError, LakeraError, MgmtApiError, PlanError
 from .gateways import GatewayInfo
 from .mgmt import MgmtClient, release_for_api
@@ -78,7 +80,9 @@ from .plan import ApplyResult, Plan, PlanOptions
 from .preflight import PreflightReport
 from .probe import ProbeResult
 from .runlog import RunLog
-from .state import State
+from .state import (DEMO_TEMPLATE, DONE_STATUSES, State, demo_policy_state,
+                    moderation_in_place)
+from .steps import HTTPS_ON, OUTBOUND_CA, Step
 
 __all__ = ["Session", "GUARD_KEY_RE", "GUARD_KEY_WARNING", "PORTAL_FIX"]
 
@@ -106,6 +110,7 @@ LOGS_PERMISSION_FIX = [
     "(profile) > Monitoring and Logging: allow Logs (read the logs of the gateways)",
     "Publish, then connect again",
 ]
+MODERATION_ON_WEB = "Configure > Content moderation, then approve and install the plan"
 KEEPALIVE_AFTER = 240.0   # seconds without a management call before a keepalive is sent
 AI_TEST_COMMANDS = _preflight.AI_TEST_COMMANDS
 WILL_VALIDATE_LATER = "Will be validated after the profile is created"
@@ -117,6 +122,10 @@ ProgressCb = Callable[[str, str, Optional[int], str], None]
 
 def _now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _address(client: MgmtClient) -> Tuple[str, int]:
+    return client.server.lower(), client.port
 
 
 def _norm_provider(provider: Any) -> str:
@@ -141,6 +150,23 @@ def _valid_ip(value: Any, log: Optional[RunLog] = None) -> Optional[str]:
         return None
 
 
+def _build_plan_step(again: str = "") -> Step:
+    return Step("Build the plan %s (aiguard plan, or Configure in the web console), review it, "
+                "then approve its id" % (again or "first"),
+                web="Build the plan %son Configure, review it, then approve it on Approve and "
+                    "install" % (again + " " if again else ""))
+
+
+def _no_log_reason(ip: str) -> Step:
+    text = ("no gateway log for this request: check the rule's protected scope includes %s, the "
+            "policy was installed, the key/project are valid, and the gateway can reach the "
+            "Check Point cloud. If {host} is behind NAT or runs in Docker, %s may not be the "
+            "address the gateway sees: set it " % (ip, ip))
+    return Step(text + "(web console: Connect > Network address translation; CLI: --local-ip or "
+                       "AIGUARD_LOCAL_IP)",
+                web=text + "(Connect > Network address translation)")
+
+
 class Session(object):
     """One demo run shared by the CLI and the web console. See the module docstring."""
 
@@ -163,8 +189,12 @@ class Session(object):
         self.gateways: List[GatewayInfo] = []
         self.gateway: Optional[GatewayInfo] = None
         self.preflight: Optional[PreflightReport] = None
-        self.plan: Optional[Plan] = None
+        # One plan per template, so that the HTTPS Inspection fix never takes the place of a
+        # demo plan the user built.
+        self.plan: Optional[Plan] = None            # the demo policy
+        self.https_plan: Optional[Plan] = None      # the HTTPS Inspection fix
         self.last_apply: Optional[ApplyResult] = None
+        self._demo_apply: Optional[ApplyResult] = None  # the last apply of the demo policy
         self.results: List[ProbeResult] = []
         self.lakera: Dict[str, Any] = self._empty_lakera()
         self.moderation_enabled: Optional[bool] = None
@@ -197,6 +227,9 @@ class Session(object):
 
         # secrets: memory only
         self._lakera_key: Optional[str] = None
+        # The management server (address, port) the AI key may be sent to; None while the key
+        # was set before the first connection.
+        self._lakera_server: Optional[Tuple[str, int]] = None
         self._provider_keys: Dict[str, str] = {}
         self._direct: Optional[Dict[str, Any]] = None   # {"key", "project_id", "url", "ca_file"}
         self._secrets: List[str] = []
@@ -212,8 +245,12 @@ class Session(object):
         self._applying = False
         self._stop_apply = threading.Event()
         self._correlated: set = set()
+        self._log_notes: Dict[str, str] = {}    # result id -> why a log was not used for it
         self._diag_logged: Dict[str, Tuple[str, ...]] = {}
         self.log.info("engine", "session ready", home=str(self.home), state=str(self.state.path))
+        self._prune_old_files()
+        if self.state_warning():
+            self.log.warn("engine", str(self.state_warning()))
 
     # ------------------------------------------------------------------ plumbing
 
@@ -242,7 +279,7 @@ class Session(object):
             if err.log_line is None:
                 err.log_line = self.log.exception(err, "engine")
             raise
-        except Exception as exc:  # noqa: BLE001 - spec 8: only AiguardError leaves the engine
+        except Exception as exc:  # noqa: BLE001 - only AiguardError leaves the engine
             self.log.debug("engine", "unexpected error during %s" % name,
                            traceback="".join(traceback.format_exception(
                                type(exc), exc, exc.__traceback__)).rstrip())
@@ -257,14 +294,46 @@ class Session(object):
         finally:
             self._depth -= 1
             self._busy = previous
-            pending = self._close_pending and self._depth == 0
-            if pending:
-                self._close_pending = False
-                try:
-                    self._close_now()   # a close() that came while this operation ran
-                except Exception:  # noqa: BLE001 - close never raises
-                    pass
-            self._lock.release()
+            self._leave()
+
+    def _leave(self) -> None:
+        """Release the operation lock, running a close() that came while it was held."""
+        outermost = self._depth == 0
+        if outermost and self._close_pending:
+            self._close_now()
+        self._lock.release()
+        # close() may have given up waiting just after the check above. It tries the lock
+        # again after it set the flag, so one of the two always sees the other.
+        if outermost:
+            self._close_if_pending()
+
+    def _close_if_pending(self) -> None:
+        if self._close_pending and self._lock.acquire(blocking=False):
+            try:
+                if self._close_pending:
+                    self._close_now()
+            finally:
+                self._lock.release()
+
+    def _prune_old_files(self) -> None:
+        try:
+            removed = _retention.prune(self.home, self.state)
+        except Exception as exc:  # noqa: BLE001 - housekeeping must not stop a session
+            self.log.warn("engine", "could not remove old files", error=repr(exc))
+            return
+        if any(removed.values()):
+            self.log.info("engine", "old files removed", **removed)
+
+    def state_warning(self) -> Optional[str]:
+        """One sentence when a damaged state file was set aside (its rollback points are no
+        longer listed), else None."""
+        damaged = self.state.damaged_files()
+        if not damaged:
+            return None
+        return ("The state file could not be read and was renamed to %s. The rollback points in "
+                "it are not listed any more. Objects from those runs have the comment \"Created "
+                "by AI Guard Demo Kit\" in SmartConsole. Delete the renamed file when you no "
+                "longer need it." % damaged[-1])
 
     @property
     def busy(self) -> Optional[str]:
@@ -293,13 +362,15 @@ class Session(object):
                 why="The management server ended the session (idle for too long, logged out, "
                     "or disconnected by an administrator in SmartConsole), and aiguard could "
                     "not log in again.",
-                fix=["Connect again: aiguard setup (web console: Connect)"],
+                fix=[Step("Connect again: aiguard setup (web console: Connect)",
+                          web="Connect again (Connect page)")],
                 state="Not connected. Nothing was changed.")
         if self.client is None or not self.client.logged_in:
             raise AiguardError(
                 "Not connected to a management server", code="engine.not_connected",
                 why="This step needs a Management API session.",
-                fix=["Connect first: aiguard setup (web console: Connect)"],
+                fix=[Step("Connect first: aiguard setup (web console: Connect)",
+                          web="Connect first (Connect page)")],
                 state="Nothing was changed.")
         return self.client
 
@@ -352,25 +423,31 @@ class Session(object):
             self.log.debug("engine", "keepalive failed", error=repr(exc))
             return False
         finally:
-            self._lock.release()
+            self._leave()
 
     def _need_gateway(self) -> GatewayInfo:
         if self.gateway is None:
             raise AiguardError(
                 "No gateway was chosen", code="engine.no_gateway",
                 why="Preflight, the plan and the demo work on one gateway.",
-                fix=["Pick a gateway: aiguard setup or --gateway <name> (web console: Connect > "
-                     "Gateway)"],
+                fix=[Step("Pick a gateway: aiguard setup or --gateway <name> (web console: "
+                          "Connect > Gateway)", web="Pick a gateway on Connect")],
                 state="Nothing was changed.")
         return self.gateway
 
     def _reset_gateway_state(self) -> None:
         self.gateways = []
         self.gateway = None
+        self._reset_plans()
+
+    def _reset_plans(self) -> None:
+        """Forget everything that belongs to one gateway."""
         self.preflight = None
-        self.plan = None
+        self._forget_plan_secrets()
         self.last_apply = None
+        self._demo_apply = None
         self.enforcement = None
+        self.moderation_enabled = None
 
     def _endpoints(self) -> Dict[str, Any]:
         """Preflight ``probe_endpoints``: explicit ones, plus the provider base URLs."""
@@ -443,14 +520,18 @@ class Session(object):
                 user: Optional[str] = None, password: Optional[str] = None,
                 domain: Optional[str] = None, ca_file: Optional[str] = None,
                 server_name: Optional[str] = None, remember_ca: bool = True) -> dict:
-        """Log in to the management server. Returns server_type, api_version, release,
+        """Log in to the management server. An earlier connection is replaced only when the
+        new login works. Returns server_type, api_version, release,
         domain (None plus ``system_data`` True for an MDS login in System Data),
         fingerprint_sha1, fingerprint_sha256, ms, read_only, domains (MDS) plus server,
         port, user, auth.
 
         ``remember_ca`` False: do not save ``ca_file`` as the last-used CA file (a
         temporary file, e.g. one the web console uploaded); the CA file remembered for
-        this server is kept, and forgotten when the server changes."""
+        this server is kept, and forgotten when the server changes.
+
+        The AI key belongs to the server it was set for: connecting to another one forgets it
+        (``lakera_cleared`` True in the result)."""
         with self._operation("connect"):
             address = str(server or "").strip()
             if not address:
@@ -470,9 +551,6 @@ class Session(object):
             self._remember_secret(api_key)
             self._remember_secret(password, keep_tail=False)
             old = self.client
-            if old is not None:
-                old.logout()
-                self.client = None
             self.log.info("engine", "connecting", server=address, port=port_n,
                           auth="api-key" if api_key else "password", user=user, domain=domain,
                           ca_file=str(ca_file) if ca_file else None, server_name=server_name)
@@ -490,11 +568,17 @@ class Session(object):
                     client.logout()
                     exc.state = "Logged out again. Nothing was changed."
                 client.forget_secrets()
+                if old is not None and old.logged_in:
+                    exc.state = "%s You are still connected to %s." % (
+                        exc.state or "Nothing was changed.", old.server)
                 raise
             self._remember_secret(client.sid)
-            if old is None or old.server != client.server or old.domain != client.domain:
+            if old is not None:
+                old.logout()
+            if old is None or _address(old) != _address(client) or old.domain != client.domain:
                 self._reset_gateway_state()
             self.client = client
+            lakera_cleared = self._bind_lakera_key(client)
             try:
                 last: Dict[str, Any] = {
                     "server": address, "port": port_n, "domain": client.domain,
@@ -509,6 +593,7 @@ class Session(object):
             except (ValueError, TypeError, OSError) as exc:
                 self.log.warn("engine", "could not save the last-used connection", error=str(exc))
             out = self._connection_info(summary)
+            out["lakera_cleared"] = lakera_cleared
             self.log.info("engine", "connected", server_type=out["server_type"],
                           api_version=out["api_version"], release=out["release"],
                           domain=out["domain"], read_only=out["read_only"])
@@ -563,10 +648,7 @@ class Session(object):
                     state="Nothing was changed.")
             gw = _gateways.detail(client, match[0], log=self.log)
             if self.gateway is None or self.gateway.name != gw.name:
-                self.preflight = None
-                self.plan = None
-                self.last_apply = None
-                self.enforcement = None
+                self._reset_plans()
             self.gateway = gw
             self.gateways = [gw if g.name == gw.name else g for g in self.gateways]
             try:
@@ -584,7 +666,7 @@ class Session(object):
                       package: Optional[str] = None,
                       progress_cb: Optional[Callable[[str, str, str], None]] = None
                       ) -> PreflightReport:
-        """Run the preflight checks for the chosen gateway (spec 6)."""
+        """Run the preflight checks for the chosen gateway."""
         with self._operation("preflight"):
             client = self._need_client()
             gw = self._need_gateway()
@@ -631,7 +713,8 @@ class Session(object):
            problems become warnings. Success also enables Lakera categories for
            blocked prompts (``run_prompt(annotate=True)``).
 
-        Returns ``Session.lakera`` (display-safe). On error the previous key is kept.
+        Returns ``Session.lakera`` (display-safe). On error the previous key is kept. A
+        plan that was built with another key or project is dropped: it would install that one.
         """
         with self._operation("set AI key"):
             key = str(api_key or "").strip()
@@ -639,11 +722,13 @@ class Session(object):
             if not key:
                 raise LakeraError("No AI Agent Security key was given", code="lakera.no_key",
                                   fix=list(PORTAL_FIX[:1]), state="Nothing was changed.")
-            if any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in key):
-                raise LakeraError("The AI Agent Security key contains spaces or control "
-                                  "characters", code="lakera.bad_key_format",
+            try:
+                key = _validate.header_key(key)
+            except ValueError as exc:
+                raise LakeraError("The AI Agent Security key %s" % exc,
+                                  code="lakera.bad_key_format",
                                   fix=["Copy the key again without spaces or line breaks"],
-                                  state="Nothing was changed.")
+                                  state="Nothing was changed.") from None
             if not pid:
                 raise LakeraError("A project ID is required", code="lakera.no_project",
                                   why="The threat profile tells the gateway which AI Guardrails "
@@ -695,6 +780,9 @@ class Session(object):
                     self.log.warn("engine", "direct Lakera check failed (not blocking)",
                                   error=exc.what, code=exc.code)
             self._lakera_key = key
+            # also when the session has expired: the key is for the server it was entered for
+            self._lakera_server = _address(self.client) if self.client is not None else None
+            self._drop_outdated_plan(key, pid)
             if direct_ok:
                 # ca_file None: use the session's CA at call time (it can be set later)
                 self._direct = {"key": key, "project_id": pid, "url": self.lakera_url,
@@ -704,6 +792,37 @@ class Session(object):
                           validated=info["validated"], validated_by=info["validated_by"],
                           message=info["message"], format_ok=info["format_ok"])
             return _redact.redact_obj(dict(info))
+
+    def _bind_lakera_key(self, client: MgmtClient) -> bool:
+        """A key set before the first connection now belongs to this server. A key set for
+        another server is forgotten: a plan would send it to this one. True when it was."""
+        if not self._lakera_key:
+            return False
+        if self._lakera_server in (None, _address(client)):
+            self._lakera_server = _address(client)
+            return False
+        self._lakera_key = None
+        self._lakera_server = None
+        self.lakera = self._empty_lakera()
+        self.log.info("engine", "the AI key was forgotten: it was set for another management "
+                      "server", server=client.server)
+        return True
+
+    def _plan_secrets(self, client: MgmtClient) -> Dict[str, str]:
+        """The secrets a plan on this server may hold."""
+        if self._lakera_key and self._lakera_server == _address(client):
+            return {"lakera_api_key": self._lakera_key}
+        return {}
+
+    def _drop_outdated_plan(self, key: str, project_id: str) -> None:
+        plan = self.plan
+        if plan is None or (
+                plan.uses_secret("lakera_api_key", key)
+                and (plan.options or {}).get("lakera_project_id") == project_id):
+            return
+        self.plan = None
+        self.log.info("engine", "the plan was cleared: the AI key or project changed",
+                      plan_id=plan.plan_id)
 
     def _test_key_with_management(self, client: MgmtClient, command: str, key: str, pid: str,
                                   info: Dict[str, Any]) -> None:
@@ -789,11 +908,12 @@ class Session(object):
                 self._provider_keys.pop(name, None)
                 self.log.info("engine", "provider key cleared", provider=name)
                 return
-            if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in key):
-                raise AiguardError("The %s key contains control characters" % name,
-                                   code="probe.bad_key",
+            try:
+                key = _validate.header_key(key)
+            except ValueError as exc:
+                raise AiguardError("The %s key %s" % (name, exc), code="probe.bad_key",
                                    fix=["Copy the key again without spaces or line breaks"],
-                                   state="Nothing was changed.")
+                                   state="Nothing was changed.") from None
             self._remember_secret(key)
             self._provider_keys[name] = key
             self.log.info("engine", "provider key set", provider=name,
@@ -829,15 +949,22 @@ class Session(object):
                 opts.client_ip = self._local_ip()
             if not opts.lakera_project_id and self.lakera.get("project_id"):
                 opts.lakera_project_id = self.lakera["project_id"]
-            secrets: Dict[str, str] = {}
-            if self._lakera_key:
-                secrets["lakera_api_key"] = self._lakera_key
             gw = self.gateway if (self.gateway is not None and
                                   self.gateway.name.lower() == (opts.gateway or "").lower()) else None
-            plan = _plan.build_plan(client, opts, secrets=secrets, log=self.log, gateway_info=gw,
-                                    home=self.home)
-            self.plan = plan
+            plan = _plan.build_plan(client, opts, secrets=self._plan_secrets(client),
+                                    log=self.log, gateway_info=gw, home=self.home,
+                                    state=self.state)
+            if plan.template == DEMO_TEMPLATE:
+                self.plan = plan
+            else:
+                self.https_plan = plan
             return plan
+
+    def plan_by_id(self, plan_id: Any) -> Optional[Plan]:
+        """The current plan with this id (the demo policy or the HTTPS Inspection fix)."""
+        wanted = str(plan_id or "").strip().lower()
+        return next((p for p in (self.plan, self.https_plan)
+                     if p is not None and p.plan_id == wanted), None)
 
     def build_https_plan(self, add_rule: bool = False) -> Plan:
         """Plan for the ``https-inspection`` template (turn HTTPS Inspection on, optional
@@ -850,34 +977,40 @@ class Session(object):
                                add_https_rule=bool(add_rule), client_ip=ip,
                                scope="client" if (ip or not add_rule) else "any")
             plan = _plan.build_plan(client, opts, secrets={}, log=self.log, gateway_info=gw,
-                                    home=self.home)
-            self.plan = plan
+                                    home=self.home, state=self.state)
+            self.https_plan = plan
             return plan
 
     def apply(self, approved_plan_id: str, progress_cb: Optional[ProgressCb] = None) -> ApplyResult:
-        """Apply the current plan (approval = its plan id). Sets ``moderation_enabled``
+        """Apply a current plan (approval = its plan id). Sets ``moderation_enabled``
         when the moderation step succeeds."""
         with self._operation("apply"):
             client = self._need_client()
-            plan = self.plan
+            plan = self.plan_by_id(approved_plan_id) or self.plan or self.https_plan
             if plan is None:
                 raise PlanError("There is no plan to apply", code="engine.no_plan",
-                                fix=["Build the plan first (aiguard plan, or Configure in the "
-                                     "web console), review it, then approve its id"],
+                                fix=[_build_plan_step()],
                                 state="Nothing was changed.")
-            secrets = {"lakera_api_key": self._lakera_key} if self._lakera_key else {}
+            if plan.server != client.server:
+                raise PlanError("This plan was built for another management server",
+                                code="engine.no_plan",
+                                fix=[_build_plan_step("again")],
+                                state="Nothing was changed.")
             self._stop_apply.clear()
             self._apply_rid = None
             self._applying = True
             try:
                 res = _plan.apply_plan(client, plan, approved_plan_id=approved_plan_id,
-                                       secrets=secrets, progress_cb=progress_cb, log=self.log,
-                                       state=self.state, on_rollback_point=self._note_point,
+                                       secrets=self._plan_secrets(client),
+                                       progress_cb=progress_cb, log=self.log, state=self.state,
+                                       on_rollback_point=self._note_point,
                                        should_stop=self._stop_apply.is_set)
             finally:
                 self._applying = False
                 self._apply_rid = None
             self.last_apply = res
+            if plan.template == DEMO_TEMPLATE:
+                self._demo_apply = res
             if res.moderation_enabled is not None:
                 self.moderation_enabled = bool(res.moderation_enabled)
             if plan.template == "https-inspection" and res.published and self.gateway is not None:
@@ -886,7 +1019,7 @@ class Session(object):
                 except AiguardError as exc:
                     self.log.warn("engine", "could not re-read the gateway", error=exc.what)
                 self.preflight = None
-            if (plan.template == "ai-agent-security" and res.published
+            if (plan.template == DEMO_TEMPLATE and res.published
                     and not self.lakera.get("validated")):
                 self._validate_saved_profile(client, plan, res)
             return res
@@ -926,14 +1059,17 @@ class Session(object):
             client = self._need_client()
             rid = (rollback_id or "").strip() or None
             if rid is None:
-                point = self.state.latest_rollback(server=client.server, domain=client.domain)
+                point = self.state.latest_rollback(server=client.server, domain=client.domain,
+                                                   install=install)
                 if point is None:
                     raise PlanError(
                         "There is nothing to roll back on %s" % client.server,
                         code="plan.rollback_not_found",
                         why="No rollback point for this server is recorded in %s."
                             % self.state.path,
-                        fix=["Pass the id shown after apply: aiguard rollback <id>",
+                        fix=[Step("Pass the id shown after apply: aiguard rollback <id>",
+                                  web='Pick the rollback point under "Rollback points on this '
+                                      'server" (Approve and install)'),
                              "Or remove the objects in SmartConsole (their comments say "
                              "\"Created by AI Guard Demo Kit\")"],
                         state="Nothing was changed.")
@@ -941,16 +1077,20 @@ class Session(object):
             point = self.state.get_rollback(rid) or {}
             res = _plan.rollback(client, rid, install=install, progress_cb=progress_cb,
                                  log=self.log, state=self.state)
-            if res.ok and any((o or {}).get("step") == "moderation"
-                              for o in point.get("objects") or []):
-                self.moderation_enabled = False
+            if res.moderation_enabled is not None:
+                self.moderation_enabled = res.moderation_enabled
             if res.ok and res.steps:
                 # The demo policy of this point is gone: the confirmed enforcement no longer
                 # holds, and its plan (already applied) has to be built again.
                 self.enforcement = None
-                if self.plan is not None and self.plan.plan_id == str(point.get("plan_id") or ""):
+                done = self.plan_by_id(point.get("plan_id"))
+                if done is not None and done is self.plan:
                     self.plan = None
+                elif done is not None:
+                    self.https_plan = None
             self.last_apply = res
+            if point.get("template", DEMO_TEMPLATE) == DEMO_TEMPLATE:
+                self._demo_apply = None     # the rollback points know what is left
             return res
 
     # ------------------------------------------------------------------ demo traffic
@@ -1007,15 +1147,17 @@ class Session(object):
                 raise AiguardError(
                     "Scene '%s' has no prompts" % scene.id, code="scene.interactive",
                     why="This scene is for a prompt you type yourself.",
-                    fix=["Send your own prompt (aiguard demo --prompt TEXT, or the prompt box "
-                         "in the web console)"],
+                    fix=[Step("Send your own prompt (aiguard demo --prompt TEXT, or the prompt "
+                              "box in the web console)",
+                              web="Type your own prompt in the box on Run the demo")],
                     state="Nothing was sent.")
             self.log.info("engine", "scene %s" % scene.id, title=scene.title,
                           prompts=[p.id for p in scene.prompts], provider=provider)
             if scene.requires == "moderation" and not self._moderation_on():
-                warning = ("Content moderation was not turned on in this session and was not "
-                           "found in a rollback point: the moderation prompts will probably go "
-                           "through (aiguard setup --moderation)")
+                text = ("Content moderation was not turned on in this session and was not found "
+                        "in a rollback point: the moderation prompts will probably go through "
+                        "(%s)")
+                warning = Step(text % "aiguard setup --moderation", web=text % MODERATION_ON_WEB)
                 self.log.warn("engine", warning, scene=scene.id)
                 self._emit(progress_cb, "moderation", "warning", 0, warning)
             out: List[ProbeResult] = []
@@ -1027,6 +1169,18 @@ class Session(object):
                 self._emit(progress_cb, p.id, "done", int((i + 1) * 100 / total),
                            "%s (%s)" % (r.verdict, "as expected" if r.matched else "unexpected"))
             return out
+
+    def closing_line(self, scene_id: str, results: Sequence[ProbeResult]) -> str:
+        """What the presenter can say after a scene. The scene's own sentence claims that the
+        gateway blocked or inspected each prompt, so it is given only when that is proven for
+        every result; otherwise a neutral one."""
+        scene = _scenes.get_scene(scene_id)
+        if not scene.after:
+            return ""
+        proven = bool(results) and all(
+            r.matched and (self._proves_enforcement(r) if r.verdict == "BLOCKED"
+                           else r.inspected is True) for r in results)
+        return scene.after if proven else _scenes.NOT_PROVEN
 
     def _emit(self, cb: Optional[ProgressCb], step: str, status: str, pct: Optional[int],
               message: str) -> None:
@@ -1052,24 +1206,31 @@ class Session(object):
                 continue
             if gw is not None and p.get("gateway") != gw.name:
                 continue
-            if p.get("status") in ("rolled-back", "discarded"):
-                continue
-            if any((o or {}).get("step") == "moderation" for o in p.get("objects") or []):
+            if moderation_in_place(p):
                 return True
         return False
 
     def confirm_enforcement(self, provider: str = "openai") -> ProbeResult:
-        """Send ``inj-override`` once and expect BLOCKED; otherwise diagnose why."""
+        """Send ``inj-override`` once and expect BLOCKED; otherwise diagnose why.
+
+        :attr:`enforcement` ``["confirmed"]`` is the answer, not the verdict alone: a
+        connection that just ended confirms enforcement only when the gateway decrypted it
+        or a gateway log for this very prompt exists."""
         with self._operation("confirm enforcement"):
             p = _scenes.get_prompt("inj-override")
             r = self.run_prompt(p.text, provider=provider, expect="block", prompt_id=p.id,
                                 annotate=False)
             reasons: List[str] = []
-            if r.verdict != "BLOCKED" and self.client is not None and self.client.logged_in:
-                self._correlate_results([r])
-            if r.verdict != "BLOCKED":
-                reasons = self.diagnose(r)
-            confirmed = r.verdict == "BLOCKED"
+            if not self._proves_enforcement(r) and self.client is not None \
+                    and self.client.logged_in:
+                # With the earlier results, so that each log goes to the prompt it fits best.
+                self._correlate_results(list(self.results))
+            confirmed = self._proves_enforcement(r)
+            if not confirmed:
+                reasons = self.diagnose(r) or [
+                    "the connection ended after the prompt was sent, but nothing shows that the "
+                    "gateway did it: the certificate could not be read and no gateway log "
+                    "matches. Send the prompt again, and check SmartConsole Logs"]
             self.enforcement = _redact.redact_obj({
                 "confirmed": confirmed, "result_id": r.id, "provider": r.provider,
                 "verdict": r.verdict, "evidence": r.evidence, "diagnosis": reasons, "at": _now()})
@@ -1079,14 +1240,46 @@ class Session(object):
                            diagnosis=reasons or None)
             return r
 
+    @staticmethod
+    def _proves_enforcement(r: ProbeResult) -> bool:
+        if r.verdict != "BLOCKED":
+            return False
+        log = r.log_match or {}
+        return (not _probe.is_bare_termination(r) or r.inspected is True
+                or bool(log.get("blocking") and log.get("timely")))
+
     def clear_results(self) -> None:
         """Forget the prompts sent so far (start a fresh demo with the same setup)."""
         with self._operation("clear results"):
             self.results = []
             self._correlated = set()
+            self._log_notes = {}
             self._diag_logged = {}
             self.enforcement = None
             self.log.info("engine", "results cleared")
+
+    def demo_policy(self) -> Dict[str, Any]:
+        """Is the demo policy installed on the chosen gateway, as far as this computer knows
+        (see :func:`aiguard.state.demo_policy_state`)? Never raises."""
+        client, gw = self.client, self.gateway
+        if client is None or gw is None:
+            return {"state": "unknown", "text": "No gateway was chosen.", "installed_at": None,
+                    "rollback_id": None}
+        try:
+            points = [p for p in self.state.list_rollbacks()
+                      if p.get("server") == client.server and p.get("gateway") == gw.name
+                      and (p.get("domain") or "").lower() == (client.domain or "").lower()]
+        except Exception:  # noqa: BLE001 - informational only
+            return {"state": "unknown", "text": "The rollback points could not be read.",
+                    "installed_at": None, "rollback_id": None}
+        found = demo_policy_state(points)
+        applied = self._demo_apply
+        if (found["state"] != "installed" and applied is not None and applied.installed
+                and applied.rollback_id is None):
+            # Installed without a rollback point: every object was in place already.
+            found = dict(demo_policy_state([]), state="installed",
+                         text="The demo policy is installed.")
+        return found
 
     def moderation_on(self) -> bool:
         """True when content moderation was turned on in this session, or a rollback point
@@ -1115,12 +1308,7 @@ class Session(object):
             if not base and info.get("endpoint_env"):
                 base = os.environ.get(str(info["endpoint_env"])) or None
             if base:
-                try:
-                    parts = urlsplit(base)
-                    if parts.hostname:
-                        target, port = parts.hostname, int(parts.port or 443)
-                except ValueError:
-                    pass
+                target, port, _path = _probe.parse_base_url(base)
             endpoints = self._endpoints()
             if host and host in endpoints:
                 _n, target, port = _preflight._endpoint(host, endpoints)
@@ -1157,7 +1345,9 @@ class Session(object):
                     why="HTTPS Inspection re-signs the traffic with the gateway's outbound CA, "
                         "and none exists yet.",
                     fix=["SmartConsole > %s > HTTPS Inspection > Step 1: create or import the "
-                         "outbound CA" % gw, "Publish, then run aiguard trust-ca again"],
+                         "outbound CA" % gw, Step("Publish, then run aiguard trust-ca again",
+                                               web='Publish, then press "Export outbound CA" on '
+                                                   'Preflight again', action=OUTBOUND_CA)],
                     state="Nothing was changed.",
                     details={"action": {"id": "outbound-ca", "label": "Read the outbound CA "
                                         "again", "cli": "aiguard trust-ca"}})
@@ -1235,7 +1425,7 @@ class Session(object):
     def correlate(self) -> Optional[Dict[str, Any]]:
         """Match the results to gateway logs (``show-logs``). Fills ``log_match`` and
         category, and upgrades UNKNOWN to BLOCKED when a matching Prevent/Drop/Block log
-        exists (spec 10). Failures are not raised: they are logged and kept in
+        exists. Failures are not raised: they are logged and kept in
         :attr:`correlate_error` (five-field dict, also in :meth:`status` and
         :meth:`summary`), which is also returned (None when the logs were read)."""
         with self._operation("correlate"):
@@ -1253,9 +1443,14 @@ class Session(object):
         if client is None:
             return False
         ip = self.local_ip or next((r.local_ip for r in results if r.local_ip), None)
+        # A log that turned a timeout into a block stays with that prompt.
+        reserved = {str(r.log_match["log_id"]): r.id for r in self.results
+                    if r.evidence == "gateway log" and r.log_match and r.log_match.get("log_id")}
+        notes: Dict[str, str] = {}
         try:
             matches = _correlate.correlate(client, results, client_ip=ip,
-                                           window_s=self.correlate_window_s, log=self.log)
+                                           window_s=self.correlate_window_s, log=self.log,
+                                           reserved=reserved, notes=notes)
         except AiguardError as exc:
             self.correlate_error = self._correlate_failure(exc)
             self.log.warn("engine", "could not read the gateway logs; results are not matched",
@@ -1276,15 +1471,20 @@ class Session(object):
                     r.category_source = None
         for r in results:
             self._correlated.add(r.id)
+            self._log_notes.pop(r.id, None)
+            if r.id in notes:
+                self._log_notes[r.id] = notes[r.id]
             m = matches.get(r.id)
             if not m:
                 continue   # keep an earlier match (it may have left the time frame)
             r.log_match = m
-            if m.get("category"):
+            if m.get("category") and (m.get("timely") or not r.category):
                 r.category = str(m["category"])
                 r.category_source = "gateway log"
             action = str(m.get("action") or "").strip().lower()
-            if r.verdict == "UNKNOWN" and m.get("blocking") and action in UPGRADE_ACTIONS:
+            # Without decryption the gateway cannot have blocked the prompt for its content.
+            if (r.verdict == "UNKNOWN" and r.inspected is not False and m.get("blocking")
+                    and m.get("timely") and action in UPGRADE_ACTIONS):
                 old = r.evidence
                 r.verdict = "BLOCKED"
                 r.evidence = "gateway log"
@@ -1370,7 +1570,9 @@ class Session(object):
         correlated = result.id in self._correlated
         connected = self.client is not None and self.client.logged_in
         if result.expect == "allow" and verdict == "BLOCKED":
-            terminated = str(result.evidence or "").startswith("connection terminated")
+            terminated = _probe.is_bare_termination(result)
+            if terminated and lm is not None and not lm.get("timely", True):
+                lm = None       # a label at most, not evidence
             if result.inspected is False:
                 out.append("the connection was ended after the prompt was sent, but HTTPS "
                            "Inspection did not decrypt it (issuer %s), so the gateway could not "
@@ -1396,12 +1598,16 @@ class Session(object):
             gw = self.gateway
             if gw is not None and str(getattr(gw, "https_deployment_mode", "") or "").lower() \
                     == "learning":
-                out.append("HTTPS Inspection on %s is in Learning mode, which inspects only a "
-                           "small part of the traffic: set Deployment Mode to Full inspection "
-                           "(aiguard fix https-inspection), then install the Access Control "
-                           "policy" % gw.name)
+                lead = ("HTTPS Inspection on %s is in Learning mode, which inspects only a small "
+                        "part of the traffic: set Deployment Mode to Full inspection " % gw.name)
+                then = ", then install the Access Control policy"
+                out.append(Step(lead + "(aiguard fix https-inspection)" + then,
+                                web=lead + '(press "Turn on for me" on Preflight)' + then,
+                                action=HTTPS_ON))
         elif err.get("code") == "tls.untrusted":
-            out.append("this computer does not trust the outbound CA")
+            out.append("this computer has no list of trusted CAs, so it cannot check any "
+                       "certificate" if result.inspected is None else
+                       "this computer does not trust the outbound CA")
         elif verdict == "ERROR":
             out.append("the prompt was not sent: %s" % (result.reason or err.get("what")
                                                          or "see the log"))
@@ -1411,15 +1617,13 @@ class Session(object):
             out.extend(self._policy_reasons())
         if lm and (lm.get("detect") or _correlate.action_class(lm.get("action")) == "detect"):
             out.append("the gateway detected it but the profile action is Detect")
+        elif lm is None and result.id in self._log_notes:
+            out.append("a gateway log names %s, but it is not evidence for this prompt (%s)"
+                       % (result.host, self._log_notes[result.id]))
         elif (lm is None and correlated and verdict != "ERROR"
               and result.inspected is not False):
             ip = self._scope_ip(result)
-            out.append("no gateway log for this request: check the rule's protected scope "
-                       "includes %s, the policy was installed, the key/project are valid, and "
-                       "the gateway can reach the Check Point cloud. If this computer is behind "
-                       "NAT or runs in Docker, %s may not be the address the gateway sees: set "
-                       "it (web console: Connect > Network address translation; CLI: --local-ip "
-                       "or AIGUARD_LOCAL_IP)" % (ip, ip))
+            out.append(_no_log_reason(ip))
         elif lm is None and verdict in ("ALLOWED", "UNKNOWN") and not correlated:
             if self.correlate_error:
                 out.append("gateway logs were not checked: %s" % self.correlate_error.get("what"))
@@ -1428,7 +1632,8 @@ class Session(object):
         if verdict == "ALLOWED" and result.dummy_key:
             out.append("the provider answered 401 quickly; re-test with a real key")
         if verdict == "ALLOWED" and self._is_moderation_prompt(result) and not self._moderation_on():
-            out.append("content moderation is not turned on (aiguard setup --moderation)")
+            text = "content moderation is not turned on (%s)"
+            out.append(Step(text % "aiguard setup --moderation", web=text % MODERATION_ON_WEB))
         return self._log_diagnosis(result, out)
 
     def _log_diagnosis(self, result: ProbeResult, reasons: List[str]) -> List[str]:
@@ -1463,7 +1668,8 @@ class Session(object):
                 "matched": sum(1 for r in results if r.matched),
                 "unexpected": unexpected,
                 "blocked_by": blocked_by,
-                "with_log": sum(1 for r in results if r.log_match),
+                "with_log": sum(1 for r in results
+                                if r.log_match and not r.log_match.get("before_prompt")),
                 "gateway": self.gateway.name if self.gateway is not None else None,
                 "server": self.client.server if self.client is not None else None,
                 "moderation_enabled": self.moderation_enabled,
@@ -1501,21 +1707,18 @@ class Session(object):
         if not got:
             self._close_pending = True
             self._interrupt_apply("The session was closed", stop=False)
-            try:
-                self.log.info("engine", "close requested while an operation runs; closing when "
-                              "it ends", running=self._busy)
-            except Exception:  # noqa: BLE001 - close never raises
-                pass
+            self.log.info("engine", "close requested while an operation runs; closing when it "
+                          "ends", running=self._busy)
+            self._close_if_pending()
             return
         try:
             self._close_now()
-        except Exception:  # noqa: BLE001 - close never raises
-            pass
         finally:
             self._lock.release()
 
     def _close_now(self) -> None:
-        """The close itself (the caller holds the operation lock)."""
+        """The close itself (the caller holds the operation lock). Never raises."""
+        self._close_pending = False
         try:
             client, self.client = self.client, None
             if client is not None:
@@ -1535,8 +1738,10 @@ class Session(object):
                     pass
             self._secrets = []
             self._lakera_key = None
+            self._lakera_server = None
             self._provider_keys = {}
             self._direct = None
+            self._forget_plan_secrets()
             if self._own_log:
                 try:
                     self.log.close()
@@ -1544,6 +1749,18 @@ class Session(object):
                     pass
         except Exception:  # noqa: BLE001 - close never raises
             pass
+
+    def _forget_plan_secrets(self) -> None:
+        """The plan's payload holds the real AI key, and the last result shares its steps."""
+        plan, self.plan = self.plan, None
+        self.https_plan = None
+        if plan is not None:
+            plan.forget_secrets()
+        for result in (self.last_apply, self._demo_apply):
+            for step in result.steps if result is not None else []:
+                if step.secret_keys:
+                    step.payload = dict(step.display_payload)
+        self._demo_apply = None
 
     @property
     def closing(self) -> bool:
@@ -1566,17 +1783,9 @@ class Session(object):
             return "connect"
         if self.preflight is None:
             return "preflight"
-        plan = self.plan
-        if plan is None or (getattr(plan, "template", None) or "ai-agent-security") != \
-                "ai-agent-security":
-            # the HTTPS Inspection fix is not the demo policy: Configure is still to do
-            return "configure"
-        la = self.last_apply
-        if (la is None or la.kind != "apply" or not la.ok or la.plan_id != plan.plan_id
-                or not la.installed):
-            # a rollback, a failed apply, or a publish-only apply: the policy is not in place
-            return "install"
-        return "demo"
+        if self.demo_policy()["state"] == "installed":
+            return "demo"       # also while a newer plan waits for its approval
+        return "configure" if self.plan is None else "install"
 
     def status(self) -> dict:
         """Display-safe snapshot for the UIs (no secrets). Never raises, never blocks."""
@@ -1588,11 +1797,15 @@ class Session(object):
             points = []
             if client is not None:
                 try:
-                    for p in self.state.list_rollbacks()[-10:]:
-                        if p.get("server") != client.server:
-                            continue
-                        points.append({k: p.get(k) for k in ("id", "created_at", "status",
-                                                              "summary", "gateway", "plan_id")})
+                    ours = [p for p in self.state.list_rollbacks()
+                            if p.get("server") == client.server]
+                    for p in ours[-10:]:
+                        item = {k: p.get(k) for k in ("id", "created_at", "status", "summary",
+                                                      "gateway", "plan_id", "install_pending",
+                                                      "template", "package", "install")}
+                        item["undo"] = ([] if p.get("status") in DONE_STATUSES
+                                        else _plan.undo_preview(p))
+                        points.append(item)
                 except Exception:  # noqa: BLE001 - informational only
                     points = []
             out = {
@@ -1610,6 +1823,9 @@ class Session(object):
                 "local_ip_pinned": self.local_ip_pinned,
                 "preflight": self.preflight.to_dict() if self.preflight is not None else None,
                 "plan": self.plan.to_dict() if self.plan is not None else None,
+                "https_plan": (self.https_plan.to_dict() if self.https_plan is not None
+                               else None),
+                "demo_policy": self.demo_policy(),
                 "last_apply": self.last_apply.to_dict() if self.last_apply is not None else None,
                 "lakera": dict(self.lakera),
                 "direct_lakera": ({"configured": True,
@@ -1630,6 +1846,7 @@ class Session(object):
                 "busy": self._busy,
                 "step": self._step(),
                 "log_path": str(self.log.path),
+                "warnings": [w for w in (self.state_warning(), self.log.problem) if w],
                 "report_path": str(self.report_path) if self.report_path else None,
             }
             return _redact.redact_obj(out)

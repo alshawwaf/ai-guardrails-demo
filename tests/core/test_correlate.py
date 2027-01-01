@@ -251,3 +251,80 @@ def test_allowed_result_never_takes_a_leftover_prevent_log(connect):
                     client_ip=CLIENT_IP)
     assert out["inj"] is not None and out["inj"]["action"] == "Prevent"
     assert out["benign"] is None          # a Prevent log is no proof for an allowed prompt
+
+
+# --------------------------------------------------------------------------- old logs are no proof
+
+
+@pytest.mark.parametrize("seconds, proof", [(-170, False), (-10, False), (-4, True), (0, True),
+                                            (100, True), (200, False)])
+def test_a_timeout_only_gets_a_log_that_can_belong_to_it(connect, seconds, proof):
+    srv, client = connect()
+    srv.add_log(make_log(src=CLIENT_IP, time_=NOW + dt.timedelta(seconds=seconds)))
+    notes = {}
+    out = correlate(client, [result("u", verdict="UNKNOWN", ms=1000)], client_ip=CLIENT_IP,
+                    notes=notes)
+    assert (out["u"] is not None) is proof
+    if proof:
+        assert out["u"]["timely"] is True and out["u"]["note"] is None and notes == {}
+    elif seconds < 0:
+        assert "written %d s before" % -seconds in notes["u"] and "clocks" in notes["u"]
+
+
+def test_an_old_detect_log_says_nothing_about_an_allowed_prompt(connect):
+    srv, client = connect()
+    srv.add_log(make_log(src=CLIENT_IP, action="Detect", time_=NOW - dt.timedelta(seconds=60)))
+    assert correlate(client, [result("a", verdict="ALLOWED")], client_ip=CLIENT_IP) == {"a": None}
+
+
+def test_a_blocked_prompt_keeps_an_older_log_as_a_label(connect):
+    """The gateway's clock may be behind; the block itself has other evidence."""
+    srv, client = connect()
+    old = srv.add_log(make_log(src=CLIENT_IP, time_=NOW - dt.timedelta(seconds=30)))
+    m = correlate(client, [result("b")], client_ip=CLIENT_IP)["b"]
+    assert m["log_id"] == old["id"] and m["timely"] is False and "30 s before" in m["note"]
+    good = srv.add_log(make_log(src=CLIENT_IP, product="IPS", protection_type="IPS",
+                                time_=NOW + dt.timedelta(seconds=1)))
+    m = correlate(client, [result("b")], client_ip=CLIENT_IP)["b"]
+    assert m["log_id"] == good["id"] and m["timely"] is True   # a timely log always wins
+
+
+def test_the_second_log_of_a_blocked_prompt_does_not_go_to_a_timeout(connect):
+    """Two blades can log one blocked request; the spare log must not "prove" the prompt
+    that timed out before it or after it."""
+    srv, client = connect()
+    at = NOW + dt.timedelta(seconds=60)
+    srv.add_log(make_log(src=CLIENT_IP, time_=at))
+    srv.add_log(make_log(src=CLIENT_IP, product="IPS", protection_type="IPS", time_=at))
+    res = [result("before", verdict="UNKNOWN", ms=30000), result("hit", at=at, ms=100),
+           result("after", verdict="UNKNOWN", at=at + dt.timedelta(seconds=3), ms=1000)]
+    notes = {}
+    out = correlate(client, res, client_ip=CLIENT_IP, notes=notes)
+    assert out["hit"] is not None and out["before"] is None and out["after"] is None
+    assert "another prompt" in notes["before"] and "another prompt" in notes["after"]
+
+
+def test_reserved_logs_stay_with_their_result(connect):
+    srv, client = connect()
+    log = srv.add_log(make_log(src=CLIENT_IP, time_=NOW))
+    res = [result("owner"), result("other", verdict="UNKNOWN")]
+    for owner in ("owner", "other"):
+        out = correlate(client, res, client_ip=CLIENT_IP, reserved={log["id"]: owner})
+        assert [k for k, m in out.items() if m] == [owner]
+
+
+def test_a_gateway_clock_that_runs_ahead_still_labels_every_block(connect):
+    """Only the order is unclear then, so each block keeps a log, but it proves no timeout."""
+    srv, client = connect()
+    res = []
+    for i in range(3):
+        at = NOW + dt.timedelta(seconds=3 * i)
+        res.append(result("b%d" % i, at=at, ms=100))
+        srv.add_log(make_log(src=CLIENT_IP, time_=at + dt.timedelta(seconds=20)))
+    out = correlate(client, res, client_ip=CLIENT_IP)
+    assert all(m is not None and m["before_prompt"] is False for m in out.values())
+    del srv.state.logs[:]
+    srv.add_log(make_log(src=CLIENT_IP, time_=NOW - dt.timedelta(seconds=30)))
+    old = correlate(client, [result("x", at=NOW - dt.timedelta(seconds=20), ms=1)],
+                    client_ip=CLIENT_IP)["x"]
+    assert old["before_prompt"] is True

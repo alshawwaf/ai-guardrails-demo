@@ -25,11 +25,12 @@ from fakes import (  # noqa: E402
     DEFAULT_CA_ORG,
     FakeProviderServer,
     USERCHECK_REDIRECT,
+    _html_reply,
     make_server_cert,
     make_test_pki,
 )
 
-from aiguard import probe  # noqa: E402
+from aiguard import probe, redact, tlsutil  # noqa: E402
 from aiguard.errors import AiguardError  # noqa: E402
 from aiguard.runlog import RunLog  # noqa: E402
 
@@ -201,6 +202,20 @@ def test_public_issuer_means_not_inspected(tmp_path):
     assert t["ok"] is True and t["inspected"] is False and t["status"] == "not_inspected"
 
 
+@pytest.mark.parametrize("behavior", ["reset", "blocked_page"])
+def test_not_inspected_is_never_a_block(tmp_path, monkeypatch, behavior):
+    """A public certificate means the gateway could not read the prompt: whatever ended the
+    connection or wrote "blocked" on a page, it was not AI Agent Security."""
+    public = make_test_pki(tmp_path, ca_cn="DigiCert Global G2", ca_org="DigiCert Inc")
+    with FakeProviderServer(public, default_behavior=behavior) as srv:
+        if behavior == "blocked_page":
+            page = _html_reply(403, "<html>Your request has been blocked</html>")
+            monkeypatch.setattr(srv, "_dispatch", lambda req: page)
+        r = _send(srv, public, prompt=ATTACK)
+    assert r.verdict == "UNKNOWN" and r.inspected is False and not r.matched
+    assert "could not read the prompt" in r.reason and "DigiCert" in r.reason
+
+
 def test_bad_ca_file_raises_before_sending(pki, tmp_path):
     with FakeProviderServer(pki) as srv:
         with pytest.raises(AiguardError) as ei:
@@ -231,8 +246,9 @@ def test_tls_probe_inspected_untrusted_and_unreachable(pki):
 
 def test_connection_refused_is_error(pki):
     port = _free_port()
+    # Windows repeats the SYN and reports "refused" only after about two seconds.
     r = probe.send_prompt("openai", BENIGN, base_url="https://127.0.0.1:%d" % port,
-                          ca_file=pki.ca_pem_path, timeout=2)
+                          ca_file=pki.ca_pem_path, timeout=10)
     assert r.verdict == "ERROR" and r.inspected is None
     assert r.error["code"] == "probe.connect" and "refused" in r.reason.lower()
     assert r.error["fix"]
@@ -305,6 +321,20 @@ def test_secrets_are_redacted_from_snippet_result_and_log(https_server, tls_pki,
     assert key not in text
     assert "result" in text and "BLOCKED" in text and "ALLOWED" in text
     assert ATTACK not in text  # prompts are logged as length + hash + first 60 chars
+
+
+def test_prompt_head_in_the_log_is_redacted_before_it_is_cut(https_server, tls_pki, aiguard_home):
+    srv = https_server(_EchoKeyHandler)
+    secret = "fakeword" + secrets.token_hex(20)
+    redact.register_secret(secret, keep_tail=False)
+    log = RunLog(home=aiguard_home)
+    try:
+        # the log keeps 60 characters, which ends inside the secret
+        probe.send_prompt("openai", "x" * 30 + " " + secret, base_url=srv.url,
+                          ca_file=str(tls_pki.ca_file), timeout=5, log=log)
+    finally:
+        log.close()
+    assert secret[:12] not in log.jsonl_path.read_text(encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- providers + URLs
@@ -452,3 +482,33 @@ def test_network_error_after_handshake_has_a_five_field_error(pki, monkeypatch):
     for field in ("what", "why", "fix", "state", "server_said"):
         assert r.error[field]
     assert "not a block" in r.error["why"]
+
+
+def test_without_a_ca_list_untrusted_does_not_mean_inspected(pki, monkeypatch):
+    """A computer with no CA list fails every check; that is no sign of HTTPS Inspection."""
+    monkeypatch.setattr("aiguard.tlsutil.system_ca_available", lambda: False)
+    with FakeProviderServer(pki) as srv:
+        r = probe.send_prompt("openai", "hello", base_url=srv.base_url)
+        t = probe.tls_probe("127.0.0.1", srv.port)
+    assert r.verdict == "ERROR" and r.inspected is None and r.error["code"] == "tls.untrusted"
+    assert "no list of trusted CAs" in r.error["why"] and "ca-certificates" in r.error["fix"][0]
+    assert t["inspected"] is None and t["status"] == "untrusted"
+
+
+@pytest.mark.parametrize("loaded, files, want", [(1, None, True), (0, ["a.0"], True),
+                                                 (0, [], False), (0, None, False)])
+def test_system_ca_available(monkeypatch, tmp_path, loaded, files, want):
+    class Context:
+        def cert_store_stats(self):
+            return {"x509_ca": loaded}
+
+    class Paths:
+        capath = str(tmp_path / "certs") if files is not None else None
+
+    if files is not None:
+        (tmp_path / "certs").mkdir()
+        for name in files:
+            (tmp_path / "certs" / name).write_text("x", encoding="utf-8")
+    monkeypatch.setattr("ssl.create_default_context", lambda: Context())
+    monkeypatch.setattr("ssl.get_default_verify_paths", lambda: Paths())
+    assert tlsutil.system_ca_available() is want

@@ -33,7 +33,7 @@ from aiguard.redact import mask_secret, redact as do_redact, redact_obj, registe
 
 AIGUARD_DIR = Path(__file__).resolve().parents[2] / "aiguard"
 OWNED_FILES = ["__init__.py", "__main__.py", "errors.py", "redact.py", "paths.py",
-               "runlog.py", "tlsutil.py", "state.py"]
+               "runlog.py", "tlsutil.py", "state.py", "validate.py"]
 
 
 def rand_alnum(n: int, alphabet: str = string.ascii_letters + string.digits) -> str:
@@ -484,7 +484,7 @@ def test_runlog_redacts_everything(aiguard_home):
                 assert s not in content, f.name
         rec = _read_jsonl(log.jsonl_path)[1]
         assert rec["fields"]["body"]["user"] == "admin"
-        assert rec["fields"]["path"] == "/tmp/x"
+        assert rec["fields"]["path"] == str(Path("/tmp/x"))   # backslashes on Windows
     finally:
         log.close()
 
@@ -844,7 +844,7 @@ def test_state_default_path_and_last(aiguard_home):
                 user="admin")
     last = st.last()
     assert last["server"] == "10.1.1.101" and last["port"] == 443
-    assert last["ca_file"] == "/certs/mgmt.pem" and last["auth"] == "api-key"
+    assert last["ca_file"] == str(Path("/certs/mgmt.pem")) and last["auth"] == "api-key"
     assert "domain" not in last and "updated_at" in last
     st.set_last(gateway=None, auth="password")
     last = state.State().last()  # fresh instance reads the file
@@ -1046,3 +1046,116 @@ def test_state_writers_on_one_file_never_lose_updates(aiguard_home):
     assert len(ids) == 60 and set(ids) <= kept
     assert state.State(path).last()["gateway"] == "GW59"
     assert (aiguard_home / "state.json.lock").exists()
+
+
+# =========================================================================== one helper each
+
+
+def test_null_log_offers_what_runlog_offers():
+    log = runlog.NullLog()
+    for name in ("debug", "info", "warn", "error", "hint", "event"):
+        assert callable(getattr(runlog.RunLog, name)) and getattr(log, name)("x", "y", a=1) == 0
+    assert log.exception(ValueError("x"), "test") == 0 and log.path is None
+
+
+def test_shared_helpers_have_one_definition():
+    """Copies of these drifted apart before."""
+    text = {p.relative_to(AIGUARD_DIR).as_posix(): p.read_text(encoding="utf-8")
+            for p in AIGUARD_DIR.rglob("*.py")}
+    for needle, owner in (("class NullLog", "runlog.py"), ("hashlib.sha1(", "tlsutil.py"),
+                          ("datetime.fromisoformat(", "mgmt.py"), ("def object_name", "gateways.py"),
+                          ('"show-packages"', "gateways.py"),
+                          ('"show-threat-layers"', "gateways.py")):
+        assert [n for n, s in text.items() if needle in s] == [owner], needle
+
+
+# --------------------------------------------------------------------------- audit: state, log
+
+
+def test_secret_in_ignores_ordinary_words_but_not_keys():
+    register_secret("Standard", keep_tail=False)
+    long_key = secrets.token_hex(32)
+    register_secret(long_key)
+    assert redact.secret_in("Standard", is_name=True) is None
+    assert redact.secret_in("the Standard package") is None
+    assert redact.secret_in("Standard")
+    assert redact.secret_in("name-" + long_key, is_name=True)
+    for value in ("a", "Standard", long_key):
+        reason = redact.secret_in(value)
+        assert reason is None or value == "a" or value not in reason
+
+
+def test_a_secret_with_a_lone_surrogate_can_be_registered():
+    register_secret("fake-" + chr(0xDC80) + "-password", keep_tail=False)
+    assert "fake-" not in do_redact("x fake-" + chr(0xDC80) + "-password y")
+
+
+def test_state_checks_only_what_is_added(tmp_path):
+    store = state.State(tmp_path / "state.json")
+    one = store.add_rollback({"server": "192.0.2.1", "status": "installed",
+                        "summary": "Plan for the lab"})
+    register_secret("Plan for the lab", keep_tail=False)     # now also somebody's password
+    two = store.add_rollback({"server": "192.0.2.1", "status": "installed"})
+    assert [p["id"] for p in store.list_rollbacks()] == [one, two]
+
+
+def test_damaged_state_file_is_kept_and_listed(tmp_path):
+    path = tmp_path / "state.json"
+    store = state.State(path)
+    for content in (b"{ not json", b"[]", b"\xff\xfe\x00bad"):
+        path.write_bytes(content)
+        assert store.list_rollbacks() == []
+    kept = store.damaged_files()
+    assert sorted(p.read_bytes() for p in kept) == sorted([b"{ not json", b"[]",
+                                                           b"\xff\xfe\x00bad"])
+
+
+def test_state_file_that_cannot_be_set_aside_is_not_overwritten(tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    path.write_bytes(b"{ not json")
+    real = os.replace
+
+    def refuse(src, dst):
+        if ".corrupt-" in str(dst):
+            raise PermissionError("fake: the file is open")
+        return real(src, dst)
+
+    monkeypatch.setattr(os, "replace", refuse)
+    with pytest.raises(OSError):
+        state.State(path).add_rollback({"id": "x", "status": "recorded"})
+    assert path.read_bytes() == b"{ not json"
+
+
+def test_runlog_survives_a_write_error_and_says_so(tmp_path, monkeypatch):
+    log = runlog.RunLog(tmp_path)
+    log.info("plan", "before")
+    assert log.problem is None
+
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(log, "_ensure_open", full)
+    log.info("plan", "during")
+    log.error("plan", "also during")
+    assert "could not be written" in log.problem
+    assert [r["msg"] for r in log.tail(2)] == ["during", "also during"]
+    log.close()
+
+
+def test_runlog_writes_text_that_is_not_valid_unicode(tmp_path):
+    log = runlog.RunLog(tmp_path)
+    log.info("plan", "name " + chr(0xDC80))
+    log.close()
+    assert log.problem is None and "udc80" in log.path.read_text(encoding="utf-8")
+
+
+def test_runlog_totals_count_everything_but_memory_is_bounded(tmp_path, monkeypatch):
+    monkeypatch.setattr(runlog, "RECENT_RECORDS", 5)
+    log = runlog.RunLog(tmp_path)
+    for i in range(12):
+        log.info("plan", "line %d" % i)
+    log.warn("mgmt", "last")
+    assert len(log._recent) == 5
+    assert log.totals()["levels"]["INFO"] == 13 and "mgmt" in log.totals()["components"]
+    assert len(log.tail(100)) == 14 and log.tail(1)[0]["msg"] == "last"     # from the file
+    log.close()

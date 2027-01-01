@@ -1,4 +1,4 @@
-"""Tests for aiguard.preflight (spec 6).
+"""Tests for aiguard.preflight.
 
 Management calls go to FakeMgmtServer and the TLS handshakes of ``tls_path`` go to a
 FakeProviderServer through ``probe_endpoints`` (no internet). Every connection is
@@ -320,8 +320,8 @@ def test_untrusted_chain_warns_with_trust_fix(connect, pki, runlog, tmp_path):
                                probe_endpoints=endpoints(prov))
     t = by_id(report)["tls_path"]
     assert t.status == "warn" and not t.blocking
-    assert ("Traffic is being inspected, but this computer does not trust the gateway's "
-            "outbound CA. Apps will fail with certificate errors.") in t.detail
+    assert ("Traffic is probably being inspected, but this computer does not trust the CA that "
+            "signed the certificate.") in t.detail
     assert t.fix == TRUST_CA_FIX
     assert "--outbound-ca" in TRUST_CA_FIX[1] and "--ca-file" not in " ".join(TRUST_CA_FIX)
     assert t.action and t.action["id"] == "outbound-ca" and t.fixable is None
@@ -489,3 +489,55 @@ def test_check_result_and_report_to_dict_are_redacted():
     text = repr(r.to_dict())
     assert secret not in text
     assert r.ok and r.warnings == 1 and r.passed == 0
+
+
+def test_untrusted_without_a_ca_list_does_not_claim_inspection(connect, pki, runlog, tmp_path,
+                                                               monkeypatch):
+    monkeypatch.setattr("aiguard.tlsutil.system_ca_available", lambda: False)
+    other = make_test_pki(tmp_path, ca_cn="Some CA", ca_org="Some Org")
+    with FakeProviderServer(other) as prov:
+        srv, client, gw = connect()
+        report = run_preflight(client, gw, probe_hosts=HOSTS, log=runlog, timeout=5,
+                               ca_file=pki.ca_pem_path, local_ip="127.0.0.1",
+                               probe_endpoints=endpoints(prov))
+    t = by_id(report)["tls_path"]
+    assert t.status == "warn" and "cannot tell whether the traffic is inspected" in t.detail
+    assert any("ca-certificates" in f for f in t.fix)
+
+
+def test_last_install_is_found_behind_other_tasks(connect, pki, provider, runlog):
+    """show-tasks lists every kind of task, 50 at a time: a failed install on page two was
+    reported as "no policy installation"."""
+    srv, client, gw = connect(scenario="partial_install_failed")
+    failed = srv.task_history[-1]
+    now = datetime.datetime.now(datetime.timezone.utc)
+    others = [make_install_task("OTHER-GW", start=now - datetime.timedelta(seconds=i))
+              for i in range(70)]
+    srv.task_history[:] = [failed] + others
+    li = by_id(run(client, gw, pki, provider, runlog))["last_install"]
+    assert li.status == "fail" and li.title.endswith("partly failed")
+    assert [q.get("offset", 0) for q in srv.calls_for("show-tasks")] == [0, 50]
+
+    srv.task_history[:] = [failed] + [
+        make_install_task("OTHER-GW", start=now - datetime.timedelta(seconds=i))
+        for i in range(260)]
+    li = by_id(run(client, gw, pki, provider, runlog))["last_install"]
+    assert li.status == "skip" and "among the latest 200 tasks" in li.detail
+    assert "Older tasks were not checked" in li.detail
+
+
+def test_package_check_finds_the_layer_like_the_plan(connect, pki, provider, runlog, monkeypatch):
+    """Some servers leave "threat-layers" out of show-package: the plan then looks the layer up
+    by name, and the check must not block what the plan accepts."""
+    srv, client, gw = connect()
+    real = srv._c_show_package
+
+    def without_layers(ctx, payload):
+        reply = dict(real(ctx, payload))
+        reply.pop("threat-layers", None)
+        return reply
+
+    monkeypatch.setattr(srv, "_c_show_package", without_layers)
+    c = by_id(run(client, gw, pki, provider, runlog))["package"]
+    assert c.status == "pass", c.detail
+    assert srv.calls_for("show-threat-layers")

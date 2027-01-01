@@ -1,4 +1,4 @@
-"""Background jobs for the Gateway Mode web console (spec 9.2).
+"""Background jobs for the Gateway Mode web console.
 
 Long operations (preflight, apply, rollback, guided scenes, the HTTPS Inspection fix)
 run in one daemon thread per job. The browser polls ``GET /gateway/api/jobs/<id>``
@@ -7,7 +7,12 @@ every second and gets :meth:`Job.to_dict`::
     {"id", "kind", "status": "running"|"done"|"failed", "progress": 0..100, "message",
      "steps": [{"id", "title", "status", "pct", "message", "at"}], "result",
      "error": {what, server_said, why, fix[], state, code, log_line, log_path} | None,
-     "log_line", "started_at", "finished_at", "elapsed_ms"}
+     "log_line", "started_at", "finished_at", "elapsed_ms",
+     "target": {"plan_id" | "rollback_id"}, "may_change", "state", "log_file"}
+
+``may_change`` says whether the job can change the management server or the gateway, and
+``state`` what is known about that now. A page that lost its connection shows ``state``
+instead of guessing.
 
 A job function receives the :class:`Job`; ``job.progress_cb`` matches the engine's
 ``progress_cb(step_id, status, pct, message)``. It returns the (display-safe) result
@@ -22,19 +27,27 @@ import datetime as _dt
 import secrets
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable, Dict, Hashable, List, Optional
 
 from aiguard import redact as _redact
 from aiguard.errors import AiguardError
+from aiguard.steps import web_form
 
-__all__ = ["Job", "JobFailure", "JobBusyError", "JobRegistry", "error_dict"]
+__all__ = ["Job", "JobFailure", "JobBusyError", "JobRegistry", "error_dict",
+           "result_error", "file_name", "now_iso"]
 
 FINAL_STEP_STATES = frozenset({"done", "failed", "skipped", "manual", "pass", "fail", "warn",
                                "skip", "warning", "ok", "error"})
 
 
-def _now_iso() -> str:
+def now_iso() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _shown(message: Any) -> str:
+    """A progress message for the page: in the console's words, redacted and short."""
+    return _redact.redact(str(web_form(message or "")))[:500]
 
 
 def error_dict(exc: BaseException, *, log_path: Optional[str] = None) -> Dict[str, Any]:
@@ -52,9 +65,27 @@ def error_dict(exc: BaseException, *, log_path: Optional[str] = None) -> Dict[st
             fix=["Open Logs and report, then send the log file to the demo owner"],
             state="The operation stopped. See the log for what was done before the error.",
         ).to_dict()
+    return _with_log(data, log_path)
+
+
+def result_error(res: Any, fallback: str) -> Dict[str, Any]:
+    """Five-field error of an :class:`aiguard.plan.ApplyResult` that is not ``ok``."""
+    if res.error is not None:
+        return res.error.to_dict()
+    return AiguardError(res.message or fallback, code="plan.failed",
+                        state=res.to_dict().get("state")).to_dict()
+
+
+def _with_log(data: Dict[str, Any], log_path: Optional[str]) -> Dict[str, Any]:
     if log_path and not data.get("log_path"):
         data["log_path"] = str(log_path)
+    data["log_file"] = file_name(data.get("log_path"))
     return data
+
+
+def file_name(path: Any) -> Optional[str]:
+    """The file's name without its folder (what the pages show)."""
+    return Path(str(path)).name if path else None
 
 
 class JobFailure(Exception):
@@ -72,11 +103,14 @@ class JobBusyError(AiguardError):
 
 class Job(object):
     def __init__(self, kind: str, owner: Hashable, *, steps: Optional[List[dict]] = None,
-                 log_path: Optional[str] = None, label: str = "") -> None:
+                 log_path: Optional[str] = None, label: str = "",
+                 target: Optional[Dict[str, str]] = None, may_change: bool = False) -> None:
         self.id = secrets.token_hex(8)
         self.kind = kind
         self.owner = owner
         self.label = label or kind
+        self.target = dict(target or {})    # {"plan_id": ...} or {"rollback_id": ...}
+        self.may_change = may_change
         self.status = "running"
         self.progress = 0
         self.message = ""
@@ -84,7 +118,7 @@ class Job(object):
         self.error: Optional[Dict[str, Any]] = None
         self.log_line: Optional[int] = None
         self.log_path = log_path
-        self.started_at = _now_iso()
+        self.started_at = now_iso()
         self.finished_at: Optional[str] = None
         self._t0 = time.monotonic()
         self._t1: Optional[float] = None
@@ -113,7 +147,7 @@ class Job(object):
     def update(self, step_id: Any, status: Any, pct: Any = None, message: Any = "") -> None:
         sid = str(step_id or "step")
         st = str(status or "running")
-        msg = _redact.redact(str(message or ""))[:500]
+        msg = _shown(message)
         try:
             pct_v: Optional[int] = None if pct is None else max(0, min(100, int(pct)))
         except (TypeError, ValueError):
@@ -123,7 +157,7 @@ class Job(object):
             if idx is None:
                 self._index[sid] = len(self._steps)
                 self._steps.append({"id": sid, "title": sid, "status": st, "pct": pct_v,
-                                    "message": msg, "at": _now_iso()})
+                                    "message": msg, "at": now_iso()})
             else:
                 step = self._steps[idx]
                 step["status"] = st
@@ -131,7 +165,7 @@ class Job(object):
                     step["pct"] = pct_v
                 if msg:
                     step["message"] = msg
-                step["at"] = _now_iso()
+                step["at"] = now_iso()
             if msg:
                 self.message = msg
             self._recompute()
@@ -150,7 +184,7 @@ class Job(object):
 
     def set_message(self, message: str) -> None:
         with self._lock:
-            self.message = _redact.redact(str(message or ""))[:500]
+            self.message = _shown(message)
 
     # ------------------------------------------------------------------ outcome
 
@@ -164,11 +198,22 @@ class Job(object):
             if status == "done":
                 self.progress = 100
             self._t1 = time.monotonic()
-            self.finished_at = _now_iso()
+            self.finished_at = now_iso()
 
     @property
     def running(self) -> bool:
         return self.status == "running"
+
+    def _state(self) -> str:
+        if not self.may_change:
+            return "This operation changes nothing on the management server."
+        if self.status == "running":
+            return ("The change is running on the server. It goes on when this page loses its "
+                    "connection.")
+        if self.status == "done":
+            return "The change finished."
+        return str((self.error or {}).get("state")
+                   or "The change did not finish. See the log for what was done.")
 
     def to_dict(self) -> Dict[str, Any]:
         with self._lock:
@@ -180,6 +225,8 @@ class Job(object):
                 "result": self.result, "error": self.error, "log_line": self.log_line,
                 "log_path": self.log_path, "started_at": self.started_at,
                 "finished_at": self.finished_at, "elapsed_ms": int((end - self._t0) * 1000),
+                "target": dict(self.target), "may_change": self.may_change,
+                "state": self._state(), "log_file": file_name(self.log_path),
             }
         return _redact.redact_obj(data)
 
@@ -250,10 +297,20 @@ class JobRegistry(object):
             return None
         return job
 
+    def forget(self, owner: Hashable, kind: str) -> None:
+        """Drop this owner's finished jobs of one kind."""
+        with self._lock:
+            for jid in list(self._order):
+                job = self._jobs[jid]
+                if job.owner == owner and job.kind == kind and not job.running:
+                    self._order.remove(jid)
+                    del self._jobs[jid]
+
     def start(self, kind: str, owner: Hashable, fn: Callable[[Job], Optional[dict]], *,
               steps: Optional[List[dict]] = None, log_path: Optional[str] = None,
               label: str = "", on_error: Optional[Callable[[dict], None]] = None,
-              on_done: Optional[Callable[[Job], None]] = None) -> Job:
+              on_done: Optional[Callable[[Job], None]] = None,
+              target: Optional[Dict[str, str]] = None, may_change: bool = False) -> Job:
         """Start ``fn(job)`` in a daemon thread. Raises :class:`JobBusyError` when this
         owner already has a running job."""
         with self._lock:
@@ -266,7 +323,8 @@ class JobRegistry(object):
                         fix=["Wait for it to finish (its progress is shown on the page), "
                              "then try again"],
                         state="Nothing was started.", details={"job": other.id})
-            job = Job(kind, owner, steps=steps, log_path=log_path, label=label)
+            job = Job(kind, owner, steps=steps, log_path=log_path, label=label, target=target,
+                      may_change=may_change)
             self._jobs[job.id] = job
             self._order.append(job.id)
             self._prune()
@@ -277,9 +335,7 @@ class JobRegistry(object):
                 job._finish("done", _redact.redact_obj(result) if result is not None else None,
                             None)
             except JobFailure as fail:
-                err = dict(fail.error)
-                if log_path and not err.get("log_path"):
-                    err["log_path"] = log_path
+                err = _with_log(dict(fail.error), log_path)
                 job._finish("failed", _redact.redact_obj(fail.result) if fail.result else None,
                             _redact.redact_obj(err))
             except Exception as exc:  # noqa: BLE001 - every failure becomes a five-field error

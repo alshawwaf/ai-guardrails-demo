@@ -185,7 +185,8 @@ def test_validate_connection_refused(pki):
     with FakeLakeraServer(pki) as srv:
         url, key, pid = srv.url("/v2/guard"), srv.valid_key, srv.project_id
     with pytest.raises(LakeraError) as ei:  # server stopped: nothing listens on the port
-        lakera.validate(key, pid, url=url, ca_file=pki.ca_pem_path, timeout=2)
+        # Windows repeats the SYN and reports "refused" only after about two seconds.
+        lakera.validate(key, pid, url=url, ca_file=pki.ca_pem_path, timeout=10)
     assert ei.value.code == "lakera.connect"
 
 

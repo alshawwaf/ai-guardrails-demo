@@ -1,4 +1,4 @@
-"""Direct Lakera Guard (Check Point AI Guardrails) calls (spec 5.3 + section 10).
+"""Direct Lakera Guard (Check Point AI Guardrails) calls.
 
 * :func:`validate` -- is this key + project usable? ``POST /v2/policies/health``
   (documented, creates no screening log); only if that endpoint answers 404 we fall
@@ -24,12 +24,13 @@ import socket
 import ssl
 import time
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlsplit
 
 from . import __version__
 from . import redact as _redact
 from . import tlsutil
+from . import validate as _validate
 from .errors import LakeraError, TlsTrustError
+from .steps import Step
 
 __all__ = [
     "DEFAULT_URL",
@@ -164,25 +165,13 @@ def endpoints(url: str = DEFAULT_URL) -> Dict[str, Any]:
     ``DEMO_API_URL`` format), a ``.../v2`` URL or a bare base URL. ``health_path`` is
     ``None`` when it cannot be derived (then :func:`validate` uses the guard call).
     """
-    text = str(url or DEFAULT_URL).strip()
     try:
-        parts = urlsplit(text)
-        port = parts.port
+        host, port, path = _validate.https_url(url or DEFAULT_URL)
     except ValueError as exc:
-        raise LakeraError("Invalid Lakera URL", code="lakera.bad_url", server_said=str(exc),
-                          fix=["Use https://api.lakera.ai/v2/guard (or a regional URL)"],
-                          state="Nothing was sent.") from exc
-    if parts.scheme.lower() != "https" or not parts.hostname:
-        raise LakeraError("The Lakera URL must be https://<host>/v2/guard",
-                          code="lakera.bad_url",
-                          fix=["Use https://api.lakera.ai/v2/guard (or a regional URL)"],
-                          state="Nothing was sent.")
-    if parts.username or parts.password or parts.query or parts.fragment:
-        raise LakeraError("The Lakera URL must not carry credentials or a query string",
-                          code="lakera.bad_url",
-                          fix=["Use https://api.lakera.ai/v2/guard; the key is sent as a header"],
-                          state="Nothing was sent.")
-    path = parts.path.rstrip("/")
+        raise LakeraError("The Lakera URL %s" % exc, code="lakera.bad_url",
+                          fix=["Use https://api.lakera.ai/v2/guard (or a regional URL); the key "
+                               "is sent as a header"],
+                          state="Nothing was sent.") from None
     health: Optional[str]
     if path in ("",):
         guard, health = "/v2/guard", "/v2/policies/health"
@@ -192,7 +181,7 @@ def endpoints(url: str = DEFAULT_URL) -> Dict[str, Any]:
         guard, health = path + "/guard", path + "/policies/health"
     else:
         guard, health = path, None
-    return {"host": parts.hostname, "port": int(port or 443), "guard_path": guard,
+    return {"host": host, "port": port, "guard_path": guard,
             "health_path": health}
 
 
@@ -233,7 +222,7 @@ def _post(ep: Dict[str, Any], path: str, payload: Dict[str, Any], api_key: str,
             code="lakera.timeout", server_said=str(exc) or "timed out",
             why="The Lakera API did not answer in time. A firewall or proxy may be dropping "
                 "the connection.",
-            fix=["Check that this computer can reach %s:%d" % (host, port),
+            fix=[Step("Check that {host} can reach %s:%d" % (host, port)),
                  "Try again in a moment"],
             state="Nothing was validated.", details={"host": host, "port": port}) from exc
     except (OSError, ssl.SSLError, http.client.HTTPException, ValueError) as exc:
@@ -241,9 +230,9 @@ def _post(ep: Dict[str, Any], path: str, payload: Dict[str, Any], api_key: str,
             "Cannot reach Lakera at %s:%d" % (host, port),
             code="lakera.connect", server_said="%s: %s" % (type(exc).__name__, exc),
             why="The connection to the Lakera API failed before a reply arrived.",
-            fix=["Check DNS, proxy (HTTPS_PROXY) and firewall rules for %s" % host,
-                 "In gateway mode, check SmartConsole Logs for drops of %s from this computer"
-                 % host],
+            fix=[tlsutil.direct_step("Check DNS and firewall rules for %s ({note})" % host),
+                 Step("In gateway mode, check SmartConsole Logs for drops of %s from {host}"
+                      % host)],
             state="Nothing was validated.", details={"host": host, "port": port}) from exc
     finally:
         try:
@@ -343,12 +332,14 @@ def _check_inputs(api_key: Optional[str], project_id: Optional[str], *,
     if not key:
         raise LakeraError("No Lakera API key given", code="lakera.no_key",
                           fix=list(KEY_FIX[:2]), state="Nothing was validated.")
-    if any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in key):
-        raise LakeraError("The Lakera API key contains spaces or control characters",
+    _redact.register_secret(key)
+    try:
+        key = _validate.header_key(key)
+    except ValueError as exc:
+        raise LakeraError("The Lakera API key %s" % exc,
                           code="lakera.bad_key_format",
                           fix=["Copy the key again without spaces or line breaks"],
-                          state="Nothing was validated.")
-    _redact.register_secret(key)
+                          state="Nothing was validated.") from None
     pid = str(project_id or "").strip()
     if need_project and not pid:
         raise LakeraError("A Lakera project ID is required", code="lakera.no_project",
