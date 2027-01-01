@@ -657,7 +657,7 @@ def _validation_warning(*messages: str) -> _ApiError:
                      warnings=list(messages))
 
 
-# The verification error from the 2026-09-30 lab (Access Control install of a Workforce AI rule).
+# The verification error of an Access Control install with a Workforce AI rule, as a lab gave it.
 LAB_DATA_TYPES_ERROR = (
     "Layer 'Network': Rule 2 (AI) - The following Data Types are not supported: 'PCI - Credit Card "
     "Numbers - 20 or more', 'PCI - Credit Card Numbers - 5 or more', 'Credit Card Numbers or IBAN' "
@@ -881,7 +881,7 @@ class FakeMgmtServer(_FakeServerBase):
     read-only), ``ai_unsupported`` (API 2.2 without the test-ai-* commands),
     ``outbound_needs_name`` (show-outbound-inspection-certificate refuses an empty request, so
     the client must look the name up with show-outbound-inspection-certificates),
-    ``partial_install_failed`` (the 2026-09-30 lab: the last install on the first gateway failed
+    ``partial_install_failed`` (seen in a lab: the last install on the first gateway failed
     on the Access Control part with the sk116272 data-type error while Threat Prevention installed;
     the history is in ``task_history``, and a new install with access=true fails the same way,
     status ``partial_install_status``), ``https_learning`` (HTTPS Inspection in Learning mode).
