@@ -1498,7 +1498,8 @@ class Session(object):
                 "matched": sum(1 for r in results if r.matched),
                 "unexpected": unexpected,
                 "blocked_by": blocked_by,
-                "with_log": sum(1 for r in results if (r.log_match or {}).get("timely")),
+                "with_log": sum(1 for r in results
+                                if r.log_match and not r.log_match.get("before_prompt")),
                 "gateway": self.gateway.name if self.gateway is not None else None,
                 "server": self.client.server if self.client is not None else None,
                 "moderation_enabled": self.moderation_enabled,

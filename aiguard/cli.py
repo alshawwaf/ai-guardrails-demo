@@ -2111,7 +2111,7 @@ class _Run(object):
         self.p("  %s%s %d/%d matched what we expected" % ("".ljust(11), self.bar(matched * 100.0 / total),
                                                           matched, total))
         blocked = [r for r in s.results if r.verdict == "BLOCKED"]
-        found = [r for r in blocked if (r.log_match or {}).get("timely")]
+        found = [r for r in blocked if r.log_match and not r.log_match.get("before_prompt")]
         cerr = getattr(s, "correlate_error", None)
         if connected and cerr:
             proof = self.st("not matched: %s" % (cerr.get("what") or "show-logs failed"), "amber")

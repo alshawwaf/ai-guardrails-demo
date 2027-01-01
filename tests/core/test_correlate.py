@@ -311,3 +311,20 @@ def test_reserved_logs_stay_with_their_result(connect):
     for owner in ("owner", "other"):
         out = correlate(client, res, client_ip=CLIENT_IP, reserved={log["id"]: owner})
         assert [k for k, m in out.items() if m] == [owner]
+
+
+def test_a_gateway_clock_that_runs_ahead_still_labels_every_block(connect):
+    """Only the order is unclear then, so each block keeps a log, but it proves no timeout."""
+    srv, client = connect()
+    res = []
+    for i in range(3):
+        at = NOW + dt.timedelta(seconds=3 * i)
+        res.append(result("b%d" % i, at=at, ms=100))
+        srv.add_log(make_log(src=CLIENT_IP, time_=at + dt.timedelta(seconds=20)))
+    out = correlate(client, res, client_ip=CLIENT_IP)
+    assert all(m is not None and m["before_prompt"] is False for m in out.values())
+    del srv.state.logs[:]
+    srv.add_log(make_log(src=CLIENT_IP, time_=NOW - dt.timedelta(seconds=30)))
+    old = correlate(client, [result("x", at=NOW - dt.timedelta(seconds=20), ms=1)],
+                    client_ip=CLIENT_IP)["x"]
+    assert old["before_prompt"] is True

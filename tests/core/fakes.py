@@ -836,7 +836,9 @@ def make_log(*, src: str = "10.1.1.50", host: str = "api.openai.com", action: st
              time_: Optional[Union[str, datetime.datetime]] = None, rule_name: str = "AI Guard Demo",
              profile: str = "AIGuard-Demo", gateway: str = "HQ-GW", **fields: Any) -> Dict[str, Any]:
     """A show-logs entry shaped like the official examples (for FakeMgmtServer.add_log).
-    The AI Agent Security ``product`` string is not confirmed by Check Point docs."""
+    The AI Agent Security ``product`` string is not confirmed by Check Point docs.
+    ``time_="when shown"``: the time of the show-logs call, for a test that must add the log
+    before the prompt is sent and may run on a slow computer."""
     if isinstance(time_, datetime.datetime):
         t = _iso_z(time_.astimezone(datetime.timezone.utc))
     else:
@@ -2410,6 +2412,9 @@ class FakeMgmtServer(_FakeServerBase):
         else:
             flt = str(nq.get("filter", "") or "")
             logs = [copy.deepcopy(entry) for entry in reversed(self.state.logs) if _log_matches(entry, flt)]
+            for entry in logs:
+                if entry.get("time") == "when shown":
+                    entry["time"] = _iso_z()
         page = logs[:limit]
         return {"logs": page, "logs-count": len(page), "query-id": "q_" + _uid()}
 

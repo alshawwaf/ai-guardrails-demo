@@ -425,7 +425,7 @@ def test_demo_matches_gateway_logs(mgmt, pki, factory, keys, aiguard_home):
     srv = mgmt()
     # the fake provider is reached at 127.0.0.1, so that is the destination the gateway logs
     for _ in range(3):
-        srv.add_log(make_log(src="127.0.0.1", host="127.0.0.1"))
+        srv.add_log(make_log(src="127.0.0.1", host="127.0.0.1", time_="when shown"))
     code, con = run(["demo", "--scene", "injection", "--no-pause", "--gateway", "HQ-GW"] +
                     conn(srv, pki), factory)
     out = con.text

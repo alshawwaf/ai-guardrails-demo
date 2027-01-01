@@ -190,7 +190,7 @@ def _log_id(entry: Dict[str, Any]) -> Optional[str]:
 
 
 def _match_dict(entry: Dict[str, Any], ts: Optional[_dt.datetime], delta: float, how: str,
-                cls: str, note: Optional[str]) -> Dict[str, Any]:
+                cls: str, note: Optional[str], before: bool) -> Dict[str, Any]:
     product = _first(entry, "product", "blade", "product_family")
     protection = _first(entry, "protection_name", "protection", "attack_name")
     category = _first(entry, *_CATEGORY_FIELDS) or protection
@@ -223,6 +223,7 @@ def _match_dict(entry: Dict[str, Any], ts: Optional[_dt.datetime], delta: float,
         "blocking": cls == "block",
         "detect": cls == "detect",
         "timely": note is None,
+        "before_prompt": before,
         "note": note,
         "source": "gateway log",
     }
@@ -249,10 +250,14 @@ def _delta(log_ts: _dt.datetime, sent: _dt.datetime, ms: Any) -> float:
     return min(abs((log_ts - sent).total_seconds()), abs((log_ts - end).total_seconds()))
 
 
+def _written_before(log_ts: _dt.datetime, sent: _dt.datetime) -> float:
+    return (sent - log_ts).total_seconds()
+
+
 def _not_evidence(log_ts: _dt.datetime, sent: _dt.datetime, delta: float,
                   best_delta: float) -> Optional[str]:
     """Why a log in the time window cannot be evidence for this prompt, or None."""
-    before = (sent - log_ts).total_seconds()
+    before = _written_before(log_ts, sent)
     if before > CLOCK_SKEW_S:
         return ("written %d s before this prompt was sent: it belongs to an earlier request, or "
                 "the clocks of this computer and the gateway differ" % round(before))
@@ -332,8 +337,8 @@ def correlate(client: Any, results: Sequence[Any], *, client_ip: Optional[str],
     plus ``product``, ``severity``, ``confidence``, ``profile``, ``layer``, ``dst``,
     ``resource``, ``description``, ``gateway``, ``delta_s``, ``matched_on``,
     ``blocking`` (blocking action: with ``timely`` the caller may upgrade UNKNOWN to
-    BLOCKED), ``detect``, ``timely``, ``note`` (why it is not timely) and ``source``
-    ("gateway log").
+    BLOCKED), ``detect``, ``timely``, ``note`` (why it is not timely),
+    ``before_prompt`` (written before the prompt was sent) and ``source`` ("gateway log").
 
     ``reserved`` (``{log id: result id}``): logs that already prove something about one
     result are not offered to another. ``notes`` (a dict to fill, ``{result.id: text}``):
@@ -391,6 +396,7 @@ def correlate(client: Any, results: Sequence[Any], *, client_ip: Optional[str],
 
     taken = dict(reserved or {})
     pairs: List[Tuple[int, int, str, float, _dt.datetime, str]] = []
+    sent_at: Dict[int, _dt.datetime] = {}
     best: Dict[int, float] = {}            # log index -> smallest delta of any result
     nearest: Dict[int, float] = {}
     for ri, r in enumerate(items):
@@ -416,6 +422,7 @@ def correlate(client: Any, results: Sequence[Any], *, client_ip: Optional[str],
             if delta > window_s:
                 nearest[ri] = min(nearest.get(ri, delta), delta)
                 continue
+            sent_at[ri] = sent
             best[li] = min(best.get(li, delta), delta)
             pairs.append((ri, li, how, delta, sent, verdict))
 
@@ -434,7 +441,8 @@ def correlate(client: Any, results: Sequence[Any], *, client_ip: Optional[str],
     for ri, li, rank, how in _assign(candidates, items):
         entry, ts, cls, _h, _res, _ai = parsed[li]
         rid = str(_get(items[ri], "id"))
-        out[rid] = _match_dict(entry, ts, rank[2], how, cls or "", unfit.get((ri, li)))
+        out[rid] = _match_dict(entry, ts, rank[2], how, cls or "", unfit.get((ri, li)),
+                               ts is not None and _written_before(ts, sent_at[ri]) > CLOCK_SKEW_S)
         if notes is not None:
             notes.pop(rid, None)
 

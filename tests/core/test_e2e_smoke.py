@@ -133,7 +133,7 @@ def assert_no_secrets(secret_values, texts):
 
 def add_block_logs(srv, n):
     for _ in range(n):
-        srv.add_log(make_log(src=CLIENT_IP, host="127.0.0.1"))
+        srv.add_log(make_log(src=CLIENT_IP, host="127.0.0.1", time_="when shown"))
 
 
 # --------------------------------------------------------------------------- fixtures
