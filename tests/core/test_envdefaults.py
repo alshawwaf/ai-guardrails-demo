@@ -16,14 +16,9 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from fakes import make_server_cert, make_test_pki  # noqa: E402
+from fakes import make_server_cert  # noqa: E402
 
 from aiguard import envdefaults as ed  # noqa: E402
-
-
-@pytest.fixture(scope="module")
-def pki(tmp_path_factory):
-    return make_test_pki(tmp_path_factory.mktemp("envdefaults-pki"))
 
 
 def test_from_env_parses_every_variable():

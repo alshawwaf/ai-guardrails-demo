@@ -99,11 +99,6 @@ def lab_gateway(**kw):
 
 
 @pytest.fixture(scope="module")
-def pki(tmp_path_factory):
-    return make_test_pki(tmp_path_factory.mktemp("cli-pki"))
-
-
-@pytest.fixture(scope="module")
 def provider(pki):
     srv = FakeProviderServer(pki, rules=RULES, timeout_cap=2.0).start()
     yield srv

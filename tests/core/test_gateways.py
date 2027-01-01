@@ -15,26 +15,13 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from fakes import FakeMgmtServer, make_cluster, make_gateway, make_test_pki  # noqa: E402
+from fakes import FakeMgmtServer, make_cluster, make_gateway  # noqa: E402
 
 from aiguard import gateways  # noqa: E402
 from aiguard.errors import MgmtApiError  # noqa: E402
 from aiguard.gateways import (BLADE_KEYS, GatewayInfo, detail, discover,  # noqa: E402
                               normalize_release, version_tuple)
 from aiguard.mgmt import MgmtClient  # noqa: E402
-from aiguard.runlog import RunLog  # noqa: E402
-
-
-@pytest.fixture(scope="module")
-def pki(tmp_path_factory):
-    return make_test_pki(tmp_path_factory.mktemp("gw-pki"))
-
-
-@pytest.fixture
-def runlog(aiguard_home):
-    log = RunLog(home=aiguard_home)
-    yield log
-    log.close()
 
 
 @pytest.fixture

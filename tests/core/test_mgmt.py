@@ -23,7 +23,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from fakes import FakeMgmtServer, _Reply, make_server_cert, make_test_pki  # noqa: E402
+from fakes import FakeMgmtServer, _Reply, make_server_cert  # noqa: E402
 
 from aiguard import redact  # noqa: E402
 from aiguard.errors import ConnectError, MgmtApiError, TlsTrustError  # noqa: E402
@@ -40,18 +40,6 @@ def fake_key() -> str:
 
 
 # --------------------------------------------------------------------------- fixtures
-
-
-@pytest.fixture(scope="module")
-def pki(tmp_path_factory):
-    return make_test_pki(tmp_path_factory.mktemp("mgmt-pki"))
-
-
-@pytest.fixture
-def runlog(aiguard_home):
-    log = RunLog(home=aiguard_home)
-    yield log
-    log.close()
 
 
 @pytest.fixture

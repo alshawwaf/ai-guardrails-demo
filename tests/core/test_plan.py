@@ -19,13 +19,12 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from fakes import (LAB_DATA_TYPES_ERROR, FakeMgmtServer, make_cluster,  # noqa: E402
-                   make_gateway, make_test_pki)
+from fakes import (LAB_DATA_TYPES_ERROR, make_cluster,  # noqa: E402
+                   make_gateway)
 
 from aiguard import redact  # noqa: E402
 from aiguard.cli import helpers  # noqa: E402
 from aiguard.errors import ApprovalError, PlanError  # noqa: E402
-from aiguard.mgmt import MgmtClient  # noqa: E402
 from aiguard.plan import (Plan, PlanOptions, apply_plan, build_plan,  # noqa: E402
                           client_host_name, compute_plan_id, render_value, rollback,
                           undo_preview)
@@ -52,42 +51,6 @@ def project_id() -> str:
 
 
 # --------------------------------------------------------------------------- fixtures
-
-
-@pytest.fixture(scope="module")
-def pki(tmp_path_factory):
-    return make_test_pki(tmp_path_factory.mktemp("plan-pki"))
-
-
-@pytest.fixture
-def runlog(aiguard_home):
-    log = RunLog(home=aiguard_home)
-    yield log
-    log.close()
-
-
-@pytest.fixture
-def state(aiguard_home):
-    return State(aiguard_home / "state.json")
-
-
-@pytest.fixture
-def connect(pki, runlog):
-    servers = []
-
-    def start(*, read_only=False, **kw):
-        srv = FakeMgmtServer(pki, **kw).start()
-        servers.append(srv)
-        client = MgmtClient("127.0.0.1", srv.port, ca_file=pki.ca_pem_path, timeout=5, log=runlog)
-        client.task_poll = 0.01
-        client.login(api_key="fake-" + secrets.token_hex(12), read_only=read_only)
-        srv.reset_calls()
-        return srv, client
-
-    yield start
-    for s in servers:
-        assert s.errors == [], s.errors[0]
-        s.stop()
 
 
 def opts(**kw) -> PlanOptions:

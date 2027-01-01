@@ -12,7 +12,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from fakes import DEFAULT_LAKERA_RULES, FakeProviderServer, make_test_pki  # noqa: E402
+from fakes import DEFAULT_LAKERA_RULES, FakeProviderServer  # noqa: E402
 
 from aiguard import probe, scenes  # noqa: E402
 from aiguard.errors import AiguardError  # noqa: E402
@@ -120,11 +120,6 @@ def test_scene_prompts_hit_the_matching_lakera_rules():
             continue
         hits = [types for needle, types in DEFAULT_LAKERA_RULES if needle in p.text.lower()]
         assert hits and p.detector in hits[0], p.id
-
-
-@pytest.fixture(scope="module")
-def pki(tmp_path_factory):
-    return make_test_pki(tmp_path_factory.mktemp("scenes-pki"))
 
 
 def test_every_scene_prompt_round_trips_through_the_probe(pki):

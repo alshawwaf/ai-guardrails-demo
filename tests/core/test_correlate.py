@@ -16,12 +16,11 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from fakes import FakeMgmtServer, make_log, make_test_pki  # noqa: E402
+from fakes import FakeMgmtServer, make_log  # noqa: E402
 
 from aiguard.correlate import action_class, correlate, log_time  # noqa: E402
 from aiguard.errors import MgmtApiError  # noqa: E402
 from aiguard.mgmt import MgmtClient  # noqa: E402
-from aiguard.runlog import RunLog  # noqa: E402
 
 CLIENT_IP = "10.1.1.50"
 NOW = dt.datetime.now(dt.timezone.utc).replace(microsecond=0) - dt.timedelta(minutes=10)
@@ -32,18 +31,6 @@ def result(rid, *, verdict="BLOCKED", host="api.openai.com", at=NOW, ms=800, rem
     return SimpleNamespace(id=rid, verdict=verdict, host=host, sent_at=at.isoformat(), ms=ms,
                            remote_ip=remote_ip, local_ip=local_ip,
                            sent_epoch=at.timestamp() if epoch else 0.0, expect="block")
-
-
-@pytest.fixture(scope="module")
-def pki(tmp_path_factory):
-    return make_test_pki(tmp_path_factory.mktemp("corr-pki"))
-
-
-@pytest.fixture
-def runlog(aiguard_home):
-    log = RunLog(home=aiguard_home)
-    yield log
-    log.close()
 
 
 @pytest.fixture

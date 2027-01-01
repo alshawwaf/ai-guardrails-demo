@@ -23,7 +23,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from fakes import FakeMgmtServer, FakeProviderServer, make_gateway, make_test_pki  # noqa: E402
+from fakes import FakeMgmtServer, FakeProviderServer, make_gateway  # noqa: E402
 
 from aiguard import mgmt as mgmt_mod  # noqa: E402
 from aiguard import redact  # noqa: E402
@@ -37,11 +37,6 @@ from aiguard.runlog import RunLog  # noqa: E402
 def lab_gateway(**kw):
     kw.setdefault("interfaces", [("eth0", "10.1.1.111", 24), ("eth2", "127.0.0.1", 8)])
     return make_gateway("HQ-GW", "10.1.1.111", **kw)
-
-
-@pytest.fixture(scope="module")
-def pki(tmp_path_factory):
-    return make_test_pki(tmp_path_factory.mktemp("integration-pki"))
 
 
 @pytest.fixture(scope="module")

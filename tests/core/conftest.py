@@ -4,6 +4,11 @@ Fixtures
 --------
 aiguard_home
     A fresh temporary directory, exported as ``AIGUARD_HOME`` for the test.
+runlog, state
+    A run log and a state file in ``aiguard_home``.
+pki (module), connect
+    The certificates of the fakes in fakes.py, and a fake management server with a
+    client that is logged in to it.
 tls_pki (session)
     A throw-away CA generated at test time (EC P-256, cryptography package)
     plus server certificates signed by it. Attributes: ``ca_file``,
@@ -28,6 +33,7 @@ from __future__ import annotations
 import datetime as _dt
 import http.server
 import os
+import secrets
 import socket
 import ssl
 import struct
@@ -54,6 +60,22 @@ def aiguard_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home.mkdir()
     monkeypatch.setenv("AIGUARD_HOME", str(home))
     return home
+
+
+@pytest.fixture
+def runlog(aiguard_home: Path):
+    from aiguard.runlog import RunLog
+
+    log = RunLog(home=aiguard_home)
+    yield log
+    log.close()
+
+
+@pytest.fixture
+def state(aiguard_home: Path):
+    from aiguard.state import State
+
+    return State(aiguard_home / "state.json")
 
 
 @pytest.fixture(autouse=True)
@@ -197,6 +219,42 @@ class TestPKI:
 def tls_pki(tmp_path_factory: pytest.TempPathFactory) -> TestPKI:
     pytest.importorskip("cryptography")
     return TestPKI(tmp_path_factory.mktemp("pki"))
+
+
+# --------------------------------------------------------------------------- management server
+
+
+@pytest.fixture(scope="module")
+def pki(tmp_path_factory: pytest.TempPathFactory):
+    """The CA and the server certificate of the fake servers in fakes.py."""
+    from fakes import make_test_pki
+
+    return make_test_pki(tmp_path_factory.mktemp("fakes-pki"))
+
+
+@pytest.fixture
+def connect(pki, runlog):
+    """``connect(**options) -> (server, client)``: a fake management server and a client that is
+    logged in to it. A file with other needs has a fixture of its own with this name."""
+    from fakes import FakeMgmtServer
+
+    from aiguard.mgmt import MgmtClient
+
+    servers = []
+
+    def start(*, read_only: bool = False, **kw: Any):
+        srv = FakeMgmtServer(pki, **kw).start()
+        servers.append(srv)
+        client = MgmtClient("127.0.0.1", srv.port, ca_file=pki.ca_pem_path, timeout=5, log=runlog)
+        client.task_poll = 0.01
+        client.login(api_key="fake-" + secrets.token_hex(12), read_only=read_only)
+        srv.reset_calls()
+        return srv, client
+
+    yield start
+    for server in servers:
+        assert server.errors == [], server.errors[0]
+        server.stop()
 
 
 # --------------------------------------------------------------------------- HTTPS servers

@@ -39,7 +39,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 from fakes import (LAB_DATA_TYPES_ERROR, FakeLakeraServer, FakeMgmtServer,  # noqa: E402
-                   FakeProviderServer, make_gateway, make_log, make_test_pki)
+                   FakeProviderServer, make_gateway, make_log)
 
 from aiguard import cli  # noqa: E402
 from aiguard.engine import Session  # noqa: E402
@@ -137,11 +137,6 @@ def add_block_logs(srv, n):
 
 
 # --------------------------------------------------------------------------- fixtures
-
-
-@pytest.fixture(scope="module")
-def pki(tmp_path_factory):
-    return make_test_pki(tmp_path_factory.mktemp("e2e-pki"))
 
 
 @pytest.fixture(scope="module")

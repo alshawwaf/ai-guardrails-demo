@@ -47,11 +47,6 @@ def _fake_key():
 # --------------------------------------------------------------------------- helpers
 
 
-@pytest.fixture(scope="module")
-def pki(tmp_path_factory):
-    return make_test_pki(tmp_path_factory.mktemp("fakes-pki"))
-
-
 def _ctx(pki):
     ctx = ssl.create_default_context(cafile=pki.ca_pem_path)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2

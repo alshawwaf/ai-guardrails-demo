@@ -80,8 +80,6 @@ max-complexity = 10
 "aiguard/tlsutil.py" = ["C90"]
 "gateway_mode/webtext.py" = ["C90"]
 "tests/core/fakes.py" = ["C90"]
-# Its tests take fixtures that are imported from test_plan.py, which reads as a second definition.
-"tests/core/test_plan_outcomes.py" = ["F811"]
 # Names the tests read from here.
 "app.py" = ["F401"]
 # Sample prompts and answers are long lines, and a fake may take a shortcut.

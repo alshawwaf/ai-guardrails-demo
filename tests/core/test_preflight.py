@@ -28,7 +28,6 @@ from aiguard import gateways  # noqa: E402
 from aiguard.mgmt import MgmtClient  # noqa: E402
 from aiguard.preflight import (CHECK_IDS, MGMT_UPGRADE_FIX, TRUST_CA_FIX,  # noqa: E402
                                CheckResult, PreflightReport, run_preflight)
-from aiguard.runlog import RunLog  # noqa: E402
 
 AIGUARD_DIR = Path(__file__).resolve().parents[2] / "aiguard"
 HOSTS = ("api.openai.com", "api.anthropic.com")
@@ -49,22 +48,10 @@ def lab_gateway(**kw):
 
 
 @pytest.fixture(scope="module")
-def pki(tmp_path_factory):
-    return make_test_pki(tmp_path_factory.mktemp("pf-pki"))
-
-
-@pytest.fixture(scope="module")
 def provider(pki):
     srv = FakeProviderServer(pki).start()
     yield srv
     srv.stop()
-
-
-@pytest.fixture
-def runlog(aiguard_home):
-    log = RunLog(home=aiguard_home)
-    yield log
-    log.close()
 
 
 @pytest.fixture
