@@ -1,4 +1,4 @@
-"""Web console wording for engine text (spec 9.2).
+"""Web console wording for engine text.
 
 The shared engine words its fix steps for the CLI ("aiguard rollback 1a2b3c",
 "--ca-file <file.pem>", "aiguard setup --moderation"). The web console has buttons and

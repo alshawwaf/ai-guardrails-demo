@@ -1,4 +1,4 @@
-"""Background jobs for the Gateway Mode web console (spec 9.2).
+"""Background jobs for the Gateway Mode web console.
 
 Long operations (preflight, apply, rollback, guided scenes, the HTTPS Inspection fix)
 run in one daemon thread per job. The browser polls ``GET /gateway/api/jobs/<id>``

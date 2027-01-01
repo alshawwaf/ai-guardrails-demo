@@ -1,4 +1,4 @@
-"""In-memory, per-user store of aiguard engine Sessions for the web console (spec 9.2).
+"""In-memory, per-user store of aiguard engine Sessions for the web console.
 
 * One :class:`aiguard.engine.Session` per (signed-in user id, random browser id kept in
   the Flask session as ``session["gw_sid"]``). Nothing is persisted: secrets live only in

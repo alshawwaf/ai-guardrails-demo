@@ -1,4 +1,4 @@
-"""Match demo prompts to gateway logs (spec 5.4, section 10).
+"""Match demo prompts to gateway logs.
 
 One ``show-logs`` query (``src:<client ip>``, time-frame last-hour) and local matching:
 for every probe result, the closest log within ``window_s`` seconds of ``sent_at``

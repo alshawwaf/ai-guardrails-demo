@@ -1,4 +1,4 @@
-"""Gateway Mode: the AI Guard Demo Kit web console (spec 9.2).
+"""Gateway Mode: the AI Guard Demo Kit web console.
 
 ``init_gateway_mode(app, get_setting=..., record_log=...)`` registers the ``gateway``
 blueprint at ``/gateway``. ``get_setting(key)`` returns a (decrypted) Settings value or

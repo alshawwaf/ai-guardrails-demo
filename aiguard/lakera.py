@@ -1,4 +1,4 @@
-"""Direct Lakera Guard (Check Point AI Guardrails) calls (spec 5.3 + section 10).
+"""Direct Lakera Guard (Check Point AI Guardrails) calls.
 
 * :func:`validate` -- is this key + project usable? ``POST /v2/policies/health``
   (documented, creates no screening log); only if that endpoint answers 404 we fall

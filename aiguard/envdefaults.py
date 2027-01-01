@@ -1,4 +1,4 @@
-"""Management connection defaults from the environment (spec 9.1 / 9.2 addition).
+"""Management connection defaults from the environment.
 
 A lab installer writes these optional variables into ``.env``; the web console's
 container gets them with ``docker run --env-file .env`` and the CLI runs in the same

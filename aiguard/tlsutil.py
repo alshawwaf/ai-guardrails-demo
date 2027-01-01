@@ -1,4 +1,4 @@
-"""TLS helpers (spec 2.5). Verification is always on.
+"""TLS helpers. Verification is always on.
 
 * :func:`make_context` -- default trust store (+ optional ``--ca-file``), TLS 1.2+.
 * :class:`VerifiedHTTPSConnection` -- ``http.client.HTTPSConnection`` that can

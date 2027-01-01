@@ -1,4 +1,4 @@
-"""Gateway discovery (spec 3.4, section 10).
+"""Gateway discovery.
 
 * :func:`discover` -- ``show-gateways-and-servers`` (details-level full, paged): security
   gateways and clusters only (cluster members, management and log servers are left
@@ -44,7 +44,7 @@ __all__ = [
     "CLUSTER_INTERFACE_LIMIT",
 ]
 
-# Keys every GatewayInfo.blades dict has (spec 3.4) ...
+# Keys every GatewayInfo.blades dict has ...
 BLADE_KEYS: Tuple[str, ...] = (
     "firewall", "application_control", "url_filtering", "content_awareness", "ips",
     "anti_bot", "anti_virus", "threat_emulation", "https_inspection", "ai_security",

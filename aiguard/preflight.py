@@ -1,4 +1,4 @@
-"""Preflight checks before the demo (spec 6).
+"""Preflight checks before the demo.
 
 :func:`run_preflight` runs twelve read-only checks, always in this order (the ids are
 fixed: the CLI and the web console key on them):
@@ -123,7 +123,7 @@ _COMMAND_NOT_FOUND = "generic_err_command_not_found"
 
 
 def HTTPS_FIX(gw_name: str) -> List[str]:
-    """Fix steps for HTTPS Inspection being off (spec 6, check 6)."""
+    """Fix steps for HTTPS Inspection being off."""
     return [
         "aiguard fix https-inspection  (asks for approval)",
         "Or SmartConsole > %s > HTTPS Inspection > Step 1 create/import the outbound CA > "
