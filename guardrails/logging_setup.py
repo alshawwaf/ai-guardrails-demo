@@ -1,4 +1,4 @@
-"""The application log file, and warnings that also reach the container log."""
+"""The application log: a file that outlives restarts, and standard output for containers."""
 
 import logging
 import os
@@ -25,26 +25,24 @@ class SingleLineLogFilter(logging.Filter):
 
 
 def configure_logging(logs_dir):
-    """Write the application log to a rotating file in logs_dir.
+    """Write the application log to a rotating file in logs_dir, and to standard output.
 
     This must run before anything calls logging.info() and friends: a module-level
     logging call on an unconfigured root logger installs a stderr handler, and
     basicConfig() below would then silently do nothing.
     """
-    if not os.path.exists(logs_dir):
-        os.makedirs(logs_dir)
+    os.makedirs(logs_dir, exist_ok=True)
+    log_file = RotatingFileHandler(
+        os.path.join(logs_dir, os.getenv("LOG_FILENAME", "application.log")),
+        maxBytes=5 * 1024 * 1024,
+        backupCount=5,
+        encoding="utf-8",
+        delay=True,
+    )
     logging.basicConfig(
-        handlers=[
-            RotatingFileHandler(
-                os.path.join(logs_dir, os.getenv("LOG_FILENAME", "application.log")),
-                maxBytes=5 * 1024 * 1024,
-                backupCount=5,
-                encoding="utf-8",
-                delay=True,
-            )
-        ],
+        handlers=[log_file, _standard_output()],
         level=logging.INFO,
-        format="%(asctime)s\t%(message)s",
+        format="%(asctime)s\t%(levelname)s %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
     for handler in logging.getLogger().handlers:
@@ -52,14 +50,8 @@ def configure_logging(logs_dir):
             handler.addFilter(SingleLineLogFilter())
 
 
-def startup_warning(message):
-    """WARN once at startup, to application.log and stderr (container logs).
-
-    Messages must never contain secret values.
-    """
-    logging.warning(message)
-    try:
-        sys.stderr.write("WARNING: %s\n" % message)
-        sys.stderr.flush()
-    except Exception:
-        pass
+def _standard_output():
+    # A Windows console may not know every character of a message.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+    return logging.StreamHandler(sys.stdout)

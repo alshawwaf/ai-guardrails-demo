@@ -1,5 +1,6 @@
 """Is the app up?"""
 
+import os
 from datetime import datetime
 
 from flask import Blueprint, jsonify
@@ -19,14 +20,14 @@ def health_check():
       - System
     responses:
       200:
-        description: Service is healthy
+        description: Service is healthy. version is APP_VERSION, which the image sets to its commit
     """
     return (
         jsonify(
             {
                 "status": "healthy",
                 "timestamp": datetime.now().isoformat(),
-                "version": "1.0.0",
+                "version": os.getenv("APP_VERSION") or "dev",
             }
         ),
         200,

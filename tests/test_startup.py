@@ -96,3 +96,41 @@ def test_every_app_has_its_own_database_and_settings(app, tmp_path):
         assert Log.query.count() == 0
     assert app.config["APP_ORIGINS"] == []
     assert "gateway" not in app.blueprints
+
+
+WRITE_TO_THE_LOG = """
+import json, logging, os
+from guardrails import config
+from guardrails.factory import create_app
+
+create_app({"GATEWAY_MODE_ENABLED": False})
+logging.error("first\\tline\\nsecond \\u26a0")
+logging.shutdown()
+with open(os.path.join(config.logs_dir, "application.log"), encoding="utf-8") as log:
+    print("RESULT " + json.dumps(log.read().splitlines()))
+"""
+
+
+def test_the_log_survives_a_start_and_also_goes_to_the_container_log(tmp_path):
+    (tmp_path / "application.log").write_text("why it stopped last time\n", encoding="utf-8")
+    done = subprocess.run([sys.executable, "-c", WRITE_TO_THE_LOG], cwd=REPO, capture_output=True,
+                          timeout=120, env={**os.environ, "LOGS_DIR": str(tmp_path)})
+    output = done.stdout.decode("utf-8", "replace").splitlines()
+    saved = json.loads(next(line for line in output if line.startswith("RESULT "))[len("RESULT "):])
+    assert saved[0] == "why it stopped last time"
+    assert saved[-1].endswith("\tERROR first line second \u26a0")
+    assert sum(line.split("\t")[-1].startswith("ERROR first line second") for line in output
+               if not line.startswith("RESULT ")) == 1
+
+
+def test_a_relative_log_folder_is_next_to_the_app(tmp_path):
+    code = "import json; from guardrails import config; print('RESULT ' + json.dumps(config.logs_dir))"
+    done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True,
+                          timeout=120, env={**os.environ, "LOGS_DIR": "logs", "PYTHONPATH": REPO})
+    assert json.loads(done.stdout.strip()[len("RESULT "):]) == os.path.join(REPO, "logs")
+
+
+def test_health_tells_the_version(client, monkeypatch):
+    assert client.get("/health").get_json()["version"] == "dev"
+    monkeypatch.setenv("APP_VERSION", "abc1234")
+    assert client.get("/health").get_json()["version"] == "abc1234"

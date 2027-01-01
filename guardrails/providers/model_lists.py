@@ -23,7 +23,7 @@ def read_model_lists(providers, refresh=False):
             return _model_list(MODEL_PROVIDERS[provider])
 
     with ThreadPoolExecutor(max_workers=len(MODEL_PROVIDERS)) as pool:
-        return dict(zip(providers, pool.map(read, providers)))
+        return dict(zip(providers, pool.map(read, providers), strict=True))
 
 
 def _model_list(provider):

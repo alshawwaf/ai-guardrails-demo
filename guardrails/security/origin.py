@@ -5,8 +5,6 @@ from urllib.parse import urlsplit
 
 from flask import current_app, request
 
-from guardrails.logging_setup import startup_warning
-
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
@@ -53,13 +51,13 @@ def configure_cors(flask_app, raw):
     entries = [e.strip() for e in raw.split(",") if e.strip()]
     origins = parse_cors_origins(raw)
     if "*" in entries:
-        startup_warning(
+        logging.warning(
             "CORS_ORIGINS contains '*', which is not allowed and was ignored. "
             "List explicit origins (for example https://devhub.example.com) to enable CORS for /api/*."
         )
     dropped = [e for e in entries if e != "*" and e.rstrip("/").lower() not in origins]
     if dropped:
-        startup_warning(
+        logging.warning(
             "CORS_ORIGINS entries ignored (not an http(s) origin): %d" % len(dropped)
         )
     if origins:

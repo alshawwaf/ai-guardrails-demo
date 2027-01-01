@@ -45,7 +45,8 @@ basedir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 instance_dir = os.path.abspath(
     os.getenv("INSTANCE_DIR") or os.path.join(basedir, "instance")
 )
-logs_dir = os.getenv("LOGS_DIR", "logs")
+# A relative folder is one next to app.py, wherever the app is started from.
+logs_dir = os.path.join(basedir, os.getenv("LOGS_DIR") or "logs")
 db_path = os.getenv("DB_PATH", os.path.join(instance_dir, "demo_logs.db"))
 # The database address, by default a SQLite file in the instance folder.
 database_uri = os.getenv("DATABASE_URL", "sqlite:///" + db_path)

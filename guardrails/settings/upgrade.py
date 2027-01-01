@@ -7,7 +7,6 @@ import secure_settings
 from guardrails.config import instance_dir
 from guardrails.database import scrub_sqlite_free_space
 from guardrails.extensions import db
-from guardrails.logging_setup import startup_warning
 from guardrails.models import Settings
 from guardrails.settings.registry import INTEGRITY_SETTING_KEYS
 from guardrails.settings.store import refuse_old_formats
@@ -42,7 +41,7 @@ def _report_old_rows():
         logging.error("Could not read saved settings: %s", clean_log_text(e, 200))
         return
     if legacy:
-        startup_warning(
+        logging.warning(
             "%d saved setting(s) are in an older or unauthenticated format and are "
             "ignored (treated as not set): %s. This install already upgraded its "
             "saved settings (instance/.settings_format), so such values are not "
@@ -103,7 +102,7 @@ def migrate_plaintext_secrets():
     try:
         secure_settings.read_or_create_secret_file(SETTINGS_FORMAT_PATH, lambda: SETTINGS_FORMAT)
     except (OSError, secure_settings.SettingsCryptoError) as e:
-        startup_warning(
+        logging.warning(
             "Could not write instance/.settings_format (%s): the saved-settings upgrade "
             "will run again at the next start." % clean_log_text(e, 120)
         )
@@ -111,7 +110,7 @@ def migrate_plaintext_secrets():
         logging.info("Upgraded %d saved setting(s) to the current at-rest format", changed)
         scrub_sqlite_free_space()
     if plaintext:
-        startup_warning(
+        logging.warning(
             "%d API key(s) saved by an older version were stored in plaintext and are "
             "encrypted now. Rotate those keys, and delete database backups made before "
             "this start: they still contain the plaintext values." % plaintext
