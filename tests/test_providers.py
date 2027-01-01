@@ -19,6 +19,7 @@ from fake_http import (
     guard_answer,
     openai_answer,
 )
+from guardrails.providers import anthropic, gemini, ollama, openai
 
 AZURE = "https://aoai.example.invalid"
 ANALYZE_KEYS = {
@@ -158,43 +159,45 @@ def test_failed_provider_call_is_reported_without_the_key(
 # ---------------------------------------------------------------------------
 
 
-def test_openai_model_list_is_cached(app_module, clean_settings, fake_http):
+def test_openai_model_list_is_cached(save_settings, fake_http):
+    assert openai.list_models() == []
+    save_settings(OPENAI_API_KEY="fake-openai-key")
     fake_http.on("GET", OPENAI_MODELS_URL, {"data": [{"id": "a-model"}, {"id": "b-model"}]})
-    assert app_module.get_available_models("fake-openai-key") == ["b-model", "a-model"]
-    assert app_module.get_available_models("fake-openai-key") == ["b-model", "a-model"]
+    assert openai.list_models() == ["b-model", "a-model"]
+    assert openai.list_models() == ["b-model", "a-model"]
     assert len(fake_http.calls) == 1
-    assert app_module.get_available_models("") == []
 
 
-def test_gemini_model_list(app_module, save_settings, fake_http):
-    assert app_module.get_gemini_models() == []
+def test_gemini_model_list(save_settings, fake_http):
+    assert gemini.list_models() == []
     save_settings(GEMINI_API_KEY="fake-gemini-key")
     fake_http.on("GET", GEMINI_URL + "/models",
                  {"models": [{"name": "models/gemini-a"}, {"name": "models/gemini-b"}]})
-    assert app_module.get_gemini_models() == ["gemini-b", "gemini-a"]
+    assert gemini.list_models() == ["gemini-b", "gemini-a"]
 
 
-def test_ollama_model_list(app_module, clean_settings, fake_http):
+def test_ollama_model_list(clean_settings, fake_http):
     fake_http.on("GET", OLLAMA_URL + "/api/tags", {"models": [{"name": "z"}, {"name": "a"}]})
-    assert app_module.get_ollama_models() == ["a", "z"]
+    assert ollama.list_models() == ["a", "z"]
 
 
-def test_anthropic_model_list_falls_back_to_the_built_in_one(app_module, clean_settings, fake_http):
-    assert app_module.get_anthropic_models("") == app_module.ANTHROPIC_MODELS
+def test_anthropic_model_list_falls_back_to_the_built_in_one(save_settings, fake_http):
+    assert anthropic.list_models() == anthropic.ANTHROPIC_MODELS
+    save_settings(ANTHROPIC_API_KEY="fake-anthropic-key")
     fake_http.on("GET", ANTHROPIC_MODELS_URL, {}, status=500)
-    assert app_module.get_anthropic_models("fake-anthropic-key") == app_module.ANTHROPIC_MODELS
+    assert anthropic.list_models() == anthropic.ANTHROPIC_MODELS
     fake_http.on("GET", ANTHROPIC_MODELS_URL, {"data": [{"id": "claude-test"}]})
-    assert app_module.get_anthropic_models("fake-anthropic-key") == ["claude-test"]
+    assert anthropic.list_models() == ["claude-test"]
 
 
-def test_model_lists_are_empty_when_the_provider_fails(app_module, save_settings, fake_http):
-    save_settings(GEMINI_API_KEY="fake-gemini-key")
+def test_model_lists_are_empty_when_the_provider_fails(save_settings, fake_http):
+    save_settings(OPENAI_API_KEY="fake-openai-key", GEMINI_API_KEY="fake-gemini-key")
     failure = requests.exceptions.ConnectionError("down")
     for url in (OPENAI_MODELS_URL, GEMINI_URL, OLLAMA_URL):
         fake_http.on("GET", url, error=failure)
-    assert app_module.get_available_models("fake-openai-key") == []
-    assert app_module.get_gemini_models() == []
-    assert app_module.get_ollama_models() == []
+    assert openai.list_models() == []
+    assert gemini.list_models() == []
+    assert ollama.list_models() == []
 
 
 def test_playground_offers_the_listed_models(logged_in_client, save_settings, fake_http):

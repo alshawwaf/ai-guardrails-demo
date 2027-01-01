@@ -12,7 +12,7 @@ from guardrails.settings.registry import (
     SETTING_LABELS,
     URL_SETTING_FIELDS,
 )
-from guardrails.settings.store import get_setting
+from guardrails.settings.store import get_setting, setting_or_env
 from guardrails.textsafe import CONTROL_CHARS
 
 
@@ -57,17 +57,13 @@ def raw_plain_setting_values():
     _, project_id = guard_credentials()
     return {
         "project_id": project_id,
-        "azure_openai_endpoint": get_setting("AZURE_OPENAI_ENDPOINT")
-        or os.getenv("AZURE_OPENAI_ENDPOINT", ""),
-        "azure_openai_deployment": get_setting("AZURE_OPENAI_DEPLOYMENT")
-        or os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4o-mini-2024-07-18"),
+        "azure_openai_endpoint": setting_or_env("AZURE_OPENAI_ENDPOINT"),
+        "azure_openai_deployment": setting_or_env("AZURE_OPENAI_DEPLOYMENT", "gpt-4o-mini-2024-07-18"),
         # Same display default as before (resolve_ollama_url maps localhost to
         # the ollama-cpu container when that name resolves).
-        "ollama_api_url": get_setting("OLLAMA_API_URL")
-        or os.getenv("OLLAMA_API_URL", "http://localhost:11434"),
-        "ollama_timeout": get_setting("OLLAMA_TIMEOUT") or os.getenv("OLLAMA_TIMEOUT", "120"),
-        "azure_cs_endpoint": get_setting("AZURE_CONTENT_SAFETY_ENDPOINT")
-        or os.getenv("AZURE_CONTENT_SAFETY_ENDPOINT", ""),
+        "ollama_api_url": setting_or_env("OLLAMA_API_URL", "http://localhost:11434"),
+        "ollama_timeout": setting_or_env("OLLAMA_TIMEOUT", "120"),
+        "azure_cs_endpoint": setting_or_env("AZURE_CONTENT_SAFETY_ENDPOINT"),
     }
 
 

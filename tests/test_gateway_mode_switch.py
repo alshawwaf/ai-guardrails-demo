@@ -24,7 +24,9 @@ if value:
     os.environ["GATEWAY_MODE_ENABLED"] = value
 import app
 
-app.get_ollama_models = lambda: []
+from guardrails.providers import ollama
+
+ollama.list_models = lambda: []
 client = app.app.test_client()
 anonymous = client.get("/gateway/").status_code
 client.post("/login", data={"email": conftest.ADMIN_EMAIL, "password": conftest.ADMIN_PASSWORD})

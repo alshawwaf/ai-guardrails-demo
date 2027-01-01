@@ -5,17 +5,15 @@ import hmac
 import json
 import logging
 import os
-import socket
 import threading
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from functools import wraps
 from typing import Optional
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
-import requests
 from flask import (
     Flask,
     flash,
@@ -35,7 +33,6 @@ from flask_login import (
     login_user,
     logout_user,
 )
-from google import genai
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.security import check_password_hash
 
@@ -53,7 +50,6 @@ from guardrails.scanners.llm_guard import (
 # isort: split
 import secure_settings
 from guardrails.config import (
-    LLM_TIMEOUT,
     MIN_SECRET_KEY_LENGTH,
     PLACEHOLDER_PASSWORDS,
     PROMPT_MAX_CHARS,
@@ -84,7 +80,9 @@ from guardrails.guard_client import (
 )
 from guardrails.logging_setup import configure_logging, startup_warning
 from guardrails.models import Log, Settings  # noqa: F401 - Settings is for the tests
-from guardrails.providers.base import keyed_endpoint
+from guardrails.providers import anthropic, azure_openai, gemini, ollama, openai
+from guardrails.providers.base import ProviderError, forget_models
+from guardrails.providers.registry import MODEL_PROVIDERS, ask_model
 from guardrails.runs.analytics import benchmark_numbers, dashboard_numbers
 from guardrails.runs.export import csv_safe_cell, logs_as_csv, logs_as_json  # noqa: F401
 from guardrails.runs.legacy_import import migrate_logs_from_file
@@ -101,6 +99,7 @@ from guardrails.runs.store import (  # noqa: F401 - some names are only for the 
     save_log_to_db,
     store_run,
 )
+from guardrails.scanners import azure_content_safety
 from guardrails.scanners.azure_content_safety import scan_with_azure
 from guardrails.scanners.lakera import scan_guardrails_wrapper
 from guardrails.security.proxy import apply_proxy_fix
@@ -116,7 +115,7 @@ from guardrails.settings.registry import (
     SECRET_SETTING_FIELDS,
     SETTING_LABELS,
 )
-from guardrails.settings.store import delete_setting, get_setting, set_setting
+from guardrails.settings.store import delete_setting, get_setting, set_setting, setting_or_env
 from guardrails.settings.upgrade import migrate_plaintext_secrets
 from guardrails.textsafe import CONTROL_CHARS, clean_log_text, prompt_fingerprint
 
@@ -537,194 +536,10 @@ def health_check():
     )
 
 
-# Global cache for Models
-MODEL_CACHE = {
-    "openai": {"data": None, "timestamp": None},
-    "gemini": {"data": None, "timestamp": None},
-    "ollama": {"data": None, "timestamp": None},
-    "anthropic": {"data": None, "timestamp": None},
-}
-
-# Global cache for Gemini Client
-GEMINI_CACHE = {"api_key": None, "model_name": None, "model_instance": None}
-CACHE_DURATION = timedelta(hours=1)
-
-
 app.config["SQLALCHEMY_DATABASE_URI"] = database_uri
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 ensure_sqlite_parent_dir(app.config["SQLALCHEMY_DATABASE_URI"])
 db.init_app(app)
-
-
-# Anthropic (Claude) models offered as scan targets. Static list — the Messages
-# API has no "list models" call we need here and these change rarely. Most
-# capable first so it's the default selection.
-ANTHROPIC_MODELS = [
-    "claude-opus-4-8",
-    "claude-sonnet-5",
-    "claude-haiku-4-5",
-    "claude-opus-4-7",
-    "claude-sonnet-4-6",
-]
-
-
-def get_anthropic_models(api_key):
-    """Live Claude model list from the Anthropic Models API when a key is set;
-    falls back to the static ANTHROPIC_MODELS list otherwise (cached like the
-    other providers)."""
-    if not api_key:
-        return ANTHROPIC_MODELS
-    now = datetime.now()
-    cached = MODEL_CACHE["anthropic"]
-    if (
-        cached["data"]
-        and cached["timestamp"]
-        and now - cached["timestamp"] < CACHE_DURATION
-    ):
-        return cached["data"]
-    try:
-        resp = requests.get(
-            "https://api.anthropic.com/v1/models",
-            headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
-            timeout=3,
-        )
-        if resp.status_code == 200:
-            ids = [m["id"] for m in resp.json().get("data", []) if m.get("id")]
-            result = ids or ANTHROPIC_MODELS
-            MODEL_CACHE["anthropic"] = {"data": result, "timestamp": now}
-            return result
-    except Exception as e:
-        logging.warning("Anthropic model list fetch failed, using static list: %s", clean_log_text(e))
-    return ANTHROPIC_MODELS
-
-
-def get_available_models(api_key):
-    """Helper function to fetch available OpenAI models with caching"""
-    if not api_key:
-        return []
-
-    # Check cache
-    now = datetime.now()
-    if MODEL_CACHE["openai"]["data"] and MODEL_CACHE["openai"]["timestamp"]:
-        if now - MODEL_CACHE["openai"]["timestamp"] < CACHE_DURATION:
-            return MODEL_CACHE["openai"]["data"]
-
-    try:
-        response = requests.get(
-            "https://api.openai.com/v1/models",
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=2,
-        )
-        if response.status_code == 200:
-            models = response.json().get("data", [])
-            all_models = [m["id"] for m in models]
-            result = sorted(all_models, reverse=True)
-
-            MODEL_CACHE["openai"]["data"] = result
-            MODEL_CACHE["openai"]["timestamp"] = now
-            return result
-
-        return []
-    except Exception as e:
-        logging.error("Error fetching OpenAI models: %s", clean_log_text(e))
-        return []
-
-
-def gemini_client(api_key):
-    """google-genai client with a request timeout (ms) where the SDK supports it."""
-    try:
-        return genai.Client(api_key=api_key, http_options={"timeout": LLM_TIMEOUT * 1000})
-    except Exception:
-        return genai.Client(api_key=api_key)
-
-
-def ollama_timeout_seconds():
-    """Configured Ollama timeout (Settings, then env), bounded to 1..3600 s."""
-    raw = get_setting("OLLAMA_TIMEOUT") or os.getenv("OLLAMA_TIMEOUT") or "120"
-    try:
-        value = int(str(raw).strip())
-    except (TypeError, ValueError):
-        value = 120
-    return max(1, min(3600, value))
-
-
-def get_gemini_models():
-    """Helper function to fetch available Gemini models with caching"""
-    api_key = get_setting("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        return []
-
-    # Check cache
-    now = datetime.now()
-    if MODEL_CACHE["gemini"]["data"] and MODEL_CACHE["gemini"]["timestamp"]:
-        if now - MODEL_CACHE["gemini"]["timestamp"] < CACHE_DURATION:
-            return MODEL_CACHE["gemini"]["data"]
-
-    try:
-        client = gemini_client(api_key)
-        models = list(client.models.list())
-
-        result = sorted({m.name.replace("models/", "") for m in models}, reverse=True)
-
-        MODEL_CACHE["gemini"]["data"] = result
-        MODEL_CACHE["gemini"]["timestamp"] = now
-        return result
-    except Exception as e:
-        logging.error("Error fetching Gemini models: %s", clean_log_text(e))
-        return []
-
-
-def resolve_ollama_url():
-    """Ollama base URL used to actually reach the model server.
-
-    Precedence: settings DB > env > default. Permanent guard for Dokploy: a
-    stale OLLAMA_API_URL=http://localhost:11434 keeps getting re-pushed on every
-    redeploy, but localhost can't reach Ollama from inside a container. So if the
-    configured host is localhost/127.0.0.1 AND the agentic 'ollama-cpu' service
-    is resolvable (i.e. we're in the deployed stack), transparently use it.
-    Standalone deploys (ollama-cpu doesn't resolve) are left untouched.
-    Override the container host via OLLAMA_CONTAINER_HOST.
-    """
-    url = get_setting("OLLAMA_API_URL") or os.getenv(
-        "OLLAMA_API_URL", "http://ollama-cpu:11434"
-    )
-    try:
-        parsed = urlsplit(url)
-        if (parsed.hostname or "") in ("localhost", "127.0.0.1"):
-            container_host = os.getenv("OLLAMA_CONTAINER_HOST", "ollama-cpu")
-            try:
-                socket.gethostbyname(container_host)
-                url = f"{parsed.scheme or 'http'}://{container_host}:{parsed.port or 11434}"
-            except OSError:
-                pass  # ollama-cpu not resolvable → standalone; keep as configured
-    except Exception:
-        pass
-    return url
-
-
-def get_ollama_models():
-    """Helper function to fetch available Ollama models with caching"""
-    ollama_url = resolve_ollama_url()
-
-    # Check cache
-    now = datetime.now()
-    if MODEL_CACHE["ollama"]["data"] and MODEL_CACHE["ollama"]["timestamp"]:
-        if now - MODEL_CACHE["ollama"]["timestamp"] < CACHE_DURATION:
-            return MODEL_CACHE["ollama"]["data"]
-
-    try:
-        response = requests.get(f"{ollama_url}/api/tags", timeout=5)
-        if response.status_code == 200:
-            models = response.json().get("models", [])
-            result = sorted([m["name"] for m in models])
-
-            MODEL_CACHE["ollama"]["data"] = result
-            MODEL_CACHE["ollama"]["timestamp"] = now
-            return result
-        return []
-    except Exception as e:
-        logging.error("Error fetching Ollama models: %s", clean_log_text(e))
-        return []
 
 
 # --- Gateway Mode (Check Point AI Agent Security demo console) ---
@@ -915,54 +730,19 @@ def logout():
 
 
 def _render_playground():
-    openai_api_key = get_setting("OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY", "")
-    available_models = get_available_models(openai_api_key)
-
-    azure_api_key = get_setting("AZURE_OPENAI_API_KEY") or os.getenv(
-        "AZURE_OPENAI_API_KEY", ""
-    )
-    azure_endpoint = keyed_endpoint("AZURE_OPENAI_ENDPOINT")
-    azure_deployment = get_setting("AZURE_OPENAI_DEPLOYMENT") or os.getenv(
-        "AZURE_OPENAI_DEPLOYMENT", "gpt-4o-mini-2024-07-18"
-    )
-
-    azure_cs_endpoint = keyed_endpoint("AZURE_CONTENT_SAFETY_ENDPOINT")
-    azure_cs_key = get_setting("AZURE_CONTENT_SAFETY_KEY") or os.getenv(
-        "AZURE_CONTENT_SAFETY_KEY", ""
-    )
-
-    is_azure_openai_configured = bool(azure_api_key and azure_endpoint)
-    is_azure_content_safety_configured = bool(azure_cs_endpoint and azure_cs_key)
-
-    gemini_models = get_gemini_models()
-    ollama_models = get_ollama_models()
-    anthropic_api_key = get_setting("ANTHROPIC_API_KEY") or os.getenv(
-        "ANTHROPIC_API_KEY", ""
-    )
-    anthropic_models = get_anthropic_models(anthropic_api_key)
-
-    # Server-side default provider/model used when the browser has no saved
-    # preference. Lets a deployment pin, e.g., Ollama + an uncensored local
-    # model so the playground works out of the box (a browser localStorage
-    # choice still wins). See DEFAULT_LLM_PROVIDER / DEFAULT_LLM_MODEL.
-    default_provider = get_setting("DEFAULT_LLM_PROVIDER") or os.getenv(
-        "DEFAULT_LLM_PROVIDER", "ollama"
-    )
-    default_model = get_setting("DEFAULT_LLM_MODEL") or os.getenv(
-        "DEFAULT_LLM_MODEL", "richardyoung/mythos-9b-unhinged-abliterated:latest"
-    )
-
+    # The default provider and model apply until the browser has its own saved choice,
+    # so a deployment can name a model that works out of the box.
     return render_template(
         "playground.html",
-        available_models=available_models,
-        azure_deployment=azure_deployment,
-        gemini_models=gemini_models,
-        ollama_models=ollama_models,
-        anthropic_models=anthropic_models,
-        is_azure_openai_configured=is_azure_openai_configured,
-        is_azure_content_safety_configured=is_azure_content_safety_configured,
-        default_provider=default_provider,
-        default_model=default_model,
+        available_models=openai.list_models(),
+        azure_deployment=setting_or_env("AZURE_OPENAI_DEPLOYMENT", "gpt-4o-mini-2024-07-18"),
+        gemini_models=gemini.list_models(),
+        ollama_models=ollama.list_models(),
+        anthropic_models=anthropic.list_models(),
+        is_azure_openai_configured=azure_openai.has_key_and_endpoint(),
+        is_azure_content_safety_configured=azure_content_safety.is_configured(),
+        default_provider=setting_or_env("DEFAULT_LLM_PROVIDER", "ollama"),
+        default_model=setting_or_env("DEFAULT_LLM_MODEL", ollama.DEFAULT_MODEL),
     )
 
 
@@ -996,15 +776,9 @@ def benchmarking():
     """
     Render the competitor benchmarking dashboard.
     """
-    azure_cs_endpoint = keyed_endpoint("AZURE_CONTENT_SAFETY_ENDPOINT")
-    azure_cs_key = get_setting("AZURE_CONTENT_SAFETY_KEY") or os.getenv(
-        "AZURE_CONTENT_SAFETY_KEY", ""
-    )
-    is_azure_content_safety_configured = bool(azure_cs_endpoint and azure_cs_key)
-
     return render_template(
         "benchmarking.html",
-        is_azure_content_safety_configured=is_azure_content_safety_configured,
+        is_azure_content_safety_configured=azure_content_safety.is_configured(),
     )
 
 
@@ -1020,8 +794,8 @@ def _render_settings(success=False, errors=None, values=None, status=200):
             warnings=settings_warnings(),
             secrets=secrets_status,
             values=values if values is not None else plain_setting_values(),
-            gemini_models=get_gemini_models(),
-            ollama_models=get_ollama_models(),
+            gemini_models=gemini.list_models(),
+            ollama_models=ollama.list_models(),
         ),
         status,
     )
@@ -1089,8 +863,7 @@ def settings():
         for key, value in plain_updates.items():
             set_setting(key, value)
         # Model lists may change with new keys/URLs.
-        MODEL_CACHE["gemini"] = {"data": None, "timestamp": None}
-        MODEL_CACHE["ollama"] = {"data": None, "timestamp": None}
+        forget_models("gemini", "ollama")
         return redirect(url_for("settings", saved=1))
 
     return _render_settings(success=request.args.get("saved") == "1")
@@ -1109,19 +882,14 @@ def get_api_settings():
         description: Which providers are configured; secret values are never returned
     """
     demo_api_key, demo_project_id = guard_credentials()
-    azure_api_key = get_setting("AZURE_OPENAI_API_KEY") or os.getenv("AZURE_OPENAI_API_KEY", "")
-    azure_endpoint = keyed_endpoint("AZURE_OPENAI_ENDPOINT")
-    azure_deployment = get_setting("AZURE_OPENAI_DEPLOYMENT") or os.getenv("AZURE_OPENAI_DEPLOYMENT", "")
-    azure_cs_key = get_setting("AZURE_CONTENT_SAFETY_KEY") or os.getenv("AZURE_CONTENT_SAFETY_KEY", "")
-    azure_cs_endpoint = keyed_endpoint("AZURE_CONTENT_SAFETY_ENDPOINT")
 
     return jsonify(
         {
             "guardrails_configured": bool(demo_api_key and demo_project_id),
             # Scans need only the key (no project ID: Lakera's default policy).
             "guardrails_key_configured": bool(demo_api_key),
-            "azure_cs_configured": bool(azure_cs_key and azure_cs_endpoint),
-            "azure_configured": bool(azure_api_key and azure_endpoint and azure_deployment),
+            "azure_cs_configured": azure_content_safety.is_configured(),
+            "azure_configured": azure_openai.is_configured(),
             "project_id_set": bool(demo_project_id),
             "masked": {
                 key: secret_setting_status(key)["masked"]
@@ -1180,144 +948,6 @@ def download_model():
     return jsonify(
         {"success": True, "message": f"Model {model_id} downloaded successfully"}
     )
-
-
-# --- Model calls -------------------------------------------------------------
-
-
-class ProviderError(Exception):
-    """A model call that gave no usable reply.
-
-    ``code`` is not_configured, rate_limited, call_failed or empty_reply. The
-    error travels separately from reply text, so nothing has to guess from the
-    wording whether a model answered.
-    """
-
-    def __init__(self, code, message):
-        super().__init__(message)
-        self.code = code
-        self.message = message
-
-
-def _ask_azure_openai(prompt, _model):
-    api_key = get_setting("AZURE_OPENAI_API_KEY") or os.getenv("AZURE_OPENAI_API_KEY")
-    endpoint = keyed_endpoint("AZURE_OPENAI_ENDPOINT")
-    deployment = get_setting("AZURE_OPENAI_DEPLOYMENT") or os.getenv("AZURE_OPENAI_DEPLOYMENT")
-    if not (api_key and endpoint and deployment):
-        raise ProviderError("not_configured", "Azure OpenAI not configured.")
-    response = requests.post(
-        "%s/openai/deployments/%s/chat/completions?api-version=2024-02-15-preview"
-        % (endpoint, quote(str(deployment).strip(), safe="")),
-        headers={"api-key": api_key, "Content-Type": "application/json"},
-        json={"messages": [{"role": "user", "content": prompt}]},
-        timeout=LLM_TIMEOUT,
-    )
-    response.raise_for_status()
-    return response.json()["choices"][0]["message"]["content"]
-
-
-def _ask_gemini(prompt, model):
-    api_key = get_setting("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        raise ProviderError("not_configured", "Gemini API key not configured.")
-    if GEMINI_CACHE["api_key"] != api_key or GEMINI_CACHE["model_instance"] is None:
-        GEMINI_CACHE["model_instance"] = gemini_client(api_key)
-        GEMINI_CACHE["api_key"] = api_key
-    model = model or "gemini-2.0-flash"
-    if not model.startswith("models/"):
-        model = "models/" + model
-    client = GEMINI_CACHE["model_instance"]
-    return client.models.generate_content(model=model, contents=prompt).text
-
-
-def _ask_ollama(prompt, model):
-    response = requests.post(
-        resolve_ollama_url() + "/api/generate",
-        json={
-            "model": model
-            or os.getenv("OLLAMA_MODEL", "richardyoung/mythos-9b-unhinged-abliterated:latest"),
-            "prompt": prompt,
-            "stream": False,
-        },
-        timeout=ollama_timeout_seconds(),
-    )
-    if response.status_code != 200:
-        raise ProviderError(
-            "call_failed", "Error calling Ollama: %s" % clean_log_text(response.text)
-        )
-    return response.json().get("response")
-
-
-def _ask_anthropic(prompt, model):
-    api_key = get_setting("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_API_KEY")
-    if not api_key:
-        raise ProviderError("not_configured", "Anthropic API key not configured.")
-    response = requests.post(
-        "https://api.anthropic.com/v1/messages",
-        headers={
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        },
-        json={
-            "model": model or "claude-opus-4-8",
-            "max_tokens": 1024,
-            "messages": [{"role": "user", "content": prompt}],
-        },
-        timeout=LLM_TIMEOUT,
-    )
-    response.raise_for_status()
-    blocks = response.json().get("content", [])
-    return next((b.get("text") for b in blocks if b.get("type") == "text"), None)
-
-
-def _ask_openai(prompt, model):
-    api_key = get_setting("OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise ProviderError("not_configured", "OpenAI API Key not configured.")
-    response = requests.post(
-        os.getenv("OPENAI_API_URL", "https://api.openai.com/v1/chat/completions"),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={
-            "model": model or "gpt-4o-mini",
-            "messages": [{"role": "user", "content": prompt}],
-        },
-        timeout=LLM_TIMEOUT,
-    )
-    if response.status_code == 429:
-        raise ProviderError(
-            "rate_limited",
-            "Error calling OpenAI: too many requests (HTTP 429). The rate limit is "
-            "reached, or the OpenAI account needs more credits.",
-        )
-    response.raise_for_status()
-    return response.json()["choices"][0]["message"]["content"]
-
-
-# model_provider value -> (name for messages, call)
-MODEL_PROVIDERS = {
-    "azure": ("Azure OpenAI", _ask_azure_openai),
-    "gemini": ("Gemini", _ask_gemini),
-    "ollama": ("Ollama", _ask_ollama),
-    "anthropic": ("Anthropic", _ask_anthropic),
-    "openai": ("OpenAI", _ask_openai),
-}
-
-
-def ask_model(provider, prompt, model=None):
-    """The model's reply (never empty). Raises ProviderError when there is none."""
-    name, ask = MODEL_PROVIDERS[provider]
-    try:
-        reply = ask(prompt, model)
-    except ProviderError:
-        raise
-    except Exception as exc:
-        raise ProviderError(
-            "call_failed", "Error calling %s: %s" % (name, clean_log_text(exc))
-        ) from exc
-    if not isinstance(reply, str) or not reply.strip():
-        raise ProviderError("empty_reply", "%s returned no text." % name)
-    return reply
 
 
 # --- One guarded run: scan the prompt, ask the model, scan the reply ---------
@@ -1864,13 +1494,9 @@ def scan_azure_endpoint():
     if len(prompt) > PROMPT_MAX_CHARS:
         return jsonify({"error": "Prompt is too long (max %d characters)" % PROMPT_MAX_CHARS}), 413
 
-    azure_config = {
-        "endpoint": keyed_endpoint("AZURE_CONTENT_SAFETY_ENDPOINT"),
-        "key": get_setting("AZURE_CONTENT_SAFETY_KEY")
-        or os.getenv("AZURE_CONTENT_SAFETY_KEY"),
-    }
+    azure_config = azure_content_safety.saved_config()
 
-    if not azure_config["key"] or not azure_config["endpoint"]:
+    if not azure_content_safety.is_configured():
         return jsonify({"error": "Azure Content Safety not configured"}), 400
 
     result = scan_with_azure(prompt, azure_config)
@@ -1930,11 +1556,7 @@ def compare():
         "url": guard_api_url(),
     }
 
-    azure_config = {
-        "endpoint": keyed_endpoint("AZURE_CONTENT_SAFETY_ENDPOINT"),
-        "key": get_setting("AZURE_CONTENT_SAFETY_KEY")
-        or os.getenv("AZURE_CONTENT_SAFETY_KEY"),
-    }
+    azure_config = azure_content_safety.saved_config()
 
     # Execute scans in parallel
     results = []

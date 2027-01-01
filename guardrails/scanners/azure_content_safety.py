@@ -7,8 +7,21 @@ import requests
 from azure.ai.contentsafety import ContentSafetyClient
 from azure.core.credentials import AzureKeyCredential
 
-from guardrails.providers.base import https_endpoint
+from guardrails.providers.base import https_endpoint, keyed_endpoint
+from guardrails.settings.store import setting_or_env
 from guardrails.textsafe import clean_log_text
+
+
+def saved_config():
+    """Endpoint and key for scan_with_azure()."""
+    return {
+        "endpoint": keyed_endpoint("AZURE_CONTENT_SAFETY_ENDPOINT"),
+        "key": setting_or_env("AZURE_CONTENT_SAFETY_KEY"),
+    }
+
+
+def is_configured():
+    return all(saved_config().values())
 
 
 def scan_with_azure(text, config):

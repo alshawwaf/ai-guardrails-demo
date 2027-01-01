@@ -299,14 +299,14 @@ def logged_in_client(client, admin_credentials):
 @pytest.fixture
 def clean_settings(app_module):
     """Empty Settings table and empty model lists before and after a test."""
+    from guardrails.providers.base import MODEL_CACHE
 
     def _wipe():
         with app_module.app.app_context():
             app_module.db.create_all()
             app_module.Settings.query.delete()
             app_module.db.session.commit()
-        for name in app_module.MODEL_CACHE:
-            app_module.MODEL_CACHE[name] = {"data": None, "timestamp": None}
+        MODEL_CACHE.clear()
 
     _wipe()
     yield
@@ -356,7 +356,7 @@ def fake_http(app_module, monkeypatch):
     monkeypatch.setattr(azure + "AzureKeyCredential", lambda key: types.SimpleNamespace(key=key))
     monkeypatch.setattr("azure.ai.contentsafety.models.AnalyzeTextOptions",
                         lambda text: types.SimpleNamespace(text=text))
-    monkeypatch.setitem(app_module.GEMINI_CACHE, "api_key", None)
-    monkeypatch.setitem(app_module.GEMINI_CACHE, "model_instance", None)
+    monkeypatch.setattr("guardrails.providers.gemini.GEMINI_CACHE",
+                        {"api_key": None, "model_instance": None})
     yield fake
     assert fake.unexpected == [], "the app called URLs the test did not expect"

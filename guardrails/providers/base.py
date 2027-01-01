@@ -1,10 +1,10 @@
 """What all model and scan providers share."""
 
 import logging
-import os
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
-from guardrails.settings.store import get_setting
+from guardrails.settings.store import setting_or_env
 from guardrails.textsafe import CONTROL_CHARS
 
 # Endpoints that receive an API key in a header (Azure OpenAI "api-key",
@@ -34,7 +34,7 @@ def keyed_endpoint(setting_key):
     Enforced where the key is used, so values saved by older versions or set in
     the environment are refused too (the Settings form refuses http:// as well).
     """
-    raw = get_setting(setting_key) or os.getenv(setting_key, "") or ""
+    raw = setting_or_env(setting_key)
     url = https_endpoint(raw)
     if raw.strip() and not url and setting_key not in _INSECURE_ENDPOINT_WARNED:
         _INSECURE_ENDPOINT_WARNED.add(setting_key)
@@ -44,3 +44,41 @@ def keyed_endpoint(setting_key):
             setting_key,
         )
     return url
+
+
+class ProviderError(Exception):
+    """A model call that gave no usable reply.
+
+    ``code`` is not_configured, rate_limited, call_failed or empty_reply. The
+    error travels separately from reply text, so nothing has to guess from the
+    wording whether a model answered.
+    """
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+# provider -> (model names, time they were read). Pages ask for the lists on every load.
+MODEL_CACHE = {}
+MODEL_LIST_LIFETIME = timedelta(hours=1)
+
+
+def cached_models(provider):
+    """The model list read within the last hour, else None."""
+    models, read_at = MODEL_CACHE.get(provider, (None, None))
+    if models and datetime.now() - read_at < MODEL_LIST_LIFETIME:
+        return models
+    return None
+
+
+def remember_models(provider, models):
+    MODEL_CACHE[provider] = (models, datetime.now())
+    return models
+
+
+def forget_models(*providers):
+    """Read these lists again next time, because a key or an address changed."""
+    for provider in providers:
+        MODEL_CACHE.pop(provider, None)

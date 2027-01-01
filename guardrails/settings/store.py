@@ -1,6 +1,7 @@
 """Saved settings in the database. Secrets are encrypted, endpoint URLs are signed."""
 
 import logging
+import os
 
 import secure_settings
 from guardrails.extensions import db, needs_app_context
@@ -65,6 +66,11 @@ def get_setting(key, default=None):
                 key,
             )
         return default
+
+
+def setting_or_env(key, default=""):
+    """The saved value, else the environment variable of the same name, else the default."""
+    return get_setting(key) or os.getenv(key, default)
 
 
 def _encode_setting(key, value):
