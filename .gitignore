@@ -1,5 +1,5 @@
 # Data of this installation. The leading "/" matters: the package has folders
-# with names like these (guardrails/data), and they belong in git.
+# with names like these (guardrails/runs, guardrails/samples), and they belong in git.
 /instance/
 /logs/
 /backups/

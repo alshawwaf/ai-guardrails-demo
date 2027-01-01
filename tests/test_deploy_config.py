@@ -18,6 +18,8 @@ import pytest
 
 pytest.importorskip("yaml", reason="scripts/check_deploy_config.py needs PyYAML")
 
+from guardrails.settings.registry import SETTINGS  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 
 # Read by the app through a name in a variable, so the search below cannot see them.
@@ -31,10 +33,8 @@ READ_INDIRECTLY = {
     "COHERE_API_KEY",
     "PERPLEXITY_API_KEY",
 }
-# Decided for the overhaul and built in parallel (guardrails/).
-IN_PROGRESS = {"GATEWAY_MODE_ENABLED", "FRAME_ANCESTORS"}
-# Read from the terminal or set by the build, not settings a user chooses.
-NOT_SETTINGS = {"NO_COLOR", "TERM", "APP_VERSION", "AIGUARD_KEY"}
+# Read from the terminal, set by the build or by a library: not settings a user chooses.
+NOT_SETTINGS = {"NO_COLOR", "TERM", "APP_VERSION", "AIGUARD_KEY", "WERKZEUG_RUN_MAIN", "HF_HUB_CACHE", "XDG_CACHE_HOME"}
 COMPOSE_ONLY = {"APP_TAG", "VOLUME_PREFIX", "REDIS_PASSWORD", "COMPOSE_FILE"}
 # The template shows another value than the code, on purpose.
 DIFFERENT_DEFAULT = {
@@ -99,6 +99,9 @@ def settings_in_code():
             found[name] = found.get(name) or quoted or number or None
         for name in constant.findall(text):
             found.setdefault(name, None)
+    for setting in SETTINGS:  # the table of the Settings page names its variables itself
+        for name in setting.environment_names:
+            found[name] = found.get(name) or setting.default or None
     return found
 
 
@@ -108,7 +111,7 @@ def test_the_template_lists_every_setting_the_code_reads():
 
 
 def test_the_template_lists_nothing_that_has_no_effect():
-    known = set(settings_in_code()) | READ_INDIRECTLY | IN_PROGRESS | COMPOSE_ONLY
+    known = set(settings_in_code()) | READ_INDIRECTLY | COMPOSE_ONLY
     unknown = set(template_settings()) - known
     assert not unknown, "nothing reads these: %s" % sorted(unknown)
 
@@ -171,11 +174,22 @@ needs_git = pytest.mark.skipif(
 
 @needs_git
 @pytest.mark.parametrize("path", [
-    "data/triggers.json", "guardrails/data/scenarios.json", "guardrails/logs/routes.py",
-    "static/vendor/chart.js/dist/chart.js", ".env.example", "certs/README.md",
+    "guardrails/scenarios/library.json", "guardrails/samples/files/01-code-help.json", "guardrails/runs/store.py",
+    "static/vendor/chart.umd.js", ".env.example", "certs/README.md",
 ])
 def test_git_keeps_files_that_belong_to_the_app(path):
     assert git("check-ignore", "-q", "--no-index", path).returncode == 1, "%s is ignored" % path
+
+
+@needs_git
+def test_git_has_every_file_of_the_package(checker):
+    tracked = set(git("ls-files", "guardrails").stdout.split())
+    assert set(checker.package_files()) <= tracked
+
+
+def test_the_lab_scripts_turn_gateway_mode_on():
+    assert "set_env GATEWAY_MODE_ENABLED true" in read("scripts/lab_install.sh")
+    assert "-e GATEWAY_MODE_ENABLED=true" in read("scripts/lab_run_web.sh")
 
 
 @needs_git

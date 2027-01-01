@@ -64,7 +64,7 @@ def test_empty_or_unusable_numbers_fall_back_to_the_default(server_settings):
 def test_gateway_mode_has_time_to_sign_out(server_settings):
     """Open requests, then Gateway Mode's shutdown, fit in what Docker allows."""
     settings = server_settings()
-    from gateway_mode.routes import SHUTDOWN_WAIT_SECONDS
+    from gateway_mode.context import SHUTDOWN_WAIT_SECONDS
 
     assert settings["DRAIN_SECONDS"] + SHUTDOWN_WAIT_SECONDS < settings["graceful_timeout"] < 30
 

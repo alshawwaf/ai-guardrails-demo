@@ -62,11 +62,12 @@ PROXY_HEADERS = {
 MUST_SHIP = (
     "app.py",
     "secure_settings.py",
-    "data/triggers.json",
-    "guardrails/data/scenarios.json",
-    "guardrails/logs/routes.py",
+    "guardrails/scenarios/library.json",
+    "guardrails/scenarios/system_prompts.json",
+    "guardrails/scenarios/walkthroughs.json",
+    "guardrails/samples/files/01-code-help.json",
     "aiguard/templates/ai-agent-security.json",
-    "static/vendor/chart.js/dist/chart.js",
+    "static/vendor/chart.umd.js",
     "templates/base.html",
     "certs/outbound-ca.crt",
     "requirements.txt",
@@ -335,6 +336,8 @@ def nginx_problems(conf, locations):
     if not re.search(r"^\s*server web:9000 resolve;", conf, re.M) or not re.search(r"^\s*resolver 127\.0\.0\.11\b", conf, re.M):
         problems.append("nginx: the app's address must be looked up again (resolver, resolve); it changes when "
                         "the container is stopped and started.")
+    if "strict-transport-security" in (conf + locations).lower():
+        problems.append("nginx: the app sends Strict-Transport-Security itself; a second one contradicts it.")
     return sorted(set(problems))
 
 
@@ -494,6 +497,10 @@ def self_test():
            "location / must send Host")
     expect("address looked up once",
            nginx_problems(changed("nginx/nginx.conf", "web:9000 resolve;", "web:9000;"), locations), "looked up again")
+    expect("a second HSTS header",
+           nginx_problems(changed("nginx/nginx.conf", "    #     include /etc",
+                                  "    #     add_header Strict-Transport-Security max-age=1;\n    #     include /etc"), locations),
+           "Strict-Transport-Security")
     https = uncomment_https(conf)
     expect("HTTPS server that forwards nothing",
            nginx_problems(conf.replace("    #     include /etc/nginx/locations.conf;\n", ""), locations), "(HTTPS)")
@@ -512,8 +519,8 @@ def self_test():
     ):
         expect(label, dockerfile_problems(changed("Dockerfile", old, new)), needle)
     ignore = _read(".dockerignore")
-    expect("library left out", dockerignore_problems(ignore + "\ndata/\n"), "data/triggers.json")
-    expect("package data left out", dockerignore_problems(ignore + "\n**/data\n"), "guardrails/data")
+    expect("library left out", dockerignore_problems(ignore + "\n**/scenarios\n"), "guardrails/scenarios/library.json")
+    expect("package data left out", dockerignore_problems(ignore + "\nguardrails/samples/files\n"), "guardrails/samples")
     expect("settings in the image", dockerignore_problems(ignore.replace("**/.env.*", "")), ".env.local")
 
     good = _resolved_examples()

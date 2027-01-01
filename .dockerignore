@@ -1,5 +1,5 @@
-# What stays out of the image. The app's own data files (data/, guardrails/) must
-# ship: without them the scenario library is empty. tests/test_deploy_config.py
+# What stays out of the image. The app's own data files (guardrails/**/*.json)
+# must ship: without them the scenario library is empty. tests/test_deploy_config.py
 # checks this file.
 
 # Git, tools and caches
