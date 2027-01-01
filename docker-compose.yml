@@ -47,6 +47,11 @@ services:
       # through the proxy, which writes the client address itself.
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
       OLLAMA_API_URL: ${OLLAMA_API_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-richardyoung/mythos-9b-unhinged-abliterated:latest}
+      OPENAI_API_URL: ${OPENAI_API_URL:-https://api.openai.com/v1/chat/completions}
+      AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-gpt-4o-mini-2024-07-18}
+      DEFAULT_LLM_PROVIDER: ${DEFAULT_LLM_PROVIDER:-ollama}
+      DEFAULT_LLM_MODEL: ${DEFAULT_LLM_MODEL:-richardyoung/mythos-9b-unhinged-abliterated:latest}
       RATE_LIMIT_DAILY: ${RATE_LIMIT_DAILY:-1000000}
       RATE_LIMIT_HOURLY: ${RATE_LIMIT_HOURLY:-100000}
       RATE_LIMIT_STORAGE: ${RATE_LIMIT_STORAGE:-memory://}

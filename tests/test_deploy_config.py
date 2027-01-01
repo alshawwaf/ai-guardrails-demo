@@ -123,6 +123,19 @@ def test_the_template_shows_the_real_defaults():
     assert not wrong, "(template, code): %s" % wrong
 
 
+def test_compose_uses_the_defaults_of_the_template():
+    import yaml
+
+    template = template_settings()
+    environment = yaml.safe_load(read("docker-compose.yml"))["services"]["web"]["environment"]
+    defaults = {name: re.fullmatch(r"\$\{%s:-(.*)\}" % name, value) for name, value in environment.items()}
+    found = {name: match.group(1) for name, match in defaults.items() if match and name != "TRUSTED_PROXY_HOPS"}
+    # An older .env may hold these with no value, and the app would then use the empty text.
+    assert {"OPENAI_API_URL", "AZURE_OPENAI_DEPLOYMENT", "OLLAMA_MODEL", "DEFAULT_LLM_PROVIDER",
+            "DEFAULT_LLM_MODEL"} <= set(found)
+    assert {name: template[name][0] for name in found} == found
+
+
 def test_active_lines_of_the_template_hold_no_secret_and_break_nothing():
     active = {name: value for name, (value, on) in template_settings().items() if on}
     filled = {name for name, value in active.items() if value}
