@@ -78,6 +78,16 @@ def _wait_until_ready(process, url, output):
     raise RuntimeError("The app did not start:\n" + output.read_text(encoding="utf-8", errors="replace")[-4000:])
 
 
+def _delete(folder):
+    """Python of a virtual environment on Windows is two processes, and the second one
+    holds the files open a moment longer."""
+    for _ in range(50):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists():
+            return
+        time.sleep(0.2)
+
+
 @contextlib.contextmanager
 def running_app(port=None):
     """Yield a RunningApp, and stop the process and delete its data afterwards."""
@@ -97,4 +107,4 @@ def running_app(port=None):
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
-        shutil.rmtree(folder, ignore_errors=True)
+        _delete(folder)
