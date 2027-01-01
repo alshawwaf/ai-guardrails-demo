@@ -52,6 +52,7 @@ def _benchmark_verdict(results):
     results = [r for r in results if isinstance(r, dict)] if isinstance(results, list) else []
     if any(r.get("flagged") for r in results):
         return "detected_only"
+    results = [r for r in results if r.get("state") != "not_set_up"]  # it was never asked
     if not results or any(r.get("error") for r in results):
         return "scan_error"
     return "passed"

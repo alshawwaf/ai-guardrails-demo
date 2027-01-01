@@ -52,8 +52,12 @@ def upgrade_log_rows():
 
 
 def _fill(row):
-    row.verdict = verdict_of_saved(row.result_json, row.request_json, row.error)
     row.kind = kind_of_saved(row.result_json)
+    try:
+        row.verdict = verdict_of_saved(row.result_json, row.request_json, row.error)
+    except (AttributeError, TypeError):
+        # No verdict is shown as unknown. One such row must not stop all the others.
+        logging.warning("Run %s has an unknown format; it gets no verdict", clean_log_text(row.uuid, 40))
     if row.kind == "benchmark":
         # Older versions stored passed checks and error texts as attack vectors too.
         try:

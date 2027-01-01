@@ -2,12 +2,15 @@
 
 import json
 import sqlite3
+from datetime import datetime
 
 import pytest
 
+from guardrails.extensions import db
 from guardrails.factory import create_app
 from guardrails.models import ADDED_LOG_COLUMNS, Log
 from guardrails.runs.store import record_gateway_log
+from guardrails.runs.upgrade import upgrade_log_rows
 from guardrails.verdicts import VERDICTS, verdict_of_saved
 
 HIT = {"flagged": False, "breakdown": [{"detector_type": "prompt_attack", "detected": True}]}
@@ -34,6 +37,8 @@ FLAGGED = {"flagged": True, "breakdown": []}
     ({"results": [{"flagged": False}]}, {}, None, "passed"),
     ({"results": [{"flagged": False}, {"error": "down"}]}, {}, None, "scan_error"),
     ({"results": []}, {}, None, "scan_error"),
+    ({"results": [{"flagged": False}, {"state": "not_set_up", "error": "no key"}]}, {}, None, "passed"),
+    ({"results": [{"state": "not_set_up", "error": "no key"}]}, {}, None, "scan_error"),
     # gateway
     ({"source": "gateway", "verdict": "BLOCKED"}, {}, None, "blocked"),
     ({"source": "gateway", "flagged": True}, {}, None, "blocked"),
@@ -75,14 +80,22 @@ def test_an_old_database_gets_the_new_columns_and_keeps_its_rows(tmp_path, admin
         assert (odd["kind"], odd["attack_vectors"]) == ("benchmark", ["x"])
         assert client.get("/api/runs/old-run").get_json()["trace"] is None
         with app.app_context():
-            from guardrails.extensions import db
-
             names = {c["name"] for c in db.inspect(db.engine).get_columns("logs")}
             assert set(ADDED_LOG_COLUMNS) < names
             indexes = {i["name"] for i in db.inspect(db.engine).get_indexes("logs")}
             assert {"ix_logs_timestamp", "ix_logs_kind_timestamp"} <= indexes
             db.session.remove()
             db.engine.dispose()
+
+
+def test_one_odd_old_row_does_not_keep_the_others_out_of_the_numbers(app, signed_in):
+    with app.app_context():
+        for name, result in (("odd", {"inbound_result": {"breakdown": 5}}), ("old", {"flagged": True})):
+            db.session.add(Log(uuid=name, timestamp=datetime.now(), prompt=name, result_json=result))
+        db.session.commit()
+        upgrade_log_rows()
+    found = {log["id"]: (log["kind"], log["verdict"]) for log in signed_in.get("/api/logs").get_json()["logs"]}
+    assert found["old"] == ("playground", "blocked") and found["odd"][0] == "playground"
 
 
 def test_a_gateway_run_is_stored_with_its_verdict(app):
