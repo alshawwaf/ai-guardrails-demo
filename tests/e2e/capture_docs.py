@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,6 +40,7 @@ STILL_APP = "tests/e2e/still_app.py"
 
 EXAMPLE = "Example with made-up data. The answers come from test servers, not from live services."
 VENDORS = "Example with made-up data. This is not a result of these vendors."
+SHORT = "Example with made-up data."  # for a narrow picture
 LAB = "Example with made-up data. The management server and the gateway are stand-ins."
 
 
@@ -50,6 +52,7 @@ class Shot:
 
     path: str
     action: object = None
+    after: object = None  # puts back what the action changed in the app
     area: str = ""
     until: str = ""
     height: int = 800
@@ -103,6 +106,28 @@ def run_masked(page, _app):
     capture._run(page, mask=True)
 
 
+def test_everything(page, _app):
+    """Press every Test button of the strip on the Playground. The second theme finds the results."""
+    strip = page.locator("#readiness")
+    strip.locator("[data-check=guard]").wait_for()
+    for check in ("guard", "model"):
+        button = strip.locator("[data-check=%s]" % check).get_by_role("button", name="Test", exact=True)
+        if button.is_visible():
+            button.click()
+        strip.locator("[data-check=%s][data-state=ready]" % check).wait_for()
+
+
+def ready_to_send(page, app):
+    test_everything(page, app)
+    page.locator(".library__list").evaluate("(list) => list.scrollTo(0, 0)")
+
+
+def detect_mode(page, app):
+    """A project that reports attacks and blocks nothing, with everything tested."""
+    capture._detect_mode(page, app)
+    capture._test_connections(page, app)
+
+
 def run_all(page, _app):
     """The second theme finds the results of the first."""
     done = page.get_by_role("button", name="Run again", exact=True)
@@ -146,33 +171,52 @@ def attack_scene(page, lab):
     page.get_by_text("A scene is running").wait_for(state="hidden")
 
 
+def ask_for_the_rollback(page, lab):
+    install(page, lab)
+    page.locator("[data-gw=rb-card]").get_by_role("button", name=re.compile("^Roll back")).first.click()
+    page.wait_for_selector("dialog[open]")
+
+
 WITHOUT_KEYS = {
     "start": Shot("/#", area="#result", note=""),
     "sample": Shot("/", capture._sample, area="#result", until=".side .verdict", note=""),
+    "azure": Shot("/settings#azure-cs", area=".settings-form", note=""),
 }
 WITH_KEYS = {
-    "blocked": Shot("/#override", run, "#result", ".outcome"),
-    "compare": Shot("/#prompt-extraction", capture._compare, "#result", "[data-part=delivered]", 1000),
-    "masked": Shot("/#contact-data", run_masked, "#result", ".flow"),
-    "hidden-text": Shot("/#hidden-email", capture._reveal, "#composer", height=900),
+    "playground": Shot("/#override", ready_to_send),
+    "ready": Shot("/#override", test_everything, area="#readiness"),
+    "passed": Shot("/#code-help", run, area="#result", until=".outcome"),
+    "reply": Shot("/#leaked-secret", run, area="#result", until=".flow"),
+    "inspect": Shot("/#override", capture._inspect, area="dialog[open]"),
+    "run-page": Shot("/#hidden-email", capture._open_run, until=".flow", height=1400),
+    "blocked": Shot("/#override", run, area="#result", until=".outcome"),
+    "compare": Shot("/#prompt-extraction", capture._compare, area="#result", until="[data-part=delivered]", height=1000),
+    "masked": Shot("/#contact-data", run_masked, area="#result", until=".flow"),
+    "hidden-text": Shot("/#hidden-email", capture._reveal, area="#composer", height=900),
     "run-all": Shot("/#run-all", run_all, height=900),
-    "agent": Shot("/#agent-poisoned-ticket", capture._agent, "#agent", height=1300),
+    "agent": Shot("/#agent-poisoned-ticket", capture._agent, area="#agent", height=1300),
     "settings": Shot("/settings", capture._test_connections, height=835),
 }
 WITH_RUNS = {
     "dashboard": Shot("/dashboard", since_the_demo, until=".dash-activity", height=1000),
     "logs": Shot("/logs"),
+    "dashboard-start": Shot("/dashboard", capture._start_a_demo, height=420),
+    "logs-delete": Shot("/logs?verdict=blocked", capture._ask_before_deleting, area="dialog[open]", note=SHORT),
     "logs-quick-view": Shot("/logs", quick_view),
+    "detect-mode": Shot("/settings", detect_mode, capture._delete_project, area="#readiness"),
+    "default-model": Shot("/settings#default-model", capture._choose_default_model, area=".settings-form", height=720),
 }
 WITH_VENDORS = {
     "benchmark": Shot("/benchmarking", note=VENDORS),
-    "benchmark-result": Shot("/benchmarking", capture._benchmark_text, "#result", note=VENDORS),
+    "benchmark-models": Shot("/benchmarking", capture._benchmark_models, area="dialog[open]", note=VENDORS),
+    "benchmark-result": Shot("/benchmarking", capture._benchmark_text, area="#result", note=VENDORS),
 }
 WITH_GATEWAY = {
     "gateway-connect": Shot("/gateway/", in_the_lab(connect), note=LAB, height=840, still=False),
     "gateway-preflight": Shot("/gateway/", in_the_lab(run_preflight), note=LAB, height=840, still=False),
     "gateway-plan": Shot("/gateway/", in_the_lab(build_plan), note=LAB, height=900, still=False),
     "gateway-installed": Shot("/gateway/", in_the_lab(install), note=LAB, height=900, still=False),
+    "gateway-rollback": Shot("/gateway/", in_the_lab(ask_for_the_rollback), area="dialog[open]", note=LAB, still=False),
     "gateway-demo": Shot("/gateway/", in_the_lab(attack_scene), note=LAB, until="[data-gw=result-card] .verdict", height=1200, still=False),
 }
 GROUPS = ((without_keys, WITHOUT_KEYS), (with_keys, WITH_KEYS), (with_runs, WITH_RUNS),
@@ -182,6 +226,8 @@ SHOTS = {name: shot for _start, shots in GROUPS for name, shot in shots.items()}
 # What differs in every run of the command, and what the picture shows in its place. No picture shows a day.
 STEADY = (
     (r"\b\d{1,2} [A-Z][a-z]{2} \d{4}, (?=\d\d:\d\d)", ""),
+    (r"http://127\.0\.0\.1:\d+", "http://127.0.0.1:9151"),
+    (r"\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}\b", "12345678-1234-4123-8123-123456789abc"),
 )
 STEADY_LAB = (
     *STEADY,
@@ -226,6 +272,11 @@ _FRAME = """([area, until, height, margin, note]) => {
       textAlign: "center", color: "var(--text-muted)", background: "var(--surface-2)",
       borderTop: "1px solid var(--border-control)" });
     document.body.append(line);
+    if (document.querySelector("dialog[open]")) {  // an open dialog covers everything that is not a popover
+      Object.assign(line.style, { right: "auto", bottom: "auto", padding: 0, border: "0 solid", borderTopWidth: "1px" });
+      line.popover = "manual";
+      line.showPopover();
+    }
     box.height += 36;
   }
   return box;
@@ -254,6 +305,8 @@ def take(browser, started, state, shot, theme):
         frame = page.evaluate(_FRAME, [shot.area, shot.until, shot.height, MARGIN, shot.note])
         return page.screenshot(full_page=True, clip=frame, animations="disabled")
     finally:
+        if shot.after:
+            shot.after(page, started)
         context.close()
 
 
