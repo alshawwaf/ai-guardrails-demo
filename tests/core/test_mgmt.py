@@ -560,7 +560,7 @@ def test_run_script_output_is_decoded(mgmt):
     client.login(api_key=fake_key())
     reply = client.call("run-script", {"script-name": "AI Guard Demo Kit: test", "script-type": "one time",
                                        "script": "echo ok", "targets": ["HQ-GW"], "timeout": 120})
-    task = client.wait_task(reply["task-id"], what="run script")
+    task = client.wait_task(reply["tasks"][0]["task-id"], what="run script")
     assert "ok" in task["messages"]
     assert "Script finished running successfully on HQ-GW" in task["messages"]
     details = {d["source"]: d for d in task["message_details"]}

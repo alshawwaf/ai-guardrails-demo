@@ -870,15 +870,21 @@ class FakeMgmtServer(_FakeServerBase):
     ``outbound_cert``, ``published``, ``publish_count``, ``dirty``, ``changes``, ``discards``,
     ``installed``, ``install_count``, ``installs``, ``scripts``, ``moderation`` {gw: bool},
     ``gateway_changes``, ``logins``, ``sessions``, ``tasks``, ``logs``, ``log_queries``.
-    Changes are stored immediately; ``publish`` snapshots them and ``discard`` reverts to
-    the last snapshot.
+
+    Changes belong to the session that made them until its publish task has ended, as on a real
+    server: another session neither sees them nor can change the same object (409, locked).
+    ``state`` shows the store of the session that changed something last, or what is published
+    when nothing waits. A publish takes effect when its task ends, so after as many ``show-task``
+    polls as ``task_polls``; ``finish_tasks()`` ends every running task at once.
 
     Scenario names (string, comma/space separated string, or iterable): see ``SCENARIOS``.
     Extra scenarios: ``cluster`` (adds LAB-CL), ``ai_guard_names``
     (server uses ai-guard* / test-ai-guard-api-key), ``ai_key_param_rejected`` (the AI test
-    command refuses the ``api-key`` parameter), ``script_tasks_only`` (run-script replies with
-    ``tasks`` only, like the real schema), ``publish_fails``, ``read_only`` (every session is
-    read-only), ``ai_unsupported`` (API 2.2 without the test-ai-* commands),
+    command refuses the ``api-key`` parameter), ``script_task_id`` (run-script replies with a
+    ``task-id`` besides the documented ``tasks``), ``script_fails`` (a script that sets something
+    stops after its first command on every target, and the task fails with ``script_error``),
+    ``script_partial`` (such a script runs on the first target only, task "partially succeeded"),
+    ``publish_fails``, ``read_only`` (every session is read-only), ``ai_unsupported`` (API 2.2 without the test-ai-* commands),
     ``outbound_needs_name`` (show-outbound-inspection-certificate refuses an empty request, so
     the client must look the name up with show-outbound-inspection-certificates),
     ``partial_install_failed`` (seen in a lab: the last install on the first gateway failed
@@ -896,7 +902,8 @@ class FakeMgmtServer(_FakeServerBase):
     SCENARIOS = frozenset({
         "forbidden_ip", "bad_login", "install_fails", "https_off", "script_denied", "locked", "autonomous",
         "rate_limited", "old_version", "bad_ai_key",
-        "cluster", "ai_guard_names", "ai_key_param_rejected", "script_tasks_only", "script_no_read",
+        "cluster", "ai_guard_names", "ai_key_param_rejected", "script_task_id", "script_no_read",
+        "script_fails", "script_partial",
         "publish_fails", "read_only",
         "ai_unsupported", "outbound_needs_name", "partial_install_failed", "https_learning",
     })
@@ -928,6 +935,7 @@ class FakeMgmtServer(_FakeServerBase):
         self.mgmt_ipv4 = "10.1.1.101"
         self.task_history: List[Dict[str, Any]] = []
         self.partial_install_status = "failed"
+        self.script_error = "confp_cli: cannot write the ipv6 parameter"
         self.calls: List[Tuple[str, Any, Headers]] = []
         self.requests: List[Dict[str, Any]] = []
         self.commands: Set[str] = self._default_commands()
@@ -963,7 +971,7 @@ class FakeMgmtServer(_FakeServerBase):
             outbound_cert="https_off" not in self.scenarios,
             published=False, publish_count=0, dirty=False, changes=0, discards=0,
             installed=False, install_count=0, installs=[], install_failures=0,
-            scripts=[], moderation={}, gateway_changes=[],
+            scripts=[], moderation={}, moderation_ipv6={}, gateway_changes=[],
             logins=0, sessions={}, tasks={}, logs=[], log_queries=[], policies={},
         )
         for name in _PREDEFINED_PROFILES:
@@ -999,9 +1007,19 @@ class FakeMgmtServer(_FakeServerBase):
                 gw0, package=self._gw_specs[gw0]["threat_policy"] or "Standard",
                 status=self.partial_install_status, start=started, access_ok=False, threat_ok=True,
                 gateway_uid=self.state.gateways[gw0]["uid"]))
-        self._snapshot = self._take_snapshot()
+        self._pending: Dict[str, Dict[str, Any]] = {}   # session or publish task id -> changes
+        self._shown = self._published = {
+            "objects": self.state.objects, "rulebases": self.state.rulebases,
+            "gateways": self.state.gateways, "outbound_cert": self.state.outbound_cert}
 
     # ------------------------------------------------------------------ public helpers
+
+    def finish_tasks(self) -> None:
+        """End every running task now, as a server does that nobody asks about its tasks."""
+        with self.lock:
+            for task in list(self.state.tasks.values()):
+                task["polls"] = max(task["polls"], task["polls_needed"])
+                self._task_ended(task)
 
     def add_log(self, log: Optional[Dict[str, Any]] = None, **fields: Any) -> Dict[str, Any]:
         """Append a log entry returned by show-logs (newest first). Missing id/time/type are filled."""
@@ -1029,6 +1047,7 @@ class FakeMgmtServer(_FakeServerBase):
         threat-rule (``layer=``, ``position=``, ``action=``, ``protected_scope=`` ...)."""
         fields = {k.replace("_", "-"): v for k, v in fields.items()}
         with self.lock:
+            self._show(self._published)
             if obj_type == "threat-profile":
                 if "api-key" in fields:
                     fields[self._ai_prefix() + "-api-key"] = fields.pop("api-key")
@@ -1046,7 +1065,7 @@ class FakeMgmtServer(_FakeServerBase):
             else:
                 raise ValueError("cannot seed %r" % obj_type)
             self.state.objects.setdefault(obj_type, {})[name] = obj
-            self._snapshot = self._take_snapshot()
+            self._show_latest()
             return obj
 
     def calls_for(self, command: str) -> List[Any]:
@@ -1259,15 +1278,96 @@ class FakeMgmtServer(_FakeServerBase):
         out.sort(key=lambda o: o["name"].lower())
         return out
 
-    # ------------------------------------------------------------------ snapshots / tasks
+    # ------------------------------------------------------------------ changes of a session / tasks
 
-    def _take_snapshot(self) -> Dict[str, Any]:
-        return {"objects": copy.deepcopy(dict(self.state.objects)), "rulebases": copy.deepcopy(self.state.rulebases),
-                "gateways": copy.deepcopy(self.state.gateways), "outbound_cert": self.state.outbound_cert}
+    _STORE = ("objects", "rulebases", "gateways", "outbound_cert")
+
+    def _show(self, store: Dict[str, Any]) -> None:
+        """Make ``state`` show ``store``; what a test changed in ``state`` stays in the old one."""
+        for key in self._STORE:
+            self._shown[key] = self.state[key]
+        self._shown = store
+        for key in self._STORE:
+            self.state[key] = store[key]
+
+    def _show_latest(self) -> None:
+        """Show the changes that wait (the newest ones), else what is published."""
+        waiting = list(self._pending.values())
+        self._show(waiting[-1]["work"] if waiting else self._published)
+        self.state.changes = sum(p["changes"] for key, p in self._pending.items()
+                                 if key not in self.state.tasks)
+        self.state.dirty = self.state.changes > 0
+
+    def _copy(self, store: Dict[str, Any]) -> Dict[str, Any]:
+        out = {key: copy.deepcopy(store[key]) for key in self._STORE}
+        out["objects"] = AttrDict(out["objects"])
+        return out
 
     def _changed(self) -> None:
-        self.state.dirty = True
-        self.state.changes += 1
+        self._writer["changes"] += 1
+
+    def _run_in_session(self, fn: Any, ctx: "_Ctx", payload: Dict[str, Any]) -> Any:
+        """Run a command on what its session sees: its own changes on top of what is published."""
+        sid = ctx.session["sid"] if ctx.session else ""
+        own = self._pending.get(sid)
+        writes = ctx.command.startswith(("add-", "set-", "delete-"))
+        if own is None and writes:
+            self._show(self._published)
+            own = {"base": self._copy(self._published), "work": self._copy(self._published), "changes": 0}
+        self._writer = own
+        undo = self._copy(own["work"]) if writes and self._pending else None
+        self._show(own["work"] if own else self._published)
+        try:
+            result = fn(ctx, payload)
+            if writes and own["changes"]:
+                self._check_locks(sid, own, undo)
+                self._pending[sid] = own
+            return result
+        finally:
+            self._show_latest()
+
+    @staticmethod
+    def _touched(change: Dict[str, Any]) -> Set[Tuple[str, str]]:
+        """(type, name) of every object that differs between the two stores of ``change``."""
+        pairs = [(t, change["base"]["objects"].get(t, {}), objs) for t, objs in change["work"]["objects"].items()]
+        pairs.append(("gateway", change["base"]["gateways"], change["work"]["gateways"]))
+        return {(t, n) for t, old, new in pairs for n in set(old) | set(new) if old.get(n) != new.get(n)}
+
+    def _check_locks(self, sid: str, own: Dict[str, Any], undo: Optional[Dict[str, Any]]) -> None:
+        mine = self._touched(own)
+        for key, other in self._pending.items():
+            both = mine & self._touched(other) if key != sid else None
+            if both:
+                own["work"] = undo
+                own["changes"] -= 1
+                msg = "Object '%s' is locked by another session" % sorted(both)[0][1]
+                raise _ApiError(409, "generic_err_object_locked", msg, errors=[
+                    {"message": msg, "current-session": False}])
+
+    def _merge(self, change: Dict[str, Any], out: Dict[str, Any]) -> None:
+        """Bring the changes of one session into the store ``out``."""
+        base, work = change["base"], change["work"]
+        for typ, name in self._touched(change):
+            new, old = ((work["gateways"], out["gateways"]) if typ == "gateway" else
+                        (work["objects"][typ], out["objects"].setdefault(typ, {})))
+            if name in new:
+                old[name] = new[name]
+            else:
+                old.pop(name, None)
+        for layer, rules in work["rulebases"].items():
+            before, now = base["rulebases"].get(layer, []), out["rulebases"].setdefault(layer, [])
+            if rules == before:
+                continue
+            moved = [n for n in rules if n not in before or rules.index(n) != before.index(n)]
+            now[:] = [n for n in now if (n in rules or n not in before) and n not in moved]
+            for name in moved:
+                now.insert(min(rules.index(name), len(now)), name)
+        out["outbound_cert"] = work["outbound_cert"]
+
+    def _task_ended(self, task: Dict[str, Any]) -> None:
+        then = task.pop("then", None)
+        if then is not None:
+            then()
 
     def _new_task(self, name: str, *, kind: str = "generic", fail: bool = False,
                   details_ok: Optional[List[Dict[str, Any]]] = None, details_fail: Optional[List[Dict[str, Any]]] = None,
@@ -1285,6 +1385,8 @@ class FakeMgmtServer(_FakeServerBase):
         t["polls"] += 1
         n = t["polls"]
         need = t["polls_needed"]
+        if n >= need:
+            self._task_ended(t)
         if n < need:
             pct = 30 if n == 1 else min(95, 70 + 10 * (n - 2))
             status, comments, details = "in progress", "", []
@@ -1374,7 +1476,7 @@ class FakeMgmtServer(_FakeServerBase):
                 command.startswith("show-") or command.startswith("test-")):
             raise _ApiError(403, "generic_err_permission_denied",
                             "Permission denied: the session is read-only (log in without read-only to make changes)")
-        result = fn(ctx, payload)
+        result = self._run_in_session(fn, ctx, payload)
         if isinstance(result, _Reply):
             return result
         return _json_reply(200, result)
@@ -1590,7 +1692,8 @@ class FakeMgmtServer(_FakeServerBase):
         return {"uid": s["uid"], "name": s["name"], "type": "session", "domain": self._domain_obj(s),
                 "user-name": s["user"], "description": s["description"], "state": "open",
                 "connection-mode": "read only" if s["read-only"] else "read write",
-                "changes": self.state.changes, "locks": self.state.changes, "session-timeout": s["timeout"],
+                "changes": self._pending.get(s["sid"], {}).get("changes", 0),
+                "locks": self._pending.get(s["sid"], {}).get("changes", 0), "session-timeout": s["timeout"],
                 "expired-session": False, "in-work": True, "ip-address": s["client-ip"], "application": "WEB_API",
                 "last-login-time": _api_date(s["created"]),
                 "connected-server": {"uid": self._ids.setdefault("mgmt:self", _uid()),
@@ -2167,7 +2270,7 @@ class FakeMgmtServer(_FakeServerBase):
 
     def _c_publish(self, ctx: "_Ctx", p: Dict[str, Any]) -> Dict[str, Any]:
         fail = "publish_fails" in self.scenarios
-        n = self.state.changes
+        n = self._pending.get(ctx.session["sid"], {}).get("changes", 0)
         tid = self._new_task(
             "Publish operation", kind="publish", fail=fail,
             details_ok=[{"statusCode": "succeeded", "statusDescription": "Published %d changes" % n}],
@@ -2176,22 +2279,27 @@ class FakeMgmtServer(_FakeServerBase):
                                {"type": "err", "message": "Validation failed: the session has invalid objects"}]}]}],
             comments_fail="Publish failed")
         if not fail:
-            self._snapshot = self._take_snapshot()
-            self.state.published = True
-            self.state.publish_count += 1
-            self.state.dirty = False
-            self.state.changes = 0
+            change = self._pending.pop(ctx.session["sid"], None)
+            if change is not None:
+                self._pending[tid] = change     # still locked, and unseen, until the task ends
+            self.state.tasks[tid]["then"] = lambda: self._published_now(tid)
         return {"task-id": tid}
 
+    def _published_now(self, tid: str) -> None:
+        change = self._pending.pop(tid, None)
+        self._show(self._published)
+        if change is not None:
+            self._merge(change, self._published)
+            for other in self._pending.values():    # the other sessions see it now, too
+                work = self._copy(self._published)
+                self._merge(other, work)
+                other.update(base=self._copy(self._published), work=work)
+        self.state.published = True
+        self.state.publish_count += 1
+        self._show_latest()
+
     def _c_discard(self, ctx: "_Ctx", p: Dict[str, Any]) -> Dict[str, Any]:
-        n = self.state.changes
-        snap = copy.deepcopy(self._snapshot)
-        self.state.objects = AttrDict(snap["objects"])
-        self.state.rulebases = snap["rulebases"]
-        self.state.gateways = snap["gateways"]
-        self.state.outbound_cert = snap["outbound_cert"]
-        self.state.dirty = False
-        self.state.changes = 0
+        n = self._pending.pop(ctx.session["sid"], {}).get("changes", 0)
         self.state.discards += 1
         return {"message": "OK", "number-of-discarded-changes": n}
 
@@ -2347,8 +2455,29 @@ class FakeMgmtServer(_FakeServerBase):
         params = re.findall(r"confp_cli get -p (\S+)", script)
         if not params or "script_no_read" in self.scenarios:
             return "ok"
-        value = "true" if self.state.moderation.get(target) else "false"
-        return "\n".join("aiguard %s=%s" % (p, value) for p in params)
+        ipv4 = self.state.moderation.get(target)
+        values = {True: ipv4, False: self.state.moderation_ipv6.get(target, ipv4)}
+        return "\n".join("aiguard %s=%s" % (p, "true" if values[".ipv4." in p] else "false") for p in params)
+
+    def _set_moderation(self, target: str, value: bool, *, ipv6: bool = True) -> None:
+        """``ipv6`` False: the script stopped after its first command, the one for ipv4."""
+        before = self.state.moderation.get(target)
+        self.state.moderation[target] = value
+        if ipv6:
+            self.state.moderation_ipv6.pop(target, None)
+        else:
+            self.state.moderation_ipv6.setdefault(target, bool(before))
+
+    def _script_end(self, targets: List[str], setting: Optional[bool]) -> Tuple[List[str], str]:
+        """Run a script that sets content moderation: (targets where it failed, task status)."""
+        if setting is None:
+            return [], ""
+        stops, partial = "script_fails" in self.scenarios, "script_partial" in self.scenarios
+        for t in targets[:1] if partial else targets:
+            self._set_moderation(t, setting, ipv6=not stops)
+        if stops:
+            return list(targets), "failed"
+        return (targets[1:], "partially succeeded") if partial else ([], "")
 
     def _c_run_script(self, ctx: "_Ctx", p: Dict[str, Any]) -> Dict[str, Any]:
         if "script_denied" in self.scenarios:
@@ -2381,19 +2510,21 @@ class FakeMgmtServer(_FakeServerBase):
             targets.append(real)
         self.state.scripts.append({"script-name": name, "script-type": stype, "script": script, "targets": targets,
                                    "timeout": p.get("timeout")})
-        if script and "prompt_injection_moderated_content_enable" in script:
-            m = re.search(r"prompt_injection_moderated_content_enable\s+-v\s+(true|false)", script)
-            if m:
-                for t in targets:
-                    self.state.moderation[t] = m.group(1) == "true"
-        details = [{"target": t, "gatewayName": t, "statusCode": "succeeded",
+        m = re.search(r"prompt_injection_moderated_content_enable\s+-v\s+(true|false)", script or "")
+        failed, status = self._script_end(targets, m.group(1) == "true" if m else None)
+        details = [{"target": t, "gatewayName": t, "statusCode": "failed",
+                    "statusDescription": "Script failed on %s" % t, "responseMessage": "",
+                    "responseError": base64.b64encode(self.script_error.encode("ascii")).decode("ascii")}
+                   if t in failed else
+                   {"target": t, "gatewayName": t, "statusCode": "succeeded",
                     "statusDescription": "Script finished running successfully on %s" % t,
                     "responseMessage": base64.b64encode(
                         self._script_output(script or "", t).encode("ascii")).decode("ascii"),
                     "responseError": ""} for t in targets]
-        tid = self._new_task(name, kind="script", details_ok=details)
+        tid = self._new_task(name, kind="script", fail=bool(status), details_ok=details, details_fail=details)
+        self.state.tasks[tid]["fail_status"] = status
         reply: Dict[str, Any] = {"tasks": [{"target": t, "task-id": tid} for t in targets]}
-        if "script_tasks_only" not in self.scenarios:
+        if "script_task_id" in self.scenarios:
             reply["task-id"] = tid
         return reply
 

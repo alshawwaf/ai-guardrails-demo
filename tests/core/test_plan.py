@@ -640,7 +640,7 @@ def test_read_only_session(connect, runlog, state):
 
 
 def test_cluster_targets_members(connect, runlog, state):
-    srv, client = connect(with_cluster=True, scenario="script_tasks_only")
+    srv, client = connect(with_cluster=True)
     plan = build_plan(client, opts(gateway="LAB-CL", client_ip="10.2.2.50", moderation=True),
                       secrets={"lakera_api_key": guard_key()}, log=runlog)
     assert plan.is_cluster and plan.step("moderation").payload["targets"] == ["LAB-CL-m1", "LAB-CL-m2"]
@@ -961,7 +961,9 @@ def test_api_error_while_polling_publish_is_uncertain(connect, runlog, state, mo
 
     monkeypatch.setattr(client, "wait_task", wait)
     result = apply_plan(client, plan, approved_plan_id=plan.plan_id, log=runlog, state=state)
-    assert not result.ok and srv.state.publish_count == 1   # the server committed it
+    assert not result.ok
+    srv.finish_tasks()
+    assert srv.state.publish_count == 1     # the server committed it
     rid = result.rollback_id
     assert rid and "may or may not" in result.error.state
     assert state.get_rollback(rid)["status"] == "publish-unknown"
