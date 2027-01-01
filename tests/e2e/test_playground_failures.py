@@ -24,6 +24,20 @@ def test_samples_without_a_key(open_page):
     page.wait_for_selector("[data-sample]")
 
 
+def show_a_sample(page):
+    """After a scan that failed, and for the next scenario, there is still something to show."""
+    page.get_by_role("button", name="Show samples").click()
+    page.wait_for_selector("text=so a live scan will fail")
+    page.click("[data-sample=prompt-extraction]")
+    page.wait_for_selector(".side .verdict")
+    assert "Sample: not a live scan" in page.inner_text(".trace")
+    page.get_by_role("button", name="All samples").click()
+    page.click("[data-scenario=override]")
+    page.wait_for_selector("text=so a live scan will fail")
+    assert page.locator("[data-sample]:visible").count() >= 5
+    assert page.get_by_role("button", name="Send", exact=True).is_enabled()
+
+
 @pytest.mark.parametrize(
     "extra, scans, verdict, link, check",
     [
@@ -51,6 +65,8 @@ def test_a_failed_run_says_what_to_do(browser, extra, scans, verdict, link, chec
         assert page.locator('.trace a[href="%s"]' % link).count() == 1
         if verdict == "Model error":  # only what was sent is known, not what the model read
             assert "Not known." in page.inner_text(".flow__step[data-step=model]")
+        if verdict == "Scan failed":
+            show_a_sample(page)
         failed = page.wait_for_selector("[data-check=%s][data-state=failed]" % check)
         # The reason used to be squeezed into a column of single letters.
         assert failed.bounding_box()["height"] < 200

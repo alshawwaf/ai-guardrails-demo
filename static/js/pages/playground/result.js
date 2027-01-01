@@ -30,8 +30,11 @@ export function createResult(root, { secrets, onFinished, onSample }) {
   let controller = null;
   let stopView = null;
   let isIdle = true;
-  let hasKey = null; // unknown until the readiness answer
+  // Can AI Guardrails scan: "live", "missing" (no key) or "failed". null until the readiness answer.
+  let access = null;
   let readiness = null;
+  let latest = {}; // the input that is chosen now
+  const hasOnlySamples = () => access === "missing" || access === "failed";
 
   const head = (title, ...tools) => el("div", { class: "result__head" }, el("h2", { id: "result-title" }, title), tools);
   const show = (...content) => {
@@ -52,10 +55,10 @@ export function createResult(root, { secrets, onFinished, onSample }) {
     secrets,
     onChosen: onSample,
     onBusy: () => show(head("Sample runs"), loadingState("Loading the sample")),
-    onList: (list, scenario) => { isIdle = true; show(...(scenario ? [head("Result"), list] : [head("Start here"), startSteps(readiness), list])); },
-    onOpen: (content, { title, back }) => {
+    onList: (list, scenario) => { isIdle = true; show(...(scenario || access !== "missing" ? [head("Result"), list] : [head("Start here"), startSteps(readiness), list])); },
+    onOpen: (content, { title }) => {
       isIdle = false;
-      show(head(title, el("button", { class: "btn btn--sm", type: "button", onclick: back }, icon("left"), "All samples")), content);
+      show(head(title, el("button", { class: "btn btn--sm", type: "button", onclick: () => idle(latest.setup, latest.scenario) }, icon("left"), "All samples")), content);
       focusHead();
       bringIntoView(root, "start");
     },
@@ -64,11 +67,15 @@ export function createResult(root, { secrets, onFinished, onSample }) {
   const idle = (setup, scenario) => {
     if (controller) return;
     isIdle = true;
-    if (hasKey === false) { samples.list(scenario); return; }
+    latest = { setup, scenario };
+    if (hasOnlySamples()) { samples.list(scenario, access); return; }
     show(head("Result"),
       el("div", { class: "trace__path" }, createPipeline(idleStages(planOf(setup, scenario)), { label: "What a run does" }).element),
-      emptyState("No run yet", hasKey === null ? null : "Press Send to see what AI Guardrails finds, what the model sees and what the user receives."));
+      emptyState("No run yet", access === null ? null : "Press Send to see what AI Guardrails finds, what the model sees and what the user receives."));
   };
+
+  /** After a scan that failed: something to show in the meantime. */
+  const samplesButton = () => el("button", { class: "btn btn--sm", type: "button", onclick: () => { isIdle = true; samples.list(latest.scenario, "failed"); } }, "Show samples");
 
   const running = (setup, scenario, isComparison) => {
     const clock = el("span", { class: "num" }, formatMs(0));
@@ -97,7 +104,8 @@ export function createResult(root, { secrets, onFinished, onSample }) {
     const title = isComparison ? "Comparison" : "Result";
     show(head(scenario ? `${title}: ${scenario.title}` : title,
       sides.some((side) => side.saved === false) ? el("span", { class: "small muted" }, "This run could not be saved in Logs.")
-        : runLink(sides.at(-1).trace.id, { both: isComparison })),
+        : runLink(sides.at(-1).trace.id, { both: isComparison }),
+      sides.at(-1).trace.verdict === "scan_error" && samplesButton()),
     view.element);
     stopView = view.stop;
   };
@@ -117,6 +125,7 @@ export function createResult(root, { secrets, onFinished, onSample }) {
     const mine = new AbortController();
     controller = mine;
     isIdle = false;
+    latest = { setup, scenario };
     running(setup, scenario, isComparison);
     try {
       const data = await (isComparison ? compare : analyze)(body, mine.signal);
@@ -144,12 +153,13 @@ export function createResult(root, { secrets, onFinished, onSample }) {
     /** Forget the last run, for example because another scenario was chosen. */
     reset(setup, scenario) { controller?.abort(); controller = null; samples.cancel(); idle(setup, scenario); },
     /** The path before a run follows the switches and the model. */
-    plan(setup, scenario) { if (isIdle && hasKey !== false) idle(setup, scenario); },
+    plan(setup, scenario) { if (isIdle && !hasOnlySamples()) idle(setup, scenario); },
     setReadiness(next, setup, scenario) {
       readiness = next;
-      const canScan = next.checks.find((check) => check.id === "guard")?.state !== "missing";
-      if (canScan === hasKey) return;
-      hasKey = canScan;
+      const state = next.checks.find((check) => check.id === "guard")?.state;
+      const now = ["missing", "failed"].includes(state) ? state : "live";
+      if (now === access) return;
+      access = now;
       if (isIdle) idle(setup, scenario);
     },
   };
