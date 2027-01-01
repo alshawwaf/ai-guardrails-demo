@@ -49,6 +49,25 @@ def test_from_env_empty_means_unset():
     assert not ed.from_env({}).any()
 
 
+def test_is_server_compares_address_and_port():
+    d = ed.from_env({"AIGUARD_MGMT_SERVER": "Mgmt.lab.example"})
+    assert d.is_server("mgmt.lab.example", 443) and d.is_server("mgmt.lab.example:443")
+    assert not d.is_server("mgmt.lab.example", 4434) and not d.is_server("other.example", 443)
+    assert not d.is_server("not a host", 443)
+    d = ed.from_env({"AIGUARD_MGMT_SERVER": "192.0.2.10:4434"})
+    assert d.is_server("192.0.2.10", 4434) and not d.is_server("192.0.2.10", 443)
+    assert not ed.from_env({}).is_server("192.0.2.10", 443)
+
+
+def test_mgmt_lock_is_on_when_its_value_is_not_understood():
+    assert ed.from_env({}).mgmt_lock is False
+    assert ed.from_env({"AIGUARD_MGMT_LOCK": "false"}).mgmt_lock is False
+    d = ed.from_env({"AIGUARD_MGMT_LOCK": "true"})
+    assert d.mgmt_lock is True and d.problems == [] and not d.any()
+    d = ed.from_env({"AIGUARD_MGMT_LOCK": "ture"})
+    assert d.mgmt_lock is True and "AIGUARD_MGMT_LOCK" in d.problems[0]
+
+
 def test_from_env_ignores_invalid_values_and_says_why():
     d = ed.from_env({
         "AIGUARD_MGMT_SERVER": "10.1.1.1; rm -rf /", "AIGUARD_MGMT_PORT": "70000",

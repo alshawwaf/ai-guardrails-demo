@@ -50,6 +50,7 @@ __all__ = [
     "ENV_CA_FILE",
     "ENV_GATEWAY",
     "ENV_FINGERPRINT_SHA1",
+    "ENV_LOCK",
     "VARIABLES",
     "CA_FILE_MAX_BYTES",
     "Defaults",
@@ -68,8 +69,9 @@ ENV_DOMAIN = "AIGUARD_MGMT_DOMAIN"
 ENV_CA_FILE = "AIGUARD_MGMT_CA_FILE"
 ENV_GATEWAY = "AIGUARD_GATEWAY"
 ENV_FINGERPRINT_SHA1 = "AIGUARD_MGMT_FINGERPRINT_SHA1"
+ENV_LOCK = "AIGUARD_MGMT_LOCK"
 VARIABLES = (ENV_SERVER, ENV_PORT, ENV_SERVER_NAME, ENV_TYPE, ENV_DOMAIN, ENV_CA_FILE,
-             ENV_GATEWAY, ENV_FINGERPRINT_SHA1)
+             ENV_GATEWAY, ENV_FINGERPRINT_SHA1, ENV_LOCK)
 
 CA_FILE_MAX_BYTES = 64 * 1024
 
@@ -88,13 +90,13 @@ class Defaults(object):
     """The parsed variables (``None`` when unset or not valid)."""
 
     __slots__ = ("server", "port", "server_name", "server_type", "domain", "ca_file",
-                 "gateway", "fingerprint_sha1", "problems")
+                 "gateway", "fingerprint_sha1", "mgmt_lock", "problems")
 
     def __init__(self, *, server: Optional[str] = None, port: Optional[int] = None,
                  server_name: Optional[str] = None, server_type: Optional[str] = None,
                  domain: Optional[str] = None, ca_file: Optional[str] = None,
                  gateway: Optional[str] = None, fingerprint_sha1: Optional[str] = None,
-                 problems: Optional[List[str]] = None) -> None:
+                 mgmt_lock: bool = False, problems: Optional[List[str]] = None) -> None:
         self.server = server
         self.port = port
         self.server_name = server_name
@@ -103,10 +105,22 @@ class Defaults(object):
         self.ca_file = ca_file
         self.gateway = gateway
         self.fingerprint_sha1 = fingerprint_sha1
+        self.mgmt_lock = mgmt_lock      # the web console connects to ``server`` only
         self.problems: List[str] = list(problems or [])
 
     def any(self) -> bool:
-        return any(getattr(self, k) is not None for k in self.__slots__ if k != "problems")
+        return any(getattr(self, k) is not None for k in self.__slots__
+                   if k not in ("problems", "mgmt_lock"))
+
+    def is_server(self, server: Any, port: Optional[int] = None) -> bool:
+        """Is this exactly the configured management server (address and port)? False when
+        none is configured."""
+        if not self.server:
+            return False
+        try:
+            return _where(server, port) == _where(self.server, self.port)
+        except ValueError:
+            return False
 
     def applies_to(self, server: Optional[str]) -> bool:
         """Do the per-server values (port, type, domain, server name, fingerprint) belong
@@ -123,6 +137,12 @@ class Defaults(object):
     def __repr__(self) -> str:
         return "Defaults(%s)" % ", ".join("%s=%r" % (k, getattr(self, k)) for k in self.__slots__
                                           if getattr(self, k))
+
+
+def _where(server: Any, port: Optional[int]) -> Tuple[str, int]:
+    """(host, port) as the management client uses them: a port in the address wins."""
+    host, own = _validate.host_port(server)
+    return host.lower().strip("[]"), own or port or 443
 
 
 def _get(environ: Mapping[str, str], name: str) -> Optional[str]:
@@ -200,9 +220,13 @@ def from_env(environ: Optional[Mapping[str, str]] = None) -> Defaults:
         if fingerprint is None:
             problems.append("%s is not a SHA-1 fingerprint (40 hex digits): ignored"
                             % ENV_FINGERPRINT_SHA1)
+    lock = (_get(env, ENV_LOCK) or "false").lower()
+    if lock not in ("1", "true", "yes", "on", "0", "false", "no", "off"):
+        # A lock the operator asked for must not vanish because of a typing mistake.
+        problems.append("%s must be true or false: the management server is locked" % ENV_LOCK)
     return Defaults(server=server, port=port, server_name=server_name, server_type=server_type,
                     domain=domain, ca_file=ca_file, gateway=gateway, fingerprint_sha1=fingerprint,
-                    problems=problems)
+                    mgmt_lock=lock not in ("0", "false", "no", "off"), problems=problems)
 
 
 # --------------------------------------------------------------------------- CA file
