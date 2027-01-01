@@ -17,7 +17,7 @@ const JSON_HEADERS = { "Content-Type": "application/json" };
 /**
  * Initialize logs page
  */
-export function initLogs() {
+export function init() {
     const filterBtn = document.getElementById("filter-btn");
     const clearAllBtn = document.getElementById("clear-all-btn");
     const startDateInput = document.getElementById("start-date");

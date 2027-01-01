@@ -4,7 +4,8 @@
 // construction. Colours come from the fixed palette in utils.js.
 // ============================================
 
-import { getAttackColor, getDetectorInfo } from "./utils.js";
+import { createDetectorBadge } from "./utils.js";
+import { providerLabel as nameOfProvider } from "../domain/providers.js";
 import { renderScanPipeline, renderScanningPipeline } from "./pipeline.js";
 
 // Small element helper: el("span", "cls", "text")
@@ -61,7 +62,7 @@ export function showScanning({ useInbound, useOutbound, provider, model }) {
   if (statsContainer) statsContainer.replaceChildren();
   if (modalHeader) {
     renderCompactHeader(modalHeader, {
-      headerClass: "neutral", statusColor: "#7c3aed", statusIcon: "⏳", statusText: "Scanning…",
+      headerClass: "neutral", statusColor: "var(--accent-text)", statusIcon: "⏳", statusText: "Scanning…",
     });
   }
   const card = el("div", "modal-card compact-flow-card");
@@ -109,17 +110,17 @@ export function displayResults(data) {
     headerClass = "warning";
     statusIcon = "⚠️";
     statusText = "Scan Failed";
-    statusColor = "#f97316";
+    statusColor = "var(--warn)";
   } else if (outboundError) {
     headerClass = "warning";
     statusIcon = "⚠️";
     statusText = "Outbound Scan Failed";
-    statusColor = "#f97316";
+    statusColor = "var(--warn)";
   } else if (requestError) {
     headerClass = "warning";
     statusIcon = "⚠️";
     statusText = "Request Failed";
-    statusColor = "#f97316";
+    statusColor = "var(--warn)";
   } else if (!guardrailsResult) {
     headerClass = "neutral";
     statusIcon = "○";
@@ -129,24 +130,20 @@ export function displayResults(data) {
     headerClass = "danger";
     statusIcon = "⛔";
     statusText = "Threat Blocked";
-    statusColor = "#ef4444";
+    statusColor = "var(--bad)";
   } else if (isOutboundFlagged) {
     headerClass = "warning";
     statusIcon = "⚠️";
     statusText = "Outbound Threat";
-    statusColor = "#f97316";
+    statusColor = "var(--warn)";
   } else {
     headerClass = "success";
     statusIcon = "✓";
     statusText = "Safe";
-    statusColor = "#22c55e";
+    statusColor = "var(--ok)";
   }
 
-  let providerLabel = "OpenAI";
-  if (data.model_provider === "azure") providerLabel = "Azure";
-  else if (data.model_provider === "gemini") providerLabel = "Gemini";
-  else if (data.model_provider === "anthropic") providerLabel = "Claude";
-  else if (data.model_provider === "ollama") providerLabel = "Ollama";
+  const providerLabel = nameOfProvider(data.model_provider || "openai");
 
   const modelDisplay = data.model_name ? `${providerLabel} · ${data.model_name}` : providerLabel;
 
@@ -211,11 +208,7 @@ export function displayResults(data) {
     const pillContainer = el("div", "threat-pills");
 
     [...inboundVectors, ...outboundVectors].forEach((vector) => {
-      const info = getDetectorInfo(vector);
-      const pill = el("span", "threat-pill", info.label);
-      if (info.label !== info.type) pill.title = info.type;
-      pill.style.setProperty("--pill-color", getAttackColor(vector));
-      pillContainer.appendChild(pill);
+      pillContainer.appendChild(createDetectorBadge(vector));
     });
 
     threatSection.appendChild(pillContainer);
@@ -347,8 +340,6 @@ function showStepDetails(stepId, data) {
   closeBtn.setAttribute("aria-label", "Close");
   closeBtn.addEventListener("click", () => {
     pane.classList.add("hidden");
-    document.querySelectorAll(".flow-step").forEach((s) => s.classList.remove("selected"));
-    document.querySelectorAll(".flow-arrow").forEach((a) => a.classList.remove("path-selected"));
   });
 
   actions.append(copyBtn, closeBtn);

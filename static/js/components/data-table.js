@@ -1,0 +1,147 @@
+// A table that is filled by code, with its loading, empty and error states, sorting, rows that
+// open, and pagination.
+
+import { el, qsa } from "../core/dom.js";
+import { icon } from "./icons.js";
+import { emptyState, errorState, loadingState } from "./state.js";
+
+/** Sorted copy. Numbers by size, text by alphabet, missing values always last. */
+export function sortRows(rows, valueOf, direction) {
+  const sign = direction === "descending" ? -1 : 1;
+  const missing = (value) => value === null || value === undefined || value === "";
+  return [...rows].sort((rowA, rowB) => {
+    const a = valueOf(rowA);
+    const b = valueOf(rowB);
+    if (missing(a) || missing(b)) return missing(a) - missing(b);
+    if (typeof a === "number" && typeof b === "number") return sign * (a - b);
+    return sign * String(a).localeCompare(String(b), "en", { numeric: true, sensitivity: "base" });
+  });
+}
+
+/** Page numbers to offer, with null for a gap: 1 … 4 5 6 … 12 */
+export function pageList(page, total) {
+  const near = new Set([1, total, page - 1, page, page + 1].filter((n) => n >= 1 && n <= total));
+  const out = [];
+  for (const n of [...near].sort((a, b) => a - b)) {
+    const last = out.at(-1);
+    if (last && n - last === 2) out.push(n - 1);
+    else if (last && n - last > 2) out.push(null);
+    out.push(n);
+  }
+  return out;
+}
+
+/**
+ * Columns: {key, label, render?: (row) => Node|string, value?: (row) => any, sortable?, align?: "num",
+ *           size?: "fit"|"wide", opens?: true}
+ * The column with `opens` gets the button that opens the row (onOpen).
+ *
+ * @param {{caption: string, columns: object[], rowKey: (row) => string, onOpen?: (row) => void,
+ *   empty?: {title: string, text?: string, action?: Node}}} settings
+ */
+export function createDataTable({ caption, columns, rowKey, onOpen, empty = { title: "Nothing here yet" } }) {
+  let rows = [];
+  let sort = null; // {column, direction}
+
+  const headers = columns.map((column) => el("th", { scope: "col", class: cellClass(column) },
+    column.sortable
+      ? el("button", { class: "table__sort", type: "button", onclick: () => sortBy(column) }, column.label, icon("up"))
+      : column.label));
+  const body = el("tbody");
+  const table = el("table", { class: "table" }, el("caption", { class: "sr-only" }, caption), el("thead", {}, el("tr", {}, headers)), body);
+  const notice = el("div");
+  const element = el("div", { class: "table-wrap", tabindex: "0", role: "region", "aria-label": caption }, table, notice);
+
+  const showNotice = (node) => {
+    table.hidden = Boolean(node);
+    notice.replaceChildren(...(node ? [node] : []));
+  };
+  const cell = (column, row) => {
+    const value = column.value ? column.value(row) : row[column.key];
+    const content = column.render ? column.render(row) : value ?? "–";
+    return el("td", { class: cellClass(column) },
+      column.opens && onOpen ? el("button", { class: "table__open", type: "button", onclick: () => onOpen(row) }, content) : content);
+  };
+  const renderRow = (row) => {
+    const node = el("tr", { dataset: { key: rowKey(row) }, class: onOpen ? "is-open-able" : null }, columns.map((column) => cell(column, row)));
+    if (onOpen) {
+      node.addEventListener("click", (event) => {
+        const selecting = String(window.getSelection()) !== "";
+        if (!selecting && !event.target.closest("button, a, input, label")) onOpen(row);
+      });
+    }
+    return node;
+  };
+  const render = () => {
+    const focus = rememberFocus(body);
+    const sorted = sort ? sortRows(rows, (row) => (sort.column.value ? sort.column.value(row) : row[sort.column.key]), sort.direction) : rows;
+    body.replaceChildren(...sorted.map(renderRow));
+    focus?.();
+    showNotice(rows.length ? null : emptyState(empty.title, empty.text, empty.action));
+  };
+  const sortBy = (column) => {
+    const again = sort?.column === column && sort.direction === "ascending";
+    sort = { column, direction: again ? "descending" : "ascending" };
+    headers.forEach((header, i) => {
+      if (columns[i] === column) header.setAttribute("aria-sort", sort.direction);
+      else header.removeAttribute("aria-sort");
+    });
+    render();
+  };
+
+  return {
+    element,
+    setRows(next) {
+      element.removeAttribute("aria-busy");
+      rows = next;
+      render();
+    },
+    /** Loading: a spinner the first time, later the old rows stay and turn pale. */
+    setLoading() {
+      element.setAttribute("aria-busy", "true");
+      if (!rows.length) showNotice(loadingState());
+    },
+    /** Loading failed. Says so instead of showing an empty table. */
+    setError(message, onRetry) {
+      element.removeAttribute("aria-busy");
+      showNotice(errorState("Could not load the data", message, onRetry));
+    },
+  };
+}
+
+const cellClass = (column) => [column.align === "num" && "is-num", column.size && `is-${column.size}`].filter(Boolean).join(" ") || null;
+
+// A refresh replaces the rows. Put the focus back on the same control of the same row.
+function rememberFocus(body) {
+  const row = document.activeElement?.closest("tr[data-key]");
+  if (!row || !body.contains(row)) return null;
+  const controls = (node) => qsa("button, a, input", node);
+  const index = controls(row).indexOf(document.activeElement);
+  return () => {
+    const same = [...body.children].find((node) => node.dataset.key === row.dataset.key);
+    if (same) controls(same)[index]?.focus();
+  };
+}
+
+/** @param {{onPage: (page: number) => void}} settings */
+export function createPagination({ onPage }) {
+  const summary = el("span");
+  const pages = el("nav", { class: "pagination__pages", "aria-label": "Pages" });
+  const element = el("div", { class: "pagination" }, summary, pages);
+
+  const button = (content, page, props = {}) => el("button", { class: "btn btn--ghost btn--sm", type: "button", onclick: () => onPage(page), ...props }, content);
+  return {
+    element,
+    /** @param {{page: number, totalPages: number, text: string}} state */
+    update({ page, totalPages, text }) {
+      summary.textContent = text;
+      const total = Math.max(1, totalPages);
+      pages.replaceChildren(
+        button(icon("left"), page - 1, { "aria-label": "Previous page", disabled: page <= 1 }),
+        ...pageList(page, total).map((n) => (n === null
+          ? el("span", { "aria-hidden": "true" }, "…")
+          : button(String(n), n, { "aria-label": `Page ${n}`, "aria-current": n === page ? "page" : null }))),
+        button(icon("right"), page + 1, { "aria-label": "Next page", disabled: page >= total }));
+    },
+  };
+}

@@ -1,35 +1,39 @@
-export function initSettings() {
-    // Two-pane settings: a Providers sidebar swaps the detail pane in place.
-    // All panes stay in the DOM (only the active one is shown) so the single
-    // form still submits every provider's fields on Save.
-    const items = document.querySelectorAll(".sp-item");
-    const panes = document.querySelectorAll(".sp-pane");
-    if (!items.length) return;
+// Settings: one form, one pane per service. All panes stay in the page, so Save sends every
+// field. The open pane is in the address (#openai), also after saving.
 
-    const select = (id) => {
-        items.forEach((it) => it.classList.toggle("active", it.dataset.pane === id));
-        panes.forEach((p) => p.classList.toggle("active", p.dataset.pane === id));
-    };
+import { initTabs } from "../components/tabs.js";
 
-    items.forEach((it) => it.addEventListener("click", () => select(it.dataset.pane)));
+export function init() {
+  const form = document.querySelector(".settings-form");
+  const tablist = form?.querySelector("[role=tablist]");
+  if (!tablist) return;
 
-    // A field that fails browser validation in a hidden pane cannot be focused,
-    // so the browser would cancel Save without any message. Show the pane of
-    // the first invalid field ("invalid" fires before the browser reports it).
-    const form = document.querySelector(".settings-form");
-    let shownForThisSubmit = false;
-    if (form) {
-        form.addEventListener("invalid", (event) => {
-            if (shownForThisSubmit) return;
-            const pane = event.target && event.target.closest ? event.target.closest(".sp-pane") : null;
-            if (!pane || !pane.dataset.pane) return;
-            shownForThisSubmit = true;
-            select(pane.dataset.pane);
-            setTimeout(() => { shownForThisSubmit = false; }, 0);
-        }, true); // "invalid" does not bubble: listen in the capture phase
-    }
+  const remember = (pane) => {
+    history.replaceState(null, "", `#${pane}`);
+    // The browser keeps the #part of the address when the server redirects after Save.
+    form.action = `${form.action.split("#")[0]}#${pane}`;
+  };
+  const tabs = initTabs(tablist, { onChange: (tab) => remember(tab.dataset.pane) });
+  const openFromAddress = () => tabs.select(`tab-${window.location.hash.slice(1)}`);
+  window.addEventListener("hashchange", openFromAddress);
+  openFromAddress();
 
-    // Honor a pane pre-marked active in the markup, else the first provider.
-    const initial = document.querySelector(".sp-item.active") || items[0];
-    select(initial.dataset.pane);
+  // The browser cannot show a message on a field in a hidden pane and would stop Save without a
+  // word. "invalid" fires first: open the pane of the first wrong field. It does not bubble.
+  let shown = false;
+  form.addEventListener("invalid", (event) => {
+    const pane = event.target.closest(".sp-pane");
+    if (shown || !pane) return;
+    shown = true;
+    tabs.select(`tab-${pane.dataset.pane}`);
+    setTimeout(() => { shown = false; }, 0);
+  }, true);
+
+  // Leaving with typed but unsaved text: ask first.
+  let submitting = false;
+  form.addEventListener("submit", () => { submitting = true; });
+  window.addEventListener("beforeunload", (event) => {
+    const changed = [...form.elements].some((field) => ("defaultValue" in field && field.value !== field.defaultValue) || (field.type === "checkbox" && field.checked !== field.defaultChecked));
+    if (changed && !submitting) event.preventDefault();
+  });
 }

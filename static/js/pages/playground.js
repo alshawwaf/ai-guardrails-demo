@@ -55,7 +55,7 @@ function loadPageData() {
 /**
  * Initialize playground page
  */
-export function initPlayground() {
+export function init() {
     loadPageData();
     // Interactive "how Guard works" pipeline at the top of the page.
     initHeroPipeline(document.getElementById("guard-pipeline"));

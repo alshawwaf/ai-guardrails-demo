@@ -12,12 +12,12 @@ const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 let isScanning = false;
 
-// DOM Elements (declared at top level, initialized in initBenchmarking)
+// DOM Elements (declared at top level, initialized in init)
 let runBtn, promptInput, progressModal;
 let steps = {};
 
 // Initialize
-export function initBenchmarking() {
+export function init() {
     // Initialize DOM Elements
     runBtn = document.getElementById('run-benchmark-btn');
     promptInput = document.getElementById('benchmark-prompt');

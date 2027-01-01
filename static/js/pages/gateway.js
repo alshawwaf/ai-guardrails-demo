@@ -10,7 +10,7 @@
 // ============================================================
 
 import { getDetectorLabel, setLoading, showNotification } from "../shared/utils.js";
-import { renderStagePipeline } from "../shared/pipeline.js";
+import { renderStagePipeline } from "../components/pipeline.js";
 
 const STEP_ORDER = ["connect", "preflight", "configure", "install", "demo"];
 const POLL_MS = 1000;
@@ -1828,12 +1828,12 @@ const PAGES = {
   install: initInstall, demo: initDemo, diagnostics: initDiagnostics,
 };
 
-export async function initGateway() {
+export async function init() {
   root = document.querySelector(".gateway-page");
   if (!root) return;
   apiBase = root.dataset.api || "/gateway/api/";
   const step = root.dataset.step || "connect";
-  const init = Object.prototype.hasOwnProperty.call(PAGES, step) ? PAGES[step] : null;
+  const startPage = Object.prototype.hasOwnProperty.call(PAGES, step) ? PAGES[step] : null;
   let st;
   try {
     st = await refreshStatus();
@@ -1842,5 +1842,5 @@ export async function initGateway() {
     if (main) main.prepend(errorBlock(e));
     return;
   }
-  if (init) init(st);
+  if (startPage) startPage(st);
 }

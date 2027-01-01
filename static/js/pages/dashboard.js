@@ -4,15 +4,20 @@
 // textContent / DOM only; badge colours come from the fixed palette.
 // ============================================
 
+import { poll } from "../core/poll.js";
 import { apiFetch, createDetectorBadge, getAttackColor, getDetectorLabel } from "../shared/utils.js";
+
+const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 /**
  * Initialize dashboard page
  */
-export function initDashboard() {
+export function init() {
   const refreshBtn = document.getElementById("refresh-btn");
   const timelineRange = document.getElementById("timeline-range");
   let timelineChartInstance = null;
+  let threatChartInstance = null;
+  let lastData = null;
 
   if (refreshBtn) refreshBtn.addEventListener("click", () => loadAnalytics());
   if (timelineRange) timelineRange.addEventListener("change", () => loadAnalytics());
@@ -34,7 +39,8 @@ export function initDashboard() {
   // Initial load
   loadAnalytics();
   // Auto-refresh every 30s
-  setInterval(() => loadAnalytics(), 30000);
+  poll(loadAnalytics, 30000);
+  document.addEventListener("themechange", () => { if (lastData) updateCharts(lastData); });
 
   async function loadAnalytics() {
     try {
@@ -46,6 +52,8 @@ export function initDashboard() {
         // Keep what is on screen; never render an error body as statistics.
         throw new Error((data && data.error) || `Analytics request failed (HTTP ${response.status})`);
       }
+
+      lastData = data;
 
       // Update stats and feed first (critical info)
       try {
@@ -102,9 +110,9 @@ export function initDashboard() {
       // Chart.js draws on canvas (no HTML); show friendly detector labels.
       const threatDisplayLabels = threatLabels.map((label) => getDetectorLabel(label));
 
-      if (window.threatChartInstance) window.threatChartInstance.destroy();
+      if (threatChartInstance) threatChartInstance.destroy();
 
-      window.threatChartInstance = new Chart(ctx, {
+      threatChartInstance = new Chart(ctx, {
         type: "bar",
         data: {
           labels: threatLabels.length > 0 ? threatDisplayLabels : ["No Data"],
@@ -115,9 +123,9 @@ export function initDashboard() {
               backgroundColor:
                 threatValues.length > 0
                   ? threatColors
-                  : ["rgba(100, 116, 139, 0.3)"],
+                  : [token("--border")],
               borderWidth: 1,
-              borderColor: "rgba(255, 255, 255, 0.1)",
+              borderColor: token("--border"),
               borderRadius: 4,
               barPercentage: 0.6,
             },
@@ -126,14 +134,15 @@ export function initDashboard() {
         options: {
           indexAxis: "y",
           responsive: true,
+          animation: false,
           maintainAspectRatio: false,
           plugins: {
             legend: { display: false },
             tooltip: {
-              backgroundColor: "rgba(13, 17, 23, 0.9)",
-              titleColor: "#fff",
-              bodyColor: "#cbd5e1",
-              borderColor: "rgba(255,255,255,0.1)",
+              backgroundColor: token("--surface-2"),
+              titleColor: token("--text"),
+              bodyColor: token("--text"),
+              borderColor: token("--border-control"),
               borderWidth: 1,
               padding: 10,
               displayColors: true,
@@ -147,12 +156,12 @@ export function initDashboard() {
           scales: {
             x: {
               beginAtZero: true,
-              grid: { color: "rgba(255, 255, 255, 0.05)" },
-              ticks: { color: "#94a3b8", precision: 0 },
+              grid: { color: token("--border") },
+              ticks: { color: token("--text-muted"), precision: 0 },
             },
             y: {
               grid: { display: false },
-              ticks: { color: "#cbd5e1", font: { weight: 500 } },
+              ticks: { color: token("--text"), font: { weight: 500 } },
             },
           },
           onClick: (event, elements) => {
@@ -186,8 +195,8 @@ export function initDashboard() {
             {
               label: "Scans",
               data: timelineValues,
-              backgroundColor: "rgba(59, 130, 246, 0.5)",
-              borderColor: "#3b82f6",
+              backgroundColor: token("--info-fill"),
+              borderColor: token("--info"),
               borderWidth: 1,
               borderRadius: 4,
               barPercentage: 0.6,
@@ -196,16 +205,17 @@ export function initDashboard() {
         },
         options: {
           responsive: true,
+          animation: false,
           maintainAspectRatio: false,
           plugins: {
             legend: { display: false },
             tooltip: {
               mode: "index",
               intersect: false,
-              backgroundColor: "rgba(13, 17, 23, 0.9)",
-              titleColor: "#fff",
-              bodyColor: "#cbd5e1",
-              borderColor: "rgba(255,255,255,0.1)",
+              backgroundColor: token("--surface-2"),
+              titleColor: token("--text"),
+              bodyColor: token("--text"),
+              borderColor: token("--border-control"),
               borderWidth: 1,
               padding: 10,
               displayColors: false,
@@ -214,12 +224,12 @@ export function initDashboard() {
           scales: {
             y: {
               beginAtZero: true,
-              grid: { color: "rgba(255, 255, 255, 0.05)" },
-              ticks: { color: "#94a3b8" },
+              grid: { color: token("--border") },
+              ticks: { color: token("--text-muted") },
             },
             x: {
               grid: { display: false },
-              ticks: { color: "#94a3b8", maxTicksLimit: 8 },
+              ticks: { color: token("--text-muted"), maxTicksLimit: 8 },
             },
           },
           interaction: {
