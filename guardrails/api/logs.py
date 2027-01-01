@@ -2,26 +2,53 @@
 
 from datetime import datetime
 
-from flask import Blueprint, jsonify, make_response
+from flask import Blueprint, jsonify, make_response, request
 
-from guardrails.api.helpers import ApiError, date_arg, log_query_errors, positive_int_arg
+from guardrails.api.helpers import (
+    ApiError,
+    choice_list_arg,
+    date_arg,
+    log_delete_errors,
+    log_query_errors,
+    positive_int_arg,
+    text_arg,
+)
 from guardrails.runs.export import logs_as_csv, logs_as_json
-from guardrails.runs.store import delete_all_runs, delete_run, logs_between_dates
+from guardrails.runs.search import SORT_COLUMNS, UNKNOWN, RunFilter, filter_choices, find_runs
+from guardrails.runs.store import delete_all_runs, delete_run
+from guardrails.verdicts import KINDS, VERDICTS
 
 LOGS_PER_PAGE_MAX = 200
 bp = Blueprint("api_logs", __name__)
 
 
 def _requested_logs():
-    """Query for the logs of the days named in the request."""
-    return logs_between_dates(date_arg("start_date"), date_arg("end_date"))
+    """Query for the runs that the request asks for. The list and the exports read the
+    same arguments, so an export holds what the page shows."""
+    sort = request.args.get("sort", "").strip() or "-time"
+    column = sort.lstrip("-") if sort.count("-") <= 1 else ""
+    if column not in SORT_COLUMNS:
+        raise ApiError("sort must be one of: %s. A - in front turns the order around"
+                       % ", ".join(SORT_COLUMNS))
+    return find_runs(RunFilter(
+        start=date_arg("start_date"),
+        end=date_arg("end_date"),
+        text=text_arg("q"),
+        kinds=choice_list_arg("kind", KINDS),
+        verdicts=choice_list_arg("verdict", (*VERDICTS, UNKNOWN)),
+        provider=text_arg("provider"),
+        model=text_arg("model"),
+        attack_vector=text_arg("attack_vector"),
+        sort=column,
+        descending=sort.startswith("-"),
+    ))
 
 
 @bp.route("/api/logs", methods=["GET"])
 @log_query_errors
 def get_logs():
     """
-    Get paginated logs.
+    Get paginated logs. The exports take the same filters.
     ---
     tags:
       - Logs
@@ -35,7 +62,37 @@ def get_logs():
         in: query
         type: string
         format: date
-        description: End date (YYYY-MM-DD)
+        description: End date (YYYY-MM-DD), included
+      - name: q
+        in: query
+        type: string
+        description: Text in the prompt, the error or the model name, or the id of a run
+      - name: verdict
+        in: query
+        type: string
+        description: >
+          One or more verdicts, separated by commas. unknown finds runs without one
+      - name: kind
+        in: query
+        type: string
+        description: playground, benchmark or gateway, or several of them
+      - name: provider
+        in: query
+        type: string
+      - name: model
+        in: query
+        type: string
+      - name: attack_vector
+        in: query
+        type: string
+        description: Name of a detector that fired, as in attack_vectors
+      - name: sort
+        in: query
+        type: string
+        default: -time
+        description: >
+          time, duration, verdict, kind, provider, model or prompt. A - in front puts the
+          highest value first
       - name: page
         in: query
         type: integer
@@ -72,7 +129,23 @@ def get_logs():
     )
 
 
+@bp.route("/api/logs/filters", methods=["GET"])
+@log_query_errors
+def get_log_filters():
+    """
+    Get the values that occur in the logs, for filter menus.
+    ---
+    tags:
+      - Logs
+    responses:
+      200:
+        description: kinds, verdicts, providers, models and attack_vectors
+    """
+    return jsonify(filter_choices())
+
+
 @bp.route("/api/logs/<log_id>", methods=["DELETE"])
+@log_delete_errors
 def delete_log(log_id):
     """
     Delete a specific log entry.
@@ -96,6 +169,7 @@ def delete_log(log_id):
 
 
 @bp.route("/api/logs", methods=["DELETE"])
+@log_delete_errors
 def clear_logs():
     """
     Clear all logs.
@@ -114,7 +188,7 @@ def clear_logs():
 @log_query_errors
 def export_logs_json():
     """
-    Export logs as JSON.
+    Export logs as JSON. Takes the filters and the order of /api/logs.
     ---
     tags:
       - Logs
@@ -144,7 +218,7 @@ def export_logs_json():
 @log_query_errors
 def export_logs_csv():
     """
-    Export logs as CSV.
+    Export logs as CSV. Takes the filters and the order of /api/logs.
     ---
     tags:
       - Logs

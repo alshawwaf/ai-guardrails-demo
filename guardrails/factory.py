@@ -25,7 +25,6 @@ from guardrails.config import (
     logs_dir,
 )
 from guardrails.database import (
-    add_missing_log_columns,
     enable_sqlite_secure_delete,
     ensure_sqlite_parent_dir,
     restrict_sqlite_file_mode,
@@ -33,7 +32,8 @@ from guardrails.database import (
 from guardrails.extensions import bind_app, db, init_swagger, limiter, login_manager
 from guardrails.logging_setup import configure_logging
 from guardrails.runs.legacy_import import migrate_logs_from_file
-from guardrails.runs.store import load_recent_logs_from_db, record_gateway_log
+from guardrails.runs.store import record_gateway_log
+from guardrails.runs.upgrade import upgrade_log_rows, upgrade_logs_table
 from guardrails.security.gate import enforce_same_origin_and_login
 from guardrails.security.headers import add_security_headers, chartjs_src
 from guardrails.security.keys import prepare_settings_key, session_key
@@ -131,8 +131,8 @@ def _add_routes(app):
 def _prepare_database():
     enable_sqlite_secure_delete()
     db.create_all()
-    add_missing_log_columns()
+    upgrade_logs_table()
     restrict_sqlite_file_mode()
     migrate_plaintext_secrets()
     migrate_logs_from_file()
-    load_recent_logs_from_db()
+    upgrade_log_rows()

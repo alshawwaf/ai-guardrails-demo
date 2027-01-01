@@ -84,7 +84,7 @@ def _result_of(name, future, started):
     }
 
 
-def _detections_of(result):
+def detections_of(result):
     """What one vendor detected. Passed checks and error texts are not detections.
 
     Scanners list them in "detections"; a caller of /api/benchmark/log that
@@ -98,7 +98,7 @@ def _detections_of(result):
 
 def benchmark_log_entry(prompt, results, request_body):
     """Log entry for one benchmark run ("results" in the result marks it as one)."""
-    vectors = list(dict.fromkeys(name for r in results for name in _detections_of(r)))
+    vectors = list(dict.fromkeys(name for r in results for name in detections_of(r)))
     error = None
     if all(r.get("error") for r in results):
         error = "No vendor finished its scan: " + "; ".join(

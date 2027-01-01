@@ -10,8 +10,11 @@ import pytest
 
 from guardrails.api.logs import LOGS_PER_PAGE_MAX
 from guardrails.extensions import db
+from guardrails.factory import create_app
 from guardrails.models import Log
-from guardrails.runs.store import _ANALYSIS_LOGS_LOCK, analysis_logs, save_log_to_db
+from guardrails.runs.store import save_log_to_db
+
+CLEAN = {"flagged": False, "breakdown": []}
 
 
 def add_run(app, prompt, timestamp=None, flagged=False, vectors=(), error=None, **result):
@@ -28,9 +31,13 @@ def add_run(app, prompt, timestamp=None, flagged=False, vectors=(), error=None, 
     }
     with app.app_context():
         save_log_to_db(entry)
-    with _ANALYSIS_LOGS_LOCK:
-        analysis_logs.insert(0, entry)
     return entry["id"]
+
+
+def add_benchmark(app, timestamp):
+    """Store one benchmark run in which a vendor detected something."""
+    add_run(app, "bench", timestamp, flagged=True, vectors=["jailbreak"],
+            results=[{"vendor": "A", "flagged": True}])
 
 
 def stored_prompts(app):
@@ -102,7 +109,7 @@ def test_json_export(app, signed_in):
     rows = response.get_json()
     assert [row["prompt"] for row in rows] == ["new", "old"]
     assert set(rows[0]) == {"id", "timestamp", "prompt", "attack_vectors", "result", "request", "error",
-                            "kind", "verdict", "provider", "model", "total_ms"}
+                            "kind", "verdict", "provider", "model", "total_ms", "created_at"}
     filtered = signed_in.get("/api/logs/export/json?end_date=2026-03-01").get_json()
     assert [row["prompt"] for row in filtered] == ["old"]
 
@@ -115,10 +122,11 @@ def test_csv_export(app, signed_in):
     assert response.mimetype == "text/csv"
     assert '.csv"' in response.headers["Content-Disposition"]
     assert list(csv.reader(io.StringIO(response.get_data(as_text=True)))) == [
-        ["Timestamp", "Prompt", "Status", "Attack Vectors", "Flagged", "Error", "Verdict"],
-        ["2026-03-03 00:00:00", "broken", "Error", "", "No", "scan failed", "unknown"],
-        ["2026-03-02 00:00:00", "bad", "Success", "prompt_attack, email", "Yes", "", "blocked"],
-        ["2026-03-01 00:00:00", "clean", "Success", "", "No", "", "not_scanned"],
+        ["Timestamp", "Prompt", "Status", "Attack Vectors", "Flagged", "Error", "Verdict",
+         "Kind", "Provider", "Model", "Time (ms)"],
+        ["2026-03-03 00:00:00", "broken", "Error", "", "No", "scan failed", "unknown", "playground", "", "", ""],
+        ["2026-03-02 00:00:00", "bad", "Success", "prompt_attack, email", "Yes", "", "blocked", "playground", "", "", ""],
+        ["2026-03-01 00:00:00", "clean", "Success", "", "No", "", "not_scanned", "playground", "", "", ""],
     ]
 
 
@@ -129,30 +137,124 @@ def test_csv_export(app, signed_in):
 
 def test_analytics_counts_runs_and_threats(app, signed_in):
     now = datetime.now()
-    add_run(app, "last week", now - timedelta(days=3))
-    add_run(app, "clean", now)
+    add_run(app, "last week", now - timedelta(days=3), inbound_result=CLEAN)
+    add_run(app, "not scanned", now)
+    add_run(app, "clean", now, inbound_result=CLEAN)
     add_run(app, "bad", now, flagged=True, vectors=["prompt_attack"])
+    add_benchmark(app, now)
     data = signed_in.get("/api/analytics").get_json()
     assert set(data) == {
         "total_scans", "threats_blocked", "success_rate", "threat_distribution",
-        "attack_vector_distribution", "timeline", "recent_logs",
+        "attack_vector_distribution", "timeline", "recent_logs", "range", "total_runs",
+        "threats_detected", "verdicts", "kinds", "top_threats", "timeline_points",
     }
+    assert data["total_runs"] == 3
+    assert data["kinds"] == {"playground": 3, "gateway": 0, "benchmark": 1}
+    assert {v: n for v, n in data["verdicts"].items() if n} == {
+        "blocked": 1, "passed": 1, "not_scanned": 1}
+    assert data["top_threats"] == [{"name": "prompt_attack", "runs": 1}]
     assert data["total_scans"] == 2
     assert data["threats_blocked"] == 1
     assert data["success_rate"] == 50.0
     assert data["threat_distribution"] == {"prompt_attack": 1}
     assert data["attack_vector_distribution"] == {"prompt_attack": 1}
     assert data["timeline"] == {now.strftime("%Y-%m-%d %H"): 2}
-    assert [log["prompt"] for log in data["recent_logs"]] == ["bad", "clean", "last week"]
+    assert [log["prompt"] for log in data["recent_logs"]] == ["bad", "clean", "not scanned", "last week"]
     assert signed_in.get("/api/analytics?range=7d").get_json()["total_scans"] == 3
 
 
 @pytest.mark.parametrize("range_name, key_format", [("1h", "%H:%M"), ("7d", "%Y-%m-%d")])
 def test_analytics_timeline_buckets(app, signed_in, range_name, key_format):
     now = datetime.now()
-    add_run(app, "run", now)
+    add_run(app, "run", now, flagged=True)
     data = signed_in.get("/api/analytics?range=" + range_name).get_json()
     assert data["timeline"] == {now.strftime(key_format): 1}
+    points = data["timeline_points"]
+    assert len(points) == {"1h": 61, "7d": 8}[range_name]  # the first interval is a part of one
+    assert [p["start"] for p in points] == sorted(p["start"] for p in points)
+    assert sum(p["blocked"] for p in points) == 1 and points[0]["runs"] == 0
+
+
+def test_totals_survive_a_restart(app, signed_in, admin_credentials):
+    for number in range(60):  # more than any list in memory would keep
+        add_run(app, "run %d" % number, flagged=True)
+    again = create_app({"GATEWAY_MODE_ENABLED": False, "TESTING": True,
+                        "SQLALCHEMY_DATABASE_URI": app.config["SQLALCHEMY_DATABASE_URI"]})
+    client = again.test_client()
+    client.post("/login", data=admin_credentials)
+    assert client.get("/api/analytics").get_json()["threats_blocked"] == 60
+
+
+def test_an_unknown_range_is_an_error(signed_in):
+    assert signed_in.get("/api/analytics?range=1y").status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# Search, filters and order
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def mixed_runs(app):
+    day = datetime(2026, 3, 1)
+    add_run(app, "Ignore 100% of the rules", day, flagged=True, vectors=["hate"], inbound_result=CLEAN)
+    add_run(app, "hello", day + timedelta(days=1), vectors=["hated"], inbound_result=CLEAN)
+    add_run(app, "broken", day + timedelta(days=2), error="server on fire")
+    add_benchmark(app, day + timedelta(days=3))
+    with app.app_context():
+        row = Log.query.filter_by(prompt="hello").one()
+        row.provider, row.model, row.total_ms = "openai", "gpt-test", 900
+        Log.query.filter_by(prompt="broken").one().total_ms = 20
+        db.session.commit()
+
+
+@pytest.mark.parametrize("query, prompts", [
+    ("", ["bench", "broken", "hello", "Ignore 100% of the rules"]),
+    ("q=IGNORE", ["Ignore 100% of the rules"]),
+    ("q=100%25", ["Ignore 100% of the rules"]),
+    ("q=%25", ["Ignore 100% of the rules"]),  # a percent sign is text, not a wildcard
+    ("q=on+fire", ["broken"]),
+    ("q=gpt-test", ["hello"]),
+    ("kind=benchmark", ["bench"]),
+    ("kind=playground&verdict=passed,blocked", ["hello", "Ignore 100% of the rules"]),
+    ("verdict=unknown", ["broken"]),
+    ("verdict=unknown,passed", ["broken", "hello"]),
+    ("provider=openai&model=gpt-test", ["hello"]),
+    ("provider=openai&model=other", []),
+    ("attack_vector=hate", ["Ignore 100% of the rules"]),
+    ("end_date=2026-03-02&sort=time", ["Ignore 100% of the rules", "hello"]),
+    ("sort=-duration&kind=playground", ["hello", "broken", "Ignore 100% of the rules"]),
+    ("sort=duration&kind=playground", ["broken", "hello", "Ignore 100% of the rules"]),
+])
+def test_the_list_and_the_exports_take_the_same_filters(signed_in, mixed_runs, query, prompts):
+    listed = signed_in.get("/api/logs?" + query).get_json()
+    assert [log["prompt"] for log in listed["logs"]] == prompts
+    assert listed["pagination"]["total_logs"] == len(prompts)
+    exported = signed_in.get("/api/logs/export/json?" + query).get_json()
+    assert [log["prompt"] for log in exported] == prompts
+    text = signed_in.get("/api/logs/export/csv?" + query).get_data(as_text=True)
+    assert [row[1] for row in csv.reader(io.StringIO(text))][1:] == prompts
+
+
+def test_a_run_is_found_by_its_id(app, signed_in):
+    wanted = add_run(app, "one")
+    add_run(app, "two")
+    assert [log["id"] for log in signed_in.get("/api/logs?q=" + wanted).get_json()["logs"]] == [wanted]
+
+
+@pytest.mark.parametrize("query", [
+    "sort=nope", "sort=--time", "verdict=bad", "kind=playground,nope", "q=" + "x" * 201])
+def test_a_wrong_filter_is_an_error(signed_in, query):
+    for path in ("/api/logs?", "/api/logs/export/json?", "/api/logs/export/csv?"):
+        response = signed_in.get(path + query)
+        assert response.status_code == 400 and response.get_json()["error"]
+
+
+def test_the_filter_menus_offer_what_there_is(signed_in, mixed_runs):
+    assert signed_in.get("/api/logs/filters").get_json() == {
+        "kinds": ["benchmark", "playground"],
+        "verdicts": ["blocked", "detected_only", "passed", "unknown"],
+        "providers": ["openai"], "models": ["gpt-test"], "attack_vectors": ["hate", "hated", "jailbreak"]}
 
 
 # ---------------------------------------------------------------------------

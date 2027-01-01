@@ -1,5 +1,6 @@
 """Runs of older versions: the table gets the new columns, the rows get a verdict."""
 
+import json
 import sqlite3
 
 import pytest
@@ -54,6 +55,12 @@ def test_an_old_database_gets_the_new_columns_and_keeps_its_rows(tmp_path, admin
                     "result_json JSON, request_json JSON, error TEXT)")
         old.execute("INSERT INTO logs VALUES (1, 'old-run', '2026-01-31 12:00:00.000000', 'old', "
                     "'[]', '{\"flagged\": true}', NULL, NULL)")
+        old.execute("INSERT INTO logs VALUES (2, 'old-bench', '2026-01-30 12:00:00.000000', 'bench', "
+                    "'[\"Passed: clean\", \"Hate\"]', ?, NULL, NULL)", (json.dumps(
+                        {"results": [{"vendor": "A", "flagged": True,
+                                      "details": ["Passed: clean", "⚠️ Hate: 4"]}]}),))
+        old.execute("INSERT INTO logs VALUES (3, 'odd-bench', '2026-01-29 12:00:00.000000', 'odd', "
+                    "'[\"x\"]', '{\"results\": 7}', NULL, NULL)")
     old.close()
     config = {"GATEWAY_MODE_ENABLED": False, "TESTING": True,
               "SQLALCHEMY_DATABASE_URI": "sqlite:///" + path.as_posix()}
@@ -61,14 +68,19 @@ def test_an_old_database_gets_the_new_columns_and_keeps_its_rows(tmp_path, admin
         app = create_app(config)
         client = app.test_client()
         client.post("/login", data=admin_credentials)
-        log, = client.get("/api/logs").get_json()["logs"]
+        log, bench, odd = client.get("/api/logs").get_json()["logs"]
         assert (log["id"], log["verdict"], log["kind"]) == ("old-run", "blocked", "playground")
+        assert (bench["kind"], bench["verdict"], bench["attack_vectors"]) == (
+            "benchmark", "detected_only", ["Hate"])
+        assert (odd["kind"], odd["attack_vectors"]) == ("benchmark", ["x"])
         assert client.get("/api/runs/old-run").get_json()["trace"] is None
         with app.app_context():
             from guardrails.extensions import db
 
             names = {c["name"] for c in db.inspect(db.engine).get_columns("logs")}
             assert set(ADDED_LOG_COLUMNS) < names
+            indexes = {i["name"] for i in db.inspect(db.engine).get_indexes("logs")}
+            assert {"ix_logs_timestamp", "ix_logs_kind_timestamp"} <= indexes
             db.session.remove()
             db.engine.dispose()
 

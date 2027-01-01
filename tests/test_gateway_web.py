@@ -537,9 +537,8 @@ def test_full_flow_against_fake_servers(logged_in_client, clean_store, engine_fa
     out = resp.get_json()
     assert resp.status_code == 200, out
     assert out["result"]["verdict"] == "BLOCKED" and out["result"]["matched"] is True
-    with app_module._ANALYSIS_LOGS_LOCK:
-        latest = app_module.analysis_logs[0]
-    assert latest["source"] == "gateway" and latest["result"]["flagged"] is True
+    latest = c.get("/api/logs?per_page=1").get_json()["logs"][0]
+    assert latest["kind"] == "gateway" and latest["result"]["flagged"] is True
     assert latest["request"]["mode"] == "gateway"
 
     # a guided scene runs as a job

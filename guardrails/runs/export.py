@@ -25,7 +25,8 @@ def logs_as_csv(logs):
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(
-        ["Timestamp", "Prompt", "Status", "Attack Vectors", "Flagged", "Error", "Verdict"]
+        ["Timestamp", "Prompt", "Status", "Attack Vectors", "Flagged", "Error", "Verdict",
+         "Kind", "Provider", "Model", "Time (ms)"]
     )
     cell = csv_safe_cell
     for log in logs:
@@ -45,7 +46,11 @@ def logs_as_csv(logs):
                 cell(attack_vectors),
                 cell(flagged),
                 cell(error),
-                cell(log.run_verdict() or "unknown"),
+                cell(log.verdict or "unknown"),
+                cell(log.kind),
+                cell(log.provider),
+                cell(log.model),
+                cell(log.total_ms),
             ]
         )
     return buffer.getvalue()

@@ -202,16 +202,18 @@ def test_benchmark_history_and_stats(signed_in):
     history = signed_in.get("/api/benchmark/history").get_json()
     assert {run["prompt"] for run in history} == {"clean", "bad"}
     assert set(history[0]) == {"id", "timestamp", "prompt", "attack_vectors", "result", "request", "error",
-                               "kind", "verdict", "provider", "model", "total_ms"}
+                               "kind", "verdict", "provider", "model", "total_ms", "created_at"}
     assert signed_in.get("/api/benchmark/stats").get_json() == {
-        "total_scans": 2, "threats_found": 1, "avg_response_time": "1.50s"}
+        "total_scans": 2, "threats_found": 1, "avg_response_time": "1.50s", "vendors": [
+            {"vendor": "A", "runs": 2, "detected": 1, "failed": 0, "median_ms": 2000},
+            {"vendor": "B", "runs": 1, "detected": 0, "failed": 0, "median_ms": None}]}
 
 
 def test_benchmark_stats_ignore_playground_runs(app, signed_in):
     add_playground_runs(app, 2)
     assert signed_in.get("/api/benchmark/history").get_json() == []
     assert signed_in.get("/api/benchmark/stats").get_json() == {
-        "total_scans": 0, "threats_found": 0, "avg_response_time": "0.00s"}
+        "total_scans": 0, "threats_found": 0, "avg_response_time": "0.00s", "vendors": []}
 
 
 def test_clear_benchmark_removes_benchmark_runs(signed_in):
@@ -383,16 +385,16 @@ def test_clear_keeps_playground_and_gateway_runs(app, signed_in):
                                    "result": {"results": ["probe"]}})
     log_benchmark(signed_in, "bench 1", {"vendor": "A", "flagged": True})
     log_benchmark(signed_in, "bench 2", {"vendor": "A", "flagged": False})
-    assert signed_in.get("/api/analytics").get_json()["threats_blocked"] == 1
+    # A benchmark compares vendors: what they find was never blocked here.
+    assert signed_in.get("/api/analytics").get_json()["threats_blocked"] == 0
 
     response = signed_in.post("/api/benchmark/clear", json={})
     assert response.get_json() == {"status": "success", "deleted": 2}
     prompts = [log["prompt"] for log in signed_in.get("/api/logs").get_json()["logs"]]
     assert sorted(prompts) == ["playground", "playground", "through the gateway"]
-    # The dashboard forgets the benchmark runs at once, not after a restart.
     analytics = signed_in.get("/api/analytics").get_json()
-    assert analytics["threats_blocked"] == 0
-    assert [log["prompt"] for log in analytics["recent_logs"]] == ["through the gateway"]
+    assert analytics["kinds"] == {"playground": 2, "gateway": 1, "benchmark": 0}
+    assert len(analytics["recent_logs"]) == 3
 
 
 def test_history_survives_newer_playground_runs(app, signed_in):

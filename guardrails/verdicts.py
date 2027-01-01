@@ -6,6 +6,7 @@ model_error. It is None for an old or gateway run that none of these describes.
 
 VERDICTS = (
     "blocked", "masked", "detected_only", "passed", "not_scanned", "scan_error", "model_error")
+KINDS = ("playground", "benchmark", "gateway")
 # Stage states that mean "the scan ran and gave an answer".
 _SCANNED = frozenset({"pass", "detect", "mask", "block"})
 

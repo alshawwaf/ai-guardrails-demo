@@ -878,7 +878,6 @@ def test_record_gateway_log_shows_in_logs_and_dashboard(app_module, logged_in_cl
     assert entry["result"]["flagged"] is True
     assert entry["attack_vectors"] == ["prompt_attack"]
     assert "results" not in entry["result"]
-    assert app_module.analysis_logs[0]["id"] == entry["id"]
     with app_module.app.app_context():
         row = app_module.Log.query.filter_by(uuid=entry["id"]).one()
         assert row.prompt == prompt

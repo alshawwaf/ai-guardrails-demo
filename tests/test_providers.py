@@ -293,7 +293,7 @@ def test_guarded_run_is_stored_with_both_scans(app, signed_in, save_settings,
         ["user"], ["user", "assistant"]]
     log, = signed_in.get("/api/logs").get_json()["logs"]
     assert set(log) == {"id", "timestamp", "prompt", "attack_vectors", "result", "request", "error",
-                        "kind", "verdict", "provider", "model", "total_ms"}
+                        "kind", "verdict", "provider", "model", "total_ms", "created_at"}
     assert {"flagged", "inbound_result", "outbound_result", "openai_response",
             "attack_vectors"} <= set(log["result"])
     assert log["result"]["openai_response"] == "fine"

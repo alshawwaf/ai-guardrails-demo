@@ -99,16 +99,38 @@ def date_arg(name):
         raise ApiError("%s must be a date like 2026-01-31" % name) from None
 
 
-def log_query_errors(view):
-    """500 for a database error, never an empty list."""
+def choice_list_arg(name, options):
+    """The values of a comma-separated argument, each one of ``options``."""
+    values = tuple(v.strip() for v in request.args.get(name, "").split(",") if v.strip())
+    if any(value not in options for value in values):
+        raise ApiError("%s must be one or more of: %s" % (name, ", ".join(options)))
+    return values
 
-    @wraps(view)
-    def wrapper(*args, **kwargs):
-        try:
-            return view(*args, **kwargs)
-        except SQLAlchemyError as exc:
-            db.session.rollback()
-            logging.error("Could not read the logs: %s", clean_log_text(exc))
-            return jsonify({"error": "The logs could not be read from the database"}), 500
 
-    return wrapper
+def text_arg(name, max_length=200):
+    value = request.args.get(name, "").strip()
+    if len(value) > max_length:
+        raise ApiError("%s must be at most %d characters" % (name, max_length))
+    return value
+
+
+def database_errors(message):
+    """Answer a database error with a 500 and this message, never with an empty list."""
+
+    def decorator(view):
+        @wraps(view)
+        def wrapper(*args, **kwargs):
+            try:
+                return view(*args, **kwargs)
+            except SQLAlchemyError as exc:
+                db.session.rollback()
+                logging.error("%s: %s", message, clean_log_text(exc))
+                return jsonify({"error": message}), 500
+
+        return wrapper
+
+    return decorator
+
+
+log_query_errors = database_errors("The logs could not be read from the database")
+log_delete_errors = database_errors("Nothing was deleted, because of a database error")

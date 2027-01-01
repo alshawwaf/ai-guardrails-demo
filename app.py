@@ -12,8 +12,6 @@ from guardrails.factory import create_app
 # Names that tests read from here. Patch a name in the module that uses it instead.
 from guardrails.models import Log, Settings  # noqa: F401
 from guardrails.runs.store import (  # noqa: F401
-    _ANALYSIS_LOGS_LOCK,
-    analysis_logs,
     record_gateway_log,
     save_log_to_db,
 )

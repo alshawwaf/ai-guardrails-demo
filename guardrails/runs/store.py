@@ -2,11 +2,8 @@
 
 import json
 import logging
-import threading
 import uuid
-from datetime import datetime, timedelta
-
-from sqlalchemy.exc import SQLAlchemyError
+from datetime import datetime
 
 from guardrails.extensions import db, needs_app_context
 from guardrails.models import Log
@@ -15,7 +12,7 @@ from guardrails.verdicts import VERDICTS, kind_of_saved, verdict_of_saved
 
 
 def save_log_to_db(entry):
-    """Write one run. Returns it as the pages see it.
+    """Write one run.
 
     The verdict comes with the entry, or is worked out from the stored result.
     """
@@ -36,15 +33,10 @@ def save_log_to_db(entry):
         request_json=request,
         error=entry.get("error"),
     )
-    row = log.to_dict()
     db.session.add(log)
     db.session.commit()
-    return row
 
 
-# Runs shown on the dashboard, newest first. Changed in place, under the lock.
-analysis_logs = []
-_ANALYSIS_LOGS_LOCK = threading.Lock()
 GATEWAY_PROMPT_MAX = 20000
 
 
@@ -52,16 +44,11 @@ GATEWAY_PROMPT_MAX = 20000
 def store_run(entry):
     """Save one run so Logs and the Dashboard show it. Returns False when it was not saved."""
     try:
-        row = save_log_to_db(entry)
+        save_log_to_db(entry)
     except Exception as exc:
         db.session.rollback()
         logging.error("Could not save a run: %s", clean_log_text(exc, 200))
         return False
-    with _ANALYSIS_LOGS_LOCK:
-        # Without the trace: nobody reads it from here, and it can be large.
-        analysis_logs.insert(0, {**entry, "trace": None, **row})
-        if len(analysis_logs) > 100:
-            analysis_logs.pop()
     return True
 
 
@@ -159,44 +146,15 @@ def record_gateway_log(entry):
     )
     error = normalized.get("error")
     normalized["error"] = clean_log_text(error, 1000) if error else None
-    # JSON columns and /api/analytics need plain JSON (no datetimes/objects).
+    # JSON columns need plain JSON (no datetimes/objects).
     normalized = json.loads(json.dumps(normalized, default=str))
 
     store_run(normalized)
     return normalized
 
 
-def load_recent_logs_from_db():
-    """Load all runs from the database into memory for the dashboard."""
-    try:
-        runs = [log.to_dict() for log in Log.query.order_by(Log.timestamp.desc()).all()]
-    except SQLAlchemyError as e:
-        logging.error("Could not load the runs from the database: %s", clean_log_text(e))
-        return
-    with _ANALYSIS_LOGS_LOCK:
-        analysis_logs[:] = runs
-    logging.info("Loaded %d runs from the database", len(runs))
-
-
-def recent_runs():
-    """A copy of the runs held in memory, newest first."""
-    with _ANALYSIS_LOGS_LOCK:
-        return list(analysis_logs)
-
-
-def logs_between_dates(start, end):
-    """Logs from the day start to the day end (both optional, both included), newest first."""
-    query = Log.query
-    if start:
-        query = query.filter(Log.timestamp >= start)
-    if end:
-        query = query.filter(Log.timestamp < end + timedelta(days=1))
-    return query.order_by(Log.timestamp.desc(), Log.id.desc())
-
-
 def benchmark_runs():
-    """Query for benchmark runs only: their result_json has a "results" list."""
-    return Log.query.filter(Log.result_json["results"].as_string().isnot(None))
+    return Log.query.filter(Log.kind == "benchmark")
 
 
 def find_run(run_id):
@@ -207,22 +165,16 @@ def delete_run(log_id):
     """Returns False when there is no such run."""
     deleted = Log.query.filter_by(uuid=log_id).delete()
     db.session.commit()
-    with _ANALYSIS_LOGS_LOCK:
-        analysis_logs[:] = [log for log in analysis_logs if log["id"] != log_id]
     return deleted > 0
 
 
 def delete_all_runs():
     db.session.query(Log).delete()
     db.session.commit()
-    with _ANALYSIS_LOGS_LOCK:
-        analysis_logs.clear()
 
 
 def delete_benchmark_runs():
     """Delete the benchmark runs only. Returns how many."""
     deleted = benchmark_runs().delete(synchronize_session=False)
     db.session.commit()
-    with _ANALYSIS_LOGS_LOCK:
-        analysis_logs[:] = [log for log in analysis_logs if "results" not in (log["result"] or {})]
     return deleted
