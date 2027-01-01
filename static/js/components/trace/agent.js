@@ -5,7 +5,7 @@ import { announce, bringIntoView, el, prefersReducedMotion, uniqueId } from "../
 import { formatMs } from "../../core/format.js";
 import { verdictInfo } from "../../domain/verdicts.js";
 import { icon } from "../icons.js";
-import { callout, detectorTag, pill, verdictPanel } from "../status.js";
+import { detectorTag, pill, verdictPanel } from "../status.js";
 import { createDocument } from "./document.js";
 import { evidence } from "./evidence.js";
 import { openInspect } from "./inspect.js";

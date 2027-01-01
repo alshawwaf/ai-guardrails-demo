@@ -46,7 +46,6 @@ export function createAgent(root, { onStart, onFinished }) {
     stopView?.();
     stopView = null;
     place.replaceChildren(...content);
-    saved.replaceChildren();
   };
   const label = (text, isPrimary) => {
     start.lastChild.textContent = text;
@@ -57,6 +56,7 @@ export function createAgent(root, { onStart, onFinished }) {
     controller = null;
     setBusy(start, false);
     label("Start the agent", true);
+    saved.replaceChildren();
     if (!script) return;
     show(agentPlan(script), el("details", { class: "fold" }, el("summary", {}, "The agent and its tools"), el("div", { class: "fold__body" }, agentSetup(script.system_prompt, script.tools))));
   };
@@ -66,6 +66,7 @@ export function createAgent(root, { onStart, onFinished }) {
     const mine = new AbortController();
     controller = mine;
     onStart();
+    saved.replaceChildren(); // not in show(): without motion the last step is there before show() runs
     try {
       const { trace, saved: isSaved } = await runAgent(script.id, { protected: scans.value === "on", after_block: after.value }, mine.signal);
       if (mine.signal.aborted) return;

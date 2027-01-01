@@ -14,7 +14,7 @@ PAGES = {
     "apidocs": "/apidocs/",
 }
 # Built on the components. The others still use static/css/legacy.
-REBUILT = {"login": "/login", "playground": "/", "settings": "/settings", "apidocs": "/apidocs/", "error": "/no-such-page"}
+REBUILT = {"login": "/login", "playground": "/", "settings": "/settings", "apidocs": "/apidocs/", "error": "/no-such-page", "run": "/runs/no-such-run"}
 
 
 def fits(page):
@@ -47,7 +47,7 @@ def test_rebuilt_page_shows_its_heading(open_page, name):
     if name == "apidocs":
         page.click(".opblock-post .opblock-summary-control")
         page.wait_for_selector(".opblock-body")
-    if name == "error":
+    if name in ("error", "run"):  # test_run_page.py opens a real run
         page.watch.expected = ["404"]  # the browser logs the status itself
     assert page.locator("main h1:visible").count() == 1
 

@@ -28,5 +28,5 @@ export function startSteps(readiness) {
     step(2, "Add a model", providers.length ? "It writes the replies. You can add more providers in the settings."
       : "A key for OpenAI, Azure OpenAI, Gemini or Anthropic, or the address of an Ollama server. Run all works without a model.",
     { done: providers.length ? `Set up: ${providers.join(", ")}` : null, link: { href: "/settings#openai", text: providers.length ? "Change the model" : "Set up a model" } }),
-    step(3, "Test, then send", "Come back here and press Test at the top of the page. Then choose a scenario on the left and press Send."));
+    step(3, "Test, then send", "Come back here and press Test at the top of the page. Then choose a scenario and press Send."));
 }

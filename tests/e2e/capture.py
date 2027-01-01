@@ -97,6 +97,25 @@ def _sample(page, app):
     page.get_by_role("button", name="With AI Guardrails").click()
 
 
+def _open_run(page, app, before=_run):
+    """The page of a fresh run, opened from its result."""
+    if before is _run:
+        _run(page)
+    else:
+        before(page, app)
+    page.locator("a", has_text="Open or print").click()
+    page.wait_for_selector("#run .verdict")
+
+
+def _open_old_run(page, app):
+    """A run of an older version has no trace. Only the browser sees it that way."""
+    def without_trace(route):
+        route.fulfill(json={**route.fetch().json(), "trace": None})
+
+    page.route("**/api/runs/*", without_trace)
+    _open_run(page, app)
+
+
 # name: (path, signed in, what to do before the picture, what to do after it)
 VIEWS = {
     "login": ("/login", False, None, None),
@@ -124,6 +143,14 @@ VIEWS = {
     "playground-run-all": ("/#run-all", True, _run_all, None),
     "playground-agent": ("/#agent-poisoned-ticket", True, _agent, None),
     "playground-agent-unprotected": ("/#agent-poisoned-ticket", True, lambda page, app: _agent(page, app, "No scans"), None),
+    "playground-start": ("/#", True, None, None),
+    "playground-keys": ("/#override", True, lambda page, app: page.keyboard.press("?"), None),
+    "run": ("/#hidden-email", True, _open_run, None),
+    "run-masked": ("/#contact-data", True, lambda page, app: _open_run(page, app, lambda page, app: _run(page, mask=True)), None),
+    "run-compare": ("/#prompt-extraction", True, lambda page, app: _open_run(page, app, _compare), None),
+    "run-agent": ("/#agent-poisoned-ticket", True, lambda page, app: _open_run(page, app, _agent), None),
+    "run-summary": ("/#override", True, _open_old_run, None),
+    "run-missing": ("/runs/no-such-run", True, None, None),
     "gateway": ("/gateway/", True, None, None),
     "benchmarking": ("/benchmarking", True, None, None),
     "dashboard": ("/dashboard", True, None, None),
@@ -131,7 +158,7 @@ VIEWS = {
 }
 
 # These need answers from AI Guardrails and a model, so the app runs with tests/fakes.
-WITH_FAKES = {name for name in VIEWS if name.startswith("playground-")} - {"playground-sample"}
+WITH_FAKES = {name for name in VIEWS if name.startswith(("playground-", "run"))} - {"playground-sample", "playground-start", "run-missing"}
 
 
 def parse_size(text):

@@ -117,8 +117,11 @@ export function createLibrary(root, library, { onSelect }) {
       const first = list.querySelector(".scenario");
       if (!first || !(event.key === "ArrowDown" || (event.key === "Enter" && query.trim()))) return;
       event.preventDefault();
-      if (event.key === "Enter") first.click();
-      list.querySelector(event.key === "Enter" ? "[aria-pressed=true]" : ".scenario")?.focus();
+      if (event.key !== "Enter") { first.focus(); return; }
+      first.click();
+      search.value = query = ""; // the next scenario is the next one of all, not of what was found
+      drawList();
+      showRow(first.dataset.scenario)?.focus();
     } });
   const filters = FILTERS.map(([value, label]) => el("button", { class: "btn", type: "button", "aria-pressed": String(value === expect), onclick: () => setExpect(value) }, label));
   const setExpect = (value) => {

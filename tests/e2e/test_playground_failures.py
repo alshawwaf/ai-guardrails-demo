@@ -99,3 +99,16 @@ def test_the_new_views_without_a_key(open_page):
     page.click("[data-scenario=override]")
     page.get_by_role("button", name="Compare", exact=True).click()
     page.wait_for_selector("text=A comparison needs a key for AI Guardrails.")
+
+
+def test_a_first_visit_shows_where_to_start(open_page):
+    page = open_page("/")
+    page.wait_for_selector("text=Start here")
+    assert page.locator(".first-step h3").all_inner_texts() == ["Add a key for AI Guardrails", "Add a model", "Test, then send"]
+    assert page.locator("main a[href='/settings#guardrails']:visible").count() >= 1
+    assert page.locator("[data-sample]:visible").count() >= 5
+    start, composer = page.locator("text=Start here"), page.get_by_label("Prompt", exact=True)
+    assert start.bounding_box()["y"] < composer.bounding_box()["y"]
+    page.click("[data-scenario=override]")
+    page.wait_for_selector("text=Start here", state="detached")
+    assert composer.input_value() != ""

@@ -33,6 +33,9 @@
       @bottom-right { content: counter(page) " of " counter(pages); font: 8pt sans-serif; }
     }
 
+    /* The theme changes to the light one just before. No half-way colours on paper */
+    *, *::before, *::after { transition: none; }
+
     /* Presentation mode is for a projector, not for paper */
     :root, :root[data-present] { font-size: 14px; }
     body { min-height: 0; background: none; }
