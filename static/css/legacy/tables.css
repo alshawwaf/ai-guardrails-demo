@@ -31,6 +31,10 @@ tr:hover td {
   color: var(--text-primary);
 }
 
+.batch-log-result.status-danger {
+  color: var(--bad);
+}
+
 .status-safe {
   color: var(--success-color);
 }

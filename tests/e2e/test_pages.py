@@ -62,6 +62,29 @@ def test_a_page_that_cannot_load_says_so(open_page):
     page.wait_for_selector("text=This page did not start")
 
 
+# ---- playground result --------------------------------------------------------------
+
+
+def test_a_stopped_reply_is_shown_as_stopped(open_page):
+    """The header, the verdict and the last stage have to say the same."""
+    page = open_page("/")
+    answer = {
+        "prompt": "x",
+        "flagged": False,
+        "guardrails_result": None,
+        "guardrails_outbound_result": {"flagged": True, "attack_vectors": ["pii"]},
+        "openai_response": "made-up reply",
+    }
+    page.route("**/api/analyze", lambda route: route.fulfill(json=answer))
+    page.fill("#prompt", "x")
+    page.click("#analyze-btn")
+    page.wait_for_selector("#result-modal .verdict")
+    assert page.inner_text("#result-modal .verdict__word") == "Threat blocked outbound"
+    assert page.inner_text("#result-modal .status-text") == "Threat blocked outbound"
+    assert "not delivered" in page.inner_text("#result-modal .response-label").lower()
+    assert page.get_attribute("#result-modal [data-stage=deliver]", "data-state") == "off"
+
+
 # ---- header -------------------------------------------------------------------
 
 
@@ -115,7 +138,8 @@ def test_sign_in_and_out(open_page, app):
     page.keyboard.press("Enter")
     page.wait_for_selector("[role=alert]")
     assert page.input_value("#email") == app.email
-    page.keyboard.type(app.password)  # now the password has it
+    page.wait_for_function("document.activeElement.id === 'password'")  # the browser sets it after loading
+    page.keyboard.type(app.password)
     page.keyboard.press("Enter")
     page.wait_for_url("**/playground")
     page.get_by_role("link", name="Sign out").click()

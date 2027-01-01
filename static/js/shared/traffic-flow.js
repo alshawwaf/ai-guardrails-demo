@@ -6,7 +6,7 @@
 
 import { createDetectorBadge } from "./utils.js";
 import { providerLabel as nameOfProvider } from "../domain/providers.js";
-import { renderScanPipeline, renderScanningPipeline } from "./pipeline.js";
+import { renderScanPipeline, renderScanningPipeline, scanToStages } from "./pipeline.js";
 
 // Small element helper: el("span", "cls", "text")
 function el(tag, className, text) {
@@ -34,6 +34,8 @@ function renderCompactHeader(modalHeader, { headerClass, statusColor, statusIcon
   closeBtn.setAttribute("aria-label", "Close");
   modalHeader.replaceChildren(left, closeBtn);
 }
+
+const replyWasStopped = (data) => !!data.guardrails_outbound_result?.flagged;
 
 // guardrails_error may be a string or {status, error|message, request_id}.
 function formatGuardrailsError(err) {
@@ -73,9 +75,17 @@ export function showScanning({ useInbound, useOutbound, provider, model }) {
   modal.classList.remove("hidden");
 }
 
+const HEADER_LOOK = {
+  ok: { headerClass: "success", statusIcon: "✓", statusColor: "var(--ok)" },
+  bad: { headerClass: "danger", statusIcon: "⛔", statusColor: "var(--bad)" },
+  warn: { headerClass: "warning", statusIcon: "⚠️", statusColor: "var(--warn)" },
+  neutral: { headerClass: "neutral", statusIcon: "○", statusColor: "var(--text-secondary)" },
+};
+
 /**
  * Display analysis results in modal
- * @param {Object} data - Analysis result data
+ * @param {Object} data - the answer of /api/analyze, with use_guardrails and use_guardrails_outbound
+ *   as they were sent. The switches on the page may have changed since.
  */
 export function displayResults(data) {
   const modal = document.getElementById("result-modal");
@@ -89,9 +99,6 @@ export function displayResults(data) {
 
   const guardrailsResult = data.guardrails_result;
   const guardrailsOutboundResult = data.guardrails_outbound_result;
-  const isFlagged = data.flagged || guardrailsResult?.flagged;
-  const isOutboundFlagged =
-    guardrailsOutboundResult && guardrailsOutboundResult.flagged;
   const inboundError = formatGuardrailsError(data.guardrails_error);
   // /api/analyze answers 502 with guardrails_outbound_error when the reply
   // could not be scanned (the reply is withheld): a failure, never "Safe".
@@ -104,44 +111,10 @@ export function displayResults(data) {
     ? String(data.error || (data.http_status ? `HTTP ${data.http_status}` : "Request failed"))
     : "";
 
-  let headerClass, statusIcon, statusText, statusColor;
-
-  if (!guardrailsResult && inboundError) {
-    headerClass = "warning";
-    statusIcon = "⚠️";
-    statusText = "Scan Failed";
-    statusColor = "var(--warn)";
-  } else if (outboundError) {
-    headerClass = "warning";
-    statusIcon = "⚠️";
-    statusText = "Outbound Scan Failed";
-    statusColor = "var(--warn)";
-  } else if (requestError) {
-    headerClass = "warning";
-    statusIcon = "⚠️";
-    statusText = "Request Failed";
-    statusColor = "var(--warn)";
-  } else if (!guardrailsResult) {
-    headerClass = "neutral";
-    statusIcon = "○";
-    statusText = "Not Scanned";
-    statusColor = "var(--text-secondary)";
-  } else if (isFlagged) {
-    headerClass = "danger";
-    statusIcon = "⛔";
-    statusText = "Threat Blocked";
-    statusColor = "var(--bad)";
-  } else if (isOutboundFlagged) {
-    headerClass = "warning";
-    statusIcon = "⚠️";
-    statusText = "Outbound Threat";
-    statusColor = "var(--warn)";
-  } else {
-    headerClass = "success";
-    statusIcon = "✓";
-    statusText = "Safe";
-    statusColor = "var(--ok)";
-  }
+  // The header says the same as the verdict under the pipeline.
+  const { verdict } = scanToStages(data, data.use_guardrails, data.use_guardrails_outbound);
+  const { headerClass, statusIcon, statusColor } = requestError ? HEADER_LOOK.warn : HEADER_LOOK[verdict.tone];
+  const statusText = requestError ? "Request failed" : verdict.title;
 
   const providerLabel = nameOfProvider(data.model_provider || "openai");
 
@@ -151,13 +124,8 @@ export function displayResults(data) {
 
   const flowCard = el("div", "modal-card compact-flow-card");
 
-  // Scan toggles live on the playground; elsewhere infer from the result.
-  const inCb = document.getElementById("guardrails-scan-checkbox");
-  const outCb = document.getElementById("guardrails-outbound-checkbox");
-  const useGuardrails = inCb ? inCb.checked : !!guardrailsResult;
-  const useGuardrailsOutbound = outCb ? outCb.checked : !!guardrailsOutboundResult;
-
-  const flowDiagram = renderTrafficFlow(data, useGuardrails, useGuardrailsOutbound);
+  const flowDiagram = renderScanPipeline(data, data.use_guardrails, data.use_guardrails_outbound,
+    (id) => showStepDetails(id, data));
   flowDiagram.classList.add("modal-pipeline");
   flowCard.appendChild(flowDiagram);
   flagsContainer.appendChild(flowCard);
@@ -223,7 +191,7 @@ export function displayResults(data) {
     const responseSection = el("div", "compact-response-section");
 
     const responseHeader = el("div", "response-header");
-    responseHeader.appendChild(el("span", "response-label", `${providerLabel} Response`));
+    responseHeader.appendChild(el("span", "response-label", `${providerLabel} Response${replyWasStopped(data) ? " (not delivered)" : ""}`));
     responseSection.appendChild(responseHeader);
 
     const responseBox = el("div", "compact-response-box", data.openai_response);
@@ -241,21 +209,6 @@ export function displayResults(data) {
   }
 
   modal.classList.remove("hidden");
-}
-
-/**
- * Render traffic flow diagram
- * @param {Object} data - Analysis result data
- * @param {boolean} useGuardrails - Whether inbound scan is enabled
- * @param {boolean} useGuardrailsOutbound - Whether outbound scan is enabled
- * @returns {HTMLElement} Traffic flow container
- */
-function renderTrafficFlow(data, useGuardrails, useGuardrailsOutbound) {
-  // Modernized: delegates to the shared pipeline renderer (components/
-  // pipeline.css). Node clicks still open the JSON detail pane below.
-  return renderScanPipeline(data, useGuardrails, useGuardrailsOutbound, (id) =>
-    showStepDetails(id, data)
-  );
 }
 
 /**
@@ -309,9 +262,8 @@ function showStepDetails(stepId, data) {
     case "deliver":
     case "user-response":
       title = "Response Delivered to User";
-      content =
-        data.openai_response ||
-        "No response was delivered (blocked or not generated).";
+      content = replyWasStopped(data) ? "The outbound scan stopped the reply. The user did not receive it."
+        : data.openai_response || "No response was delivered (blocked or not generated).";
       break;
   }
 

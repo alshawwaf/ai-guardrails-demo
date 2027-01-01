@@ -39,7 +39,10 @@ export function initHeroPipeline(root) {
 }
 
 // ---- Live result flow (driven by real scan data) --------------------------
-export function scanToStages(data, useInbound, useOutbound) {
+export function scanToStages(data, inboundOn, outboundOn) {
+  // A result proves that the scan ran, whatever the caller says about the switches.
+  const useInbound = inboundOn || !!data.guardrails_result;
+  const useOutbound = outboundOn || !!data.guardrails_outbound_result;
   const inboundBlocked = data.guardrails_result && data.guardrails_result.flagged;
   const outboundBlocked = data.guardrails_outbound_result && data.guardrails_outbound_result.flagged;
   // A requested scan that produced no result but reported an error failed:

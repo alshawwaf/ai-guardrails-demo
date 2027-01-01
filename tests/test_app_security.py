@@ -1683,7 +1683,7 @@ def test_frontend_never_shows_a_failed_scan_as_safe():
     stages = _js_function(_js("shared/pipeline.js"), "export function scanToStages")
     assert "data.guardrails_outbound_error" in stages
     display = _js_function(_js("shared/traffic-flow.js"), "export function displayResults")
-    assert "data.guardrails_outbound_error" in display and '"Outbound Scan Failed"' in display
+    assert "data.guardrails_outbound_error" in display and "scanToStages(" in display
     assert "data.request_failed" in display
     assert "request_failed: !response.ok" in _js("pages/playground.js")
 

@@ -21,3 +21,9 @@ test("a blocked prompt never reaches the model or the user", () => {
   assert.equal(verdict.tone, "bad");
   assert.deepEqual(stages.map((stage) => stage.status), ["prompt", "block", "skip", "skip", "skip"]);
 });
+
+test("a flagged result counts even when the switches are off now", () => {
+  const { stages, verdict } = scanToStages({ ...reply, guardrails_result: clean, guardrails_outbound_result: { flagged: true } }, false, false);
+  assert.equal(verdict.tone, "bad");
+  assert.deepEqual(stages.map((stage) => stage.status), ["prompt", "pass", "run", "block", "skip"]);
+});

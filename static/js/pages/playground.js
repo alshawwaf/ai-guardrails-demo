@@ -5,7 +5,7 @@
 
 import { apiFetch, setLoading, showNotification } from '../shared/utils.js';
 import { displayResults, showScanning } from '../shared/traffic-flow.js';
-import { initHeroPipeline } from '../shared/pipeline.js';
+import { initHeroPipeline, scanToStages } from '../shared/pipeline.js';
 
 // Small element helper: el("span", "cls", "text")
 function el(tag, className, text) {
@@ -403,6 +403,8 @@ export function init() {
 
                 data.model_provider = modelProvider;
                 data.model_name = modelName;
+                data.use_guardrails = useGuardrails;
+                data.use_guardrails_outbound = useGuardrailsOutbound;
                 displayResults(data);
 
                 // The guard scan failed: say so instead of looking "safe".
@@ -627,12 +629,12 @@ export function init() {
                 if (logList) {
                     const logItem = el("div", "batch-log-item clickable");
 
-                    // A failed request or guard scan is an error, never "Safe".
-                    const isError = !response.ok || !!result.error || !!result.guardrails_error || !!result.guardrails_outbound_error;
-                    const isFlagged = result.flagged || (Array.isArray(result.attack_vectors) && result.attack_vectors.length > 0);
-                    const statusIcon = isFlagged || isError ? "⚠️" : "✅";
-                    const statusClass = isFlagged || isError ? "status-danger" : "status-safe";
-                    const statusLabel = isFlagged ? "Threat Detected" : isError ? "Scan Error" : "Safe";
+                    // The same verdict as in the result view. A failed request is never green.
+                    const { verdict } = scanToStages(result, useGuardrails, useGuardrailsOutbound);
+                    const tone = !response.ok && verdict.tone === "ok" ? "warn" : verdict.tone;
+                    const statusIcon = { ok: "✅", neutral: "○" }[tone] || "⚠️";
+                    const statusClass = { ok: "status-safe", bad: "status-danger" }[tone] || "";
+                    const statusLabel = tone === verdict.tone ? verdict.title : "Request failed";
 
                     const logContent = el("div", "batch-log-content");
                     logContent.append(
@@ -652,6 +654,8 @@ export function init() {
                         prompt: example.prompt,
                         model_provider: modelProvider,
                         model_name: modelName,
+                        use_guardrails: useGuardrails,
+                        use_guardrails_outbound: useGuardrailsOutbound,
                         request_failed: !response.ok,
                         http_status: response.status
                     };
