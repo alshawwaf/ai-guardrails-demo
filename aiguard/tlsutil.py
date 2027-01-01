@@ -20,8 +20,8 @@ import datetime as _dt
 import hashlib
 import http.client
 import ipaddress
+import os
 import re
-import socket
 import ssl
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -30,6 +30,7 @@ from .errors import TlsTrustError
 
 __all__ = [
     "make_context",
+    "system_ca_available",
     "VerifiedHTTPSConnection",
     "peer_summary",
     "fingerprint",
@@ -98,6 +99,18 @@ def make_context(ca_file: Optional[str] = None) -> ssl.SSLContext:
                 details={"ca_file": str(path)},
             ) from exc
     return ctx
+
+
+def system_ca_available() -> bool:
+    """Does this computer have a list of trusted CAs at all (a file, a directory or the
+    Windows store)? Without one, every certificate looks like it has an unknown issuer."""
+    if ssl.create_default_context().cert_store_stats().get("x509_ca"):
+        return True
+    capath = ssl.get_default_verify_paths().capath   # read by OpenSSL only when needed
+    try:
+        return bool(capath and os.listdir(capath))
+    except OSError:
+        return False
 
 
 # --------------------------------------------------------------------------- connection
@@ -375,7 +388,16 @@ def trust_error(e: BaseException, host: str, purpose: str, *, port: Optional[int
                                                  server_name)
     else:
         what, why, fix, state = _provider_text(category, host, port, target, ca_file)
-        if category == "untrusted":
+        # An unknown issuer means "probably inspected"; without a CA list it means nothing.
+        details["inspected"] = (True if category == "untrusted" and system_ca_available()
+                                else None)
+        if category == "untrusted" and details["inspected"] is None:
+            why = ("This computer has no list of trusted CAs, so Python cannot verify any "
+                   "certificate, and aiguard cannot tell whether the traffic is inspected.")
+            fix = ["Install the CA list for Python (Linux: the ca-certificates package; Python "
+                   "from python.org on macOS: run Install Certificates.command), then try "
+                   "again"] + fix
+        elif category == "untrusted":
             # A UI can offer this as a button (the fix text keeps the CLI command).
             details["action"] = {"id": "outbound-ca",
                                  "label": "Trust the outbound CA for the demo traffic",
@@ -486,9 +508,10 @@ def _provider_text(category: str, host: str, port: int, target: str,
     pass_ca = "Or pass --outbound-ca <outbound-ca.pem>"
     if category == "untrusted":
         what = "This computer does not trust the certificate presented for %s" % host
-        why = ("A gateway (HTTPS Inspection) or a proxy re-signed the certificate for %s "
-               "with a CA this computer does not trust. Inspection is happening; this "
-               "computer just does not trust the gateway's outbound CA yet." % host)
+        why = ("The certificate for %s was signed by a CA this computer does not know. Most "
+               "likely the gateway (HTTPS Inspection) or a proxy re-signed it and its outbound "
+               "CA is not trusted here yet. An incomplete CA list on this computer gives the "
+               "same message." % host)
         if ca_file:
             why += (" The CA file %s does not contain the CA that signed it: export the "
                     "outbound CA from the gateway again." % ca_file)

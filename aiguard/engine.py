@@ -1431,7 +1431,9 @@ class Session(object):
                            "(aiguard fix https-inspection), then install the Access Control "
                            "policy" % gw.name)
         elif err.get("code") == "tls.untrusted":
-            out.append("this computer does not trust the outbound CA")
+            out.append("this computer has no list of trusted CAs, so it cannot check any "
+                       "certificate" if result.inspected is None else
+                       "this computer does not trust the outbound CA")
         elif verdict == "ERROR":
             out.append("the prompt was not sent: %s" % (result.reason or err.get("what")
                                                          or "see the log"))

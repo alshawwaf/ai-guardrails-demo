@@ -1866,11 +1866,17 @@ class _Run(object):
         elif status == "untrusted":
             title = "This computer does not trust the certificate for %s" % host
             rows = [("Seen", self.wrap(res.get("verify_error") or "certificate verify failed", 18)),
-                    ("Means", ["The gateway re-signs the traffic, but this computer does not trust "
-                               "its outbound CA:", "every prompt would fail with a certificate error."]),
+                    ("Means", ["The gateway probably re-signs the traffic, and this computer does "
+                               "not trust its outbound CA:"
+                               if res.get("inspected") else
+                               "This computer has no list of trusted CAs, so it cannot check any "
+                               "certificate:",
+                               "every prompt would fail with a certificate error."]),
                     ("Fix", ["aiguard trust-ca   shows how to trust the outbound CA",
                              "or pass --outbound-ca <outbound-ca.pem>  (--ca-file is for the "
-                             "management server's certificate)"])]
+                             "management server's certificate)"]
+                     if res.get("inspected") else
+                     list((res.get("error") or {}).get("fix") or []))]
         else:
             err = res.get("error") or {}
             title = err.get("what") or "Cannot reach %s:%d" % (host, port)

@@ -30,7 +30,7 @@ from fakes import (  # noqa: E402
     make_test_pki,
 )
 
-from aiguard import probe  # noqa: E402
+from aiguard import probe, tlsutil  # noqa: E402
 from aiguard.errors import AiguardError  # noqa: E402
 from aiguard.runlog import RunLog  # noqa: E402
 
@@ -468,3 +468,33 @@ def test_network_error_after_handshake_has_a_five_field_error(pki, monkeypatch):
     for field in ("what", "why", "fix", "state", "server_said"):
         assert r.error[field]
     assert "not a block" in r.error["why"]
+
+
+def test_without_a_ca_list_untrusted_does_not_mean_inspected(pki, monkeypatch):
+    """A computer with no CA list fails every check; that is no sign of HTTPS Inspection."""
+    monkeypatch.setattr("aiguard.tlsutil.system_ca_available", lambda: False)
+    with FakeProviderServer(pki) as srv:
+        r = probe.send_prompt("openai", "hello", base_url=srv.base_url)
+        t = probe.tls_probe("127.0.0.1", srv.port)
+    assert r.verdict == "ERROR" and r.inspected is None and r.error["code"] == "tls.untrusted"
+    assert "no list of trusted CAs" in r.error["why"] and "ca-certificates" in r.error["fix"][0]
+    assert t["inspected"] is None and t["status"] == "untrusted"
+
+
+@pytest.mark.parametrize("loaded, files, want", [(1, None, True), (0, ["a.0"], True),
+                                                 (0, [], False), (0, None, False)])
+def test_system_ca_available(monkeypatch, tmp_path, loaded, files, want):
+    class Context:
+        def cert_store_stats(self):
+            return {"x509_ca": loaded}
+
+    class Paths:
+        capath = str(tmp_path / "certs") if files is not None else None
+
+    if files is not None:
+        (tmp_path / "certs").mkdir()
+        for name in files:
+            (tmp_path / "certs" / name).write_text("x", encoding="utf-8")
+    monkeypatch.setattr("ssl.create_default_context", lambda: Context())
+    monkeypatch.setattr("ssl.get_default_verify_paths", lambda: Paths())
+    assert tlsutil.system_ca_available() is want

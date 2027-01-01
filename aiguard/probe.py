@@ -625,8 +625,7 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
         except ssl.SSLCertVerificationError as exc:
             err = tlsutil.trust_error(exc, host, "provider", port=port, ca_file=ca_file)
             _log_exception(log, err)
-            category = err.details.get("category")
-            result.inspected = True if category == "untrusted" else None
+            result.inspected = err.details.get("inspected")
             result.verdict, result.reason = "ERROR", err.what
             result.evidence = "TLS verification failed: %s" % (err.server_said or "")
             result.error = err.to_dict()
@@ -775,8 +774,9 @@ def tls_probe(host: str, port: int = 443, *, ca_file: Optional[str] = None,
     tls_version, category, connect_error, error (five-field dict), ms``.
 
     ``status``: ``inspected`` (issuer not a public CA), ``not_inspected`` (public CA),
-    ``untrusted`` (verification failed: self-signed / unknown issuer -> inspected by a
-    CA this computer does not trust), ``tls_error`` (other verification or handshake
+    ``untrusted`` (verification failed: self-signed / unknown issuer -> probably inspected
+    by a CA this computer does not trust; ``inspected`` is None when this computer has no
+    CA list to compare with), ``tls_error`` (other verification or handshake
     failure) or ``connect_error``. A bad ``ca_file`` raises TlsTrustError.
     """
     if not (host or "").strip():
@@ -805,7 +805,7 @@ def tls_probe(host: str, port: int = 443, *, ca_file: Optional[str] = None,
         category = err.details.get("category")
         out["verify_error"] = err.server_said
         out["category"] = category
-        out["inspected"] = True if category == "untrusted" else None
+        out["inspected"] = err.details.get("inspected")
         out["status"] = "untrusted" if category == "untrusted" else "tls_error"
         out["error"] = err.to_dict()
     except (OSError, ssl.SSLError, ValueError) as exc:
