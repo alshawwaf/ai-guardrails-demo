@@ -24,6 +24,8 @@ import importlib.util
 import os
 import secrets
 import shutil
+import socket
+import struct
 import sys
 import tempfile
 import types
@@ -224,6 +226,23 @@ os.environ.update(
 # ---------------------------------------------------------------------------
 # 3. Fixtures
 # ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _release_local_ports(monkeypatch):
+    """Close client connections to 127.0.0.1 with a reset. The kit opens one connection for each
+    Management API command, and a normal close keeps the local port busy for minutes: a few test
+    runs side by side used up all ports of a Windows computer."""
+    connect = socket.create_connection
+    linger = struct.pack("HH", 1, 0) if os.name == "nt" else struct.pack("ii", 1, 0)
+
+    def create_connection(address, *args, **kwargs):
+        sock = connect(address, *args, **kwargs)
+        if address[0] in ("127.0.0.1", "localhost"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+        return sock
+
+    monkeypatch.setattr(socket, "create_connection", create_connection)
 
 
 @pytest.fixture

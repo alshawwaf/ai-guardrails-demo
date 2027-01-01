@@ -133,7 +133,8 @@ def _open_run(page, app, before=_run):
         _run(page)
     else:
         before(page, app)
-    page.locator("a", has_text="Open or print").click()
+    # The link opens a tab of its own. Here the run stays in the tab of the picture.
+    page.goto(page.locator("a", has_text="Open or print").evaluate("(link) => link.href"))
     page.wait_for_selector("#run .verdict")
 
 
