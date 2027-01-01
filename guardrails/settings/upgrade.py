@@ -34,6 +34,43 @@ def _legacy_setting(row):
     return False
 
 
+def _report_old_rows():
+    """Warn about rows in a format that is not accepted since the upgrade."""
+    try:
+        legacy = [row.key for row in Settings.query.all() if _legacy_setting(row)]
+    except Exception as e:
+        logging.error("Could not read saved settings: %s", clean_log_text(e, 200))
+        return
+    if legacy:
+        startup_warning(
+            "%d saved setting(s) are in an older or unauthenticated format and are "
+            "ignored (treated as not set): %s. This install already upgraded its "
+            "saved settings (instance/.settings_format), so such values are not "
+            "trusted. Re-enter them in Settings. To upgrade a restored pre-upgrade "
+            "database instead, delete instance/.settings_format and restart."
+            % (len(legacy), ", ".join(sorted(legacy)))
+        )
+
+
+def _upgrade_rows():
+    """Re-encrypt or sign every old row. Returns (changed, of which were plaintext)."""
+    changed = plaintext = 0
+    for row in Settings.query.all():
+        if not _legacy_setting(row):
+            continue
+        if row.key in INTEGRITY_SETTING_KEYS:
+            row.value = secure_settings.sign(row.key, row.value)
+        else:
+            try:
+                clear = secure_settings.decrypt(row.value)  # enc:v1 or plaintext
+            except secure_settings.SettingsCryptoError:
+                continue  # wrong key: left as is, get_setting treats it as unset
+            plaintext += not secure_settings.is_encrypted(row.value)
+            row.value = secure_settings.encrypt(clear, row.key)
+        changed += 1
+    return changed, plaintext
+
+
 def migrate_plaintext_secrets():
     """Upgrade Settings rows to the current at-rest formats once. Returns how many changed.
 
@@ -48,55 +85,21 @@ def migrate_plaintext_secrets():
     that were stored in plaintext should be rotated, and backups taken before
     this start still contain them.
     """
-    changed = 0
-    plaintext = 0
     if os.path.isfile(SETTINGS_FORMAT_PATH):
-        try:
-            legacy = [row.key for row in Settings.query.all() if _legacy_setting(row)]
-        except Exception as e:
-            logging.error("Could not read saved settings: %s", clean_log_text(e, 200))
-            legacy = []
+        _report_old_rows()
         refuse_old_formats()
-        if legacy:
-            startup_warning(
-                "%d saved setting(s) are in an older or unauthenticated format and are "
-                "ignored (treated as not set): %s. This install already upgraded its "
-                "saved settings (instance/.settings_format), so such values are not "
-                "trusted. Re-enter them in Settings. To upgrade a restored pre-upgrade "
-                "database instead, delete instance/.settings_format and restart."
-                % (len(legacy), ", ".join(sorted(legacy)))
-            )
         return 0
     try:
-        for row in Settings.query.all():
-            value = row.value
-            if not value:
-                continue
-            if secure_settings.is_secret_key(row.key):
-                if secure_settings.is_bound(value):
-                    continue
-                try:
-                    clear = secure_settings.decrypt(value)  # enc:v1 or plaintext
-                except secure_settings.SettingsCryptoError:
-                    continue  # wrong key: left as is, get_setting treats it as unset
-                if not secure_settings.is_encrypted(value):
-                    plaintext += 1
-                row.value = secure_settings.encrypt(clear, row.key)
-                changed += 1
-            elif row.key in INTEGRITY_SETTING_KEYS and not secure_settings.is_signed(value):
-                row.value = secure_settings.sign(row.key, value)
-                changed += 1
-        if changed:
-            db.session.commit()
-            logging.info("Upgraded %d saved setting(s) to the current at-rest format", changed)
-        refuse_old_formats()
+        changed, plaintext = _upgrade_rows()
+        db.session.commit()
     except Exception as e:
         db.session.rollback()
         logging.error(
             "Could not upgrade saved settings to the current format: %s",
             clean_log_text(e, 200),
         )
-        return changed
+        return 0
+    refuse_old_formats()
     try:
         secure_settings.read_or_create_secret_file(SETTINGS_FORMAT_PATH, lambda: SETTINGS_FORMAT)
     except (OSError, secure_settings.SettingsCryptoError) as e:
@@ -105,6 +108,7 @@ def migrate_plaintext_secrets():
             "will run again at the next start." % clean_log_text(e, 120)
         )
     if changed:
+        logging.info("Upgraded %d saved setting(s) to the current at-rest format", changed)
         scrub_sqlite_free_space()
     if plaintext:
         startup_warning(

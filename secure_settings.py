@@ -20,7 +20,7 @@ Key source, in order:
 
 Values without an ``enc:`` prefix are returned unchanged by ``decrypt`` so
 plaintext rows written by older versions keep working until the startup
-migration re-encrypts them (app.py then stops accepting them).
+migration re-encrypts them (the app then stops accepting them).
 
 Nothing in this module logs or prints key material or setting values.
 """
@@ -144,7 +144,7 @@ def mask(value: Optional[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Secret files (shared with app.py for instance/.flask_secret)
+# Secret files (shared with the app for instance/.flask_secret)
 # ---------------------------------------------------------------------------
 
 
@@ -276,7 +276,7 @@ def _load_cipher() -> AESGCM:
             key_path = instance_dir() / KEY_FILENAME
             text, created = read_or_create_secret_file(key_path, generate_key_text)
             key = decode_key(text)
-            # The caller (app.py) reports a generated key once at startup.
+            # The caller (create_app()) reports a generated key once at startup.
             source = "generated" if created else "file"
         _mac_key = _derive_mac_key(key)
         _cipher = AESGCM(key)
@@ -324,7 +324,7 @@ def encrypt(plaintext: str, name: Optional[str] = None) -> str:
     'enc:' is still a key).
 
     Without ``name`` this writes the older unbound 'enc:v1:' format and returns
-    already encrypted values unchanged; app.py always passes the name.
+    already encrypted values unchanged; the app always passes the name.
     """
     if plaintext is None:
         raise TypeError("encrypt() needs a string")

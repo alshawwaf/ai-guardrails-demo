@@ -71,6 +71,26 @@ def _normalize_log_timestamp(value):
     return dt.strftime(fmt)
 
 
+def _gateway_flagged(entry, result):
+    for part in (result, entry):
+        if "flagged" in part:
+            return bool(part["flagged"])
+    return str(entry.get("verdict") or result.get("verdict") or "").upper() == "BLOCKED"
+
+
+def _gateway_vectors(entry, result):
+    """Attack vectors as short texts, once each. A lone "category" counts as one."""
+    vectors = entry.get("attack_vectors")
+    if vectors is None:
+        vectors = result.get("attack_vectors")
+    if vectors is None:
+        vectors = [entry.get("category") or result.get("category") or ""]
+    if isinstance(vectors, str):
+        vectors = [vectors]
+    names = [str(vector).strip()[:100] for vector in vectors or []]
+    return list(dict.fromkeys(name for name in names if name))
+
+
 def record_gateway_log(entry):
     """Record a Gateway Mode run so Logs and Dashboard show it next to playground runs.
 
@@ -95,29 +115,8 @@ def record_gateway_log(entry):
     if "results" in result:
         result["probe_results"] = result.pop("results")
 
-    if "flagged" in result:
-        flagged = bool(result["flagged"])
-    elif "flagged" in e:
-        flagged = bool(e.get("flagged"))
-    else:
-        verdict = str(e.get("verdict") or result.get("verdict") or "").upper()
-        flagged = verdict == "BLOCKED"
-    result["flagged"] = flagged
-
-    vectors = e.get("attack_vectors")
-    if vectors is None:
-        vectors = result.get("attack_vectors")
-    if vectors is None:
-        category = e.get("category") or result.get("category")
-        vectors = [category] if category else []
-    if isinstance(vectors, str):
-        vectors = [vectors]
-    clean_vectors = []
-    for v in vectors or []:
-        v = str(v).strip()[:100]
-        if v and v not in clean_vectors:
-            clean_vectors.append(v)
-    result["attack_vectors"] = clean_vectors
+    result["flagged"] = _gateway_flagged(e, result)
+    result["attack_vectors"] = clean_vectors = _gateway_vectors(e, result)
     result["source"] = "gateway"
 
     request_part = e.get("request")
