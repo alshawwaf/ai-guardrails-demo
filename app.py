@@ -1,9 +1,7 @@
 """The AI Guardrails Playground web app. Its code is moving into the package guardrails/."""
 
 import concurrent.futures
-import csv
 import hmac
-import io
 import json
 import logging
 import os
@@ -21,7 +19,6 @@ import requests
 from flask import (
     Flask,
     flash,
-    has_app_context,
     jsonify,
     make_response,
     redirect,
@@ -88,6 +85,22 @@ from guardrails.guard_client import (
 from guardrails.logging_setup import configure_logging, startup_warning
 from guardrails.models import Log, Settings  # noqa: F401 - Settings is for the tests
 from guardrails.providers.base import keyed_endpoint
+from guardrails.runs.analytics import benchmark_numbers, dashboard_numbers
+from guardrails.runs.export import csv_safe_cell, logs_as_csv, logs_as_json  # noqa: F401
+from guardrails.runs.legacy_import import migrate_logs_from_file
+from guardrails.runs.store import (  # noqa: F401 - some names are only for the tests
+    _ANALYSIS_LOGS_LOCK,
+    analysis_logs,
+    benchmark_runs,
+    delete_all_runs,
+    delete_benchmark_runs,
+    delete_run,
+    load_recent_logs_from_db,
+    logs_between_dates,
+    record_gateway_log,
+    save_log_to_db,
+    store_run,
+)
 from guardrails.scanners.azure_content_safety import scan_with_azure
 from guardrails.scanners.lakera import scan_guardrails_wrapper
 from guardrails.security.proxy import apply_proxy_fix
@@ -541,216 +554,6 @@ app.config["SQLALCHEMY_DATABASE_URI"] = database_uri
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 ensure_sqlite_parent_dir(app.config["SQLALCHEMY_DATABASE_URI"])
 db.init_app(app)
-
-
-def save_log_to_db(entry):
-    log = Log(
-        uuid=entry["id"],
-        timestamp=datetime.strptime(entry["timestamp"], "%Y-%m-%d %H:%M:%S"),
-        prompt=entry["prompt"],
-        attack_vectors=entry.get("attack_vectors"),
-        result_json=entry.get("result"),
-        request_json=entry.get("request"),
-        error=entry.get("error"),
-    )
-    db.session.add(log)
-    db.session.commit()
-
-
-# Runs shown on the dashboard, newest first. Changed in place, under the lock.
-analysis_logs = []
-_ANALYSIS_LOGS_LOCK = threading.Lock()
-GATEWAY_PROMPT_MAX = 20000
-
-
-def store_run(entry):
-    """Save one run so Logs and the Dashboard show it. Returns False when it was not saved."""
-    try:
-        save_log_to_db(entry)
-    except Exception as exc:
-        db.session.rollback()
-        logging.error("Could not save a run: %s", clean_log_text(exc, 200))
-        return False
-    with _ANALYSIS_LOGS_LOCK:
-        analysis_logs.insert(0, entry)
-        if len(analysis_logs) > 100:
-            analysis_logs.pop()
-    return True
-
-
-def _normalize_log_timestamp(value):
-    """'%Y-%m-%d %H:%M:%S' local time from a datetime, ISO string or None (now)."""
-    fmt = "%Y-%m-%d %H:%M:%S"
-    if isinstance(value, datetime):
-        dt = value
-    elif isinstance(value, str) and value.strip():
-        text = value.strip()
-        try:
-            return datetime.strptime(text, fmt).strftime(fmt)
-        except ValueError:
-            pass
-        try:
-            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
-        except ValueError:
-            dt = datetime.now()
-    else:
-        dt = datetime.now()
-    if dt.tzinfo is not None:
-        dt = dt.astimezone().replace(tzinfo=None)
-    return dt.strftime(fmt)
-
-
-def record_gateway_log(entry):
-    """Record a Gateway Mode run so Logs and Dashboard show it next to playground runs.
-
-    Accepts the same dict shape analyze() builds ({id?, timestamp?, prompt,
-    result: {flagged, ...}, attack_vectors, request?, response?}). Tolerates a
-    top-level "flagged" or "verdict" ("BLOCKED" means flagged) and a "category"
-    when attack_vectors is missing. Adds source="gateway" (top level, and inside
-    result/request because the Log table has no source column). Safe to call
-    from background threads. Returns the normalized entry.
-    """
-    if not isinstance(entry, dict):
-        raise TypeError("record_gateway_log() needs a dict")
-    e = dict(entry)
-    prompt = e.get("prompt")
-    if prompt is None:
-        prompt = e.get("text", "")
-    prompt = str(prompt)[:GATEWAY_PROMPT_MAX]
-
-    result = e.get("result")
-    result = dict(result) if isinstance(result, dict) else {}
-    # A "results" key would make the Logs page treat the row as a benchmark run.
-    if "results" in result:
-        result["probe_results"] = result.pop("results")
-
-    if "flagged" in result:
-        flagged = bool(result["flagged"])
-    elif "flagged" in e:
-        flagged = bool(e.get("flagged"))
-    else:
-        verdict = str(e.get("verdict") or result.get("verdict") or "").upper()
-        flagged = verdict == "BLOCKED"
-    result["flagged"] = flagged
-
-    vectors = e.get("attack_vectors")
-    if vectors is None:
-        vectors = result.get("attack_vectors")
-    if vectors is None:
-        category = e.get("category") or result.get("category")
-        vectors = [category] if category else []
-    if isinstance(vectors, str):
-        vectors = [vectors]
-    clean_vectors = []
-    for v in vectors or []:
-        v = str(v).strip()[:100]
-        if v and v not in clean_vectors:
-            clean_vectors.append(v)
-    result["attack_vectors"] = clean_vectors
-    result["source"] = "gateway"
-
-    request_part = e.get("request")
-    request_part = dict(request_part) if isinstance(request_part, dict) else {}
-    request_part.setdefault("prompt", prompt)
-    request_part["source"] = "gateway"
-
-    normalized = dict(e)
-    normalized.update(
-        {
-            "id": str(e.get("id") or uuid.uuid4()),
-            "timestamp": _normalize_log_timestamp(e.get("timestamp")),
-            "prompt": prompt,
-            "result": result,
-            "attack_vectors": clean_vectors,
-            "request": request_part,
-            "source": "gateway",
-        }
-    )
-    error = normalized.get("error")
-    normalized["error"] = clean_log_text(error, 1000) if error else None
-    # JSON columns and /api/analytics need plain JSON (no datetimes/objects).
-    normalized = json.loads(json.dumps(normalized, default=str))
-
-    if has_app_context():
-        store_run(normalized)
-    else:
-        with app.app_context():
-            store_run(normalized)
-    return normalized
-
-
-# Written once the runs of a very old version have been read from application.log.
-LOG_IMPORT_MARKER_PATH = os.path.join(instance_dir, ".logs_imported")
-
-
-def _parse_legacy_log_line(line):
-    """Log row for one "time<TAB>prompt<TAB>status<TAB>details" line, else None."""
-    parts = line.strip().split("\t")
-    if len(parts) < 3:
-        return None
-    time_text, prompt, status = parts[:3]
-    details = parts[3] if len(parts) > 3 else ""
-    try:
-        timestamp = datetime.strptime(time_text, "%Y-%m-%d %H:%M:%S")
-    except ValueError:
-        try:
-            clock = datetime.strptime(time_text, "%H:%M:%S").time()
-        except ValueError:
-            return None
-        timestamp = datetime.combine(datetime.now().date(), clock)
-
-    result = None
-    if status == "Success":
-        try:
-            result = json.loads(details)
-        except ValueError:
-            pass
-    return Log(
-        uuid=str(uuid.uuid4()),
-        timestamp=timestamp,
-        prompt=prompt,
-        attack_vectors=attack_vector_names(result if isinstance(result, dict) else None),
-        result_json=result,
-        error=None if status == "Success" else details,
-    )
-
-
-def migrate_logs_from_file():
-    """Import runs that very old versions wrote to application.log. Runs once.
-
-    The file itself is only read: it is the application log, and the lines from
-    before a restart are the ones needed to find out why it restarted.
-    """
-    if os.path.exists(LOG_IMPORT_MARKER_PATH):
-        return
-    log_file = os.path.join(
-        os.getenv("LOGS_DIR", "logs"), os.getenv("LOG_FILENAME", "application.log")
-    )
-    try:
-        if os.path.exists(log_file):
-            with open(log_file, "r", encoding="utf-8", errors="replace") as f:
-                rows = [row for row in map(_parse_legacy_log_line, f) if row is not None]
-            db.session.add_all(rows)
-            db.session.commit()
-            if rows:
-                logging.info("Imported %d run(s) from an old application.log", len(rows))
-        with open(LOG_IMPORT_MARKER_PATH, "w", encoding="utf-8") as f:
-            f.write("done\n")
-    except Exception as exc:
-        db.session.rollback()
-        logging.error("Could not import old runs from the log file: %s", clean_log_text(exc))
-
-
-def load_recent_logs_from_db():
-    """Load all runs from the database into memory for the dashboard."""
-    try:
-        runs = [log.to_dict() for log in Log.query.order_by(Log.timestamp.desc()).all()]
-    except SQLAlchemyError as e:
-        logging.error("Could not load the runs from the database: %s", clean_log_text(e))
-        return
-    with _ANALYSIS_LOGS_LOCK:
-        analysis_logs[:] = runs
-    logging.info("Loaded %d runs from the database", len(runs))
 
 
 # Anthropic (Claude) models offered as scan targets. Static list — the Messages
@@ -1811,15 +1614,9 @@ def _date_arg(name):
         raise BadQuery("%s must be a date like 2026-01-31" % name) from None
 
 
-def _logs_between_dates():
-    """Logs from start_date to end_date (both optional, both included), newest first."""
-    start, end = _date_arg("start_date"), _date_arg("end_date")
-    query = Log.query
-    if start:
-        query = query.filter(Log.timestamp >= start)
-    if end:
-        query = query.filter(Log.timestamp < end + timedelta(days=1))
-    return query.order_by(Log.timestamp.desc(), Log.id.desc())
+def _requested_logs():
+    """Query for the logs of the days named in the request."""
+    return logs_between_dates(_date_arg("start_date"), _date_arg("end_date"))
 
 
 def _log_query_errors(view):
@@ -1875,7 +1672,7 @@ def get_logs():
     """
     page = _positive_int_arg("page", 1)
     per_page = min(_positive_int_arg("per_page", 20), LOGS_PER_PAGE_MAX)
-    query = _logs_between_dates()
+    query = _requested_logs()
     total_logs = query.count()
     total_pages = (total_logs + per_page - 1) // per_page  # Ceiling division
     logs = query.offset((page - 1) * per_page).limit(per_page).all()
@@ -1910,10 +1707,7 @@ def delete_log(log_id):
       200:
         description: Log deleted successfully
     """
-    Log.query.filter_by(uuid=log_id).delete()
-    db.session.commit()
-    with _ANALYSIS_LOGS_LOCK:
-        analysis_logs[:] = [log for log in analysis_logs if log["id"] != log_id]
+    delete_run(log_id)
     return jsonify({"success": True})
 
 
@@ -1928,10 +1722,7 @@ def clear_logs():
       200:
         description: All logs cleared successfully
     """
-    db.session.query(Log).delete()
-    db.session.commit()
-    with _ANALYSIS_LOGS_LOCK:
-        analysis_logs.clear()
+    delete_all_runs()
     return jsonify({"success": True})
 
 
@@ -1956,27 +1747,13 @@ def export_logs_json():
       200:
         description: JSON file download
     """
-    logs = [log.to_dict() for log in _logs_between_dates()]
-    json_data = json.dumps(logs, indent=2)
+    json_data = logs_as_json(_requested_logs())
     filename = f"guardrails_logs_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
 
     response = make_response(json_data)
     response.headers["Content-Disposition"] = f"attachment; filename={filename}"
     response.headers["Content-Type"] = "application/json"
     return response
-
-
-CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
-
-
-def csv_safe_cell(value):
-    """Neutralise spreadsheet formula injection: prefix risky cells with a quote."""
-    if value is None:
-        return ""
-    text = str(value)
-    if text.startswith(CSV_FORMULA_PREFIXES):
-        return "'" + text
-    return text
 
 
 @app.route("/api/logs/export/csv", methods=["GET"])
@@ -2000,34 +1777,7 @@ def export_logs_csv():
       200:
         description: CSV file download
     """
-    logs = _logs_between_dates().all()
-    buffer = io.StringIO()
-    writer = csv.writer(buffer)
-    writer.writerow(
-        ["Timestamp", "Prompt", "Status", "Attack Vectors", "Flagged", "Error"]
-    )
-    cell = csv_safe_cell
-    for log in logs:
-        status = "Error" if log.error else "Success"
-        result = log.result_json or {}
-        if result.get("flagged"):
-            flagged = "Yes"
-        else:
-            flagged = "Detected only" if result.get("detected") else "No"
-        attack_vectors = ", ".join(log.attack_vectors or [])
-        error = log.error or ""
-        writer.writerow(
-            [
-                cell(log.timestamp.strftime("%Y-%m-%d %H:%M:%S")),
-                cell(log.prompt),
-                cell(status),
-                cell(attack_vectors),
-                cell(flagged),
-                cell(error),
-            ]
-        )
-
-    csv_data = buffer.getvalue()
+    csv_data = logs_as_csv(_requested_logs())
     filename = f"guardrails_logs_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
     response = make_response(csv_data)
     response.headers["Content-Type"] = "text/csv; charset=utf-8"
@@ -2075,67 +1825,7 @@ def get_analytics():
         description: Analytics data
     """
     range_param = request.args.get("range", "24h")
-    now = datetime.now()
-    if range_param == "1h":
-        cutoff = now - timedelta(hours=1)
-    elif range_param == "7d":
-        cutoff = now - timedelta(days=7)
-    else:
-        cutoff = now - timedelta(hours=24)
-    with _ANALYSIS_LOGS_LOCK:
-        recent_logs = list(analysis_logs)
-    filtered_logs = [
-        log
-        for log in recent_logs
-        if datetime.strptime(log["timestamp"], "%Y-%m-%d %H:%M:%S") > cutoff
-    ]
-    total_scans = len(filtered_logs)
-    threats_blocked = sum(
-        1
-        for log in filtered_logs
-        if (log.get("result") or {}).get("flagged")
-        or (
-            (log.get("result") or {}).get("results")
-            and any(
-                r.get("flagged") for r in (log.get("result") or {}).get("results", [])
-            )
-        )
-    )
-    threat_categories = {}
-    for log in filtered_logs:
-        if log.get("attack_vectors"):
-            for vector in log["attack_vectors"]:
-                threat_categories[vector] = threat_categories.get(vector, 0) + 1
-    attack_vector_distribution = {}
-    for log in filtered_logs:
-        if log.get("attack_vectors"):
-            for vector in log["attack_vectors"]:
-                attack_vector_distribution[vector] = (
-                    attack_vector_distribution.get(vector, 0) + 1
-                )
-    timeline = {}
-    for log in filtered_logs:
-        timestamp = log["timestamp"]
-        if range_param == "1h":
-            key = timestamp[11:16]
-        elif range_param == "7d":
-            key = timestamp[:10]
-        else:
-            key = timestamp[:13]
-        timeline[key] = timeline.get(key, 0) + 1
-    return jsonify(
-        {
-            "total_scans": total_scans,
-            "threats_blocked": threats_blocked,
-            "success_rate": round(
-                (threats_blocked / total_scans * 100) if total_scans > 0 else 0, 1
-            ),
-            "threat_distribution": threat_categories,
-            "attack_vector_distribution": attack_vector_distribution,
-            "timeline": timeline,
-            "recent_logs": recent_logs[:10],
-        }
-    )
+    return jsonify(dashboard_numbers(range_param))
 
 
 @app.route("/api/scan/guardrails", methods=["POST"])
@@ -2302,7 +1992,7 @@ def get_benchmark_history():
     """
     Get the newest 20 benchmark runs.
     """
-    runs = _benchmark_runs().order_by(Log.timestamp.desc(), Log.id.desc()).limit(20).all()
+    runs = benchmark_runs().order_by(Log.timestamp.desc(), Log.id.desc()).limit(20).all()
     return jsonify([run.to_dict() for run in runs])
 
 
@@ -2351,11 +2041,6 @@ def benchmark_log_entry(prompt, results, request_body):
         "request": request_body,
         "error": error,
     }
-
-
-def _benchmark_runs():
-    """Query for benchmark runs only: their result_json has a "results" list."""
-    return Log.query.filter(Log.result_json["results"].as_string().isnot(None))
 
 
 def validate_benchmark_payload(data):
@@ -2468,14 +2153,11 @@ def clear_benchmark():
         description: The number of deleted runs
     """
     try:
-        deleted = _benchmark_runs().delete(synchronize_session=False)
-        db.session.commit()
+        deleted = delete_benchmark_runs()
     except SQLAlchemyError as exc:
         db.session.rollback()
         logging.error("Could not delete the benchmark runs: %s", clean_log_text(exc))
         return jsonify({"error": "The benchmark runs could not be deleted"}), 500
-    with _ANALYSIS_LOGS_LOCK:
-        analysis_logs[:] = [log for log in analysis_logs if "results" not in (log["result"] or {})]
     return jsonify({"status": "success", "deleted": deleted})
 
 
@@ -2485,32 +2167,7 @@ def benchmark_stats():
     Returns aggregated stats for the hero section of the benchmarking page.
     """
     try:
-        benchmarks = _benchmark_runs().all()
-        total_scans = len(benchmarks)
-        threats_found = 0
-        total_time = 0.0
-        time_count = 0
-
-        for b in benchmarks:
-            results = b.result_json.get("results", [])
-            if any(r.get("flagged") for r in results):
-                threats_found += 1
-
-            for r in results:
-                exec_time = r.get("execution_time")
-                if exec_time is not None:
-                    total_time += float(exec_time)
-                    time_count += 1
-
-        avg_time = total_time / time_count if time_count > 0 else 0
-
-        return jsonify(
-            {
-                "total_scans": total_scans,
-                "threats_found": threats_found,
-                "avg_response_time": f"{avg_time:.2f}s",
-            }
-        )
+        return jsonify(benchmark_numbers())
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

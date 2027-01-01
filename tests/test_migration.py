@@ -15,7 +15,8 @@ def legacy_log(app_module, no_runs, monkeypatch, tmp_path):
     """An application.log of an old install that was never imported."""
     monkeypatch.setenv("LOGS_DIR", str(tmp_path))
     monkeypatch.delenv("LOG_FILENAME", raising=False)
-    monkeypatch.setattr(app_module, "LOG_IMPORT_MARKER_PATH", str(tmp_path / ".logs_imported"))
+    monkeypatch.setattr("guardrails.runs.legacy_import.LOG_IMPORT_MARKER_PATH",
+                        str(tmp_path / ".logs_imported"))
     path = tmp_path / "application.log"
     path.write_text(LEGACY_LINES, encoding="utf-8")
     return path
