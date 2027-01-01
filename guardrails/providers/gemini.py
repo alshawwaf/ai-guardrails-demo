@@ -17,7 +17,7 @@ from guardrails.providers.base import (
 )
 from guardrails.settings.store import setting_value
 
-NAME = "Gemini"
+NAME = "Google Gemini"
 API_URL = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_MODEL = "gemini-2.0-flash"
 KNOWN_MODELS = ()
@@ -121,7 +121,7 @@ def _read_answer(exchange, model):
         finish_reason = candidate.get("finishReason")
     except (AttributeError, KeyError, TypeError):
         raise ProviderError(
-            "call_failed", "Error calling Gemini: the answer has an unknown format", exchange
+            "call_failed", "Error calling Google Gemini: the answer has an unknown format", exchange
         ) from None
     if finish_reason in _BLOCKED_REASONS and not text:
         raise refused_reply(NAME, "finish reason %s" % finish_reason, exchange)

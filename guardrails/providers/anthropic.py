@@ -15,7 +15,7 @@ from guardrails.providers.base import (
 )
 from guardrails.settings.store import setting_value
 
-NAME = "Anthropic"
+NAME = "Anthropic Claude"
 API_URL = "https://api.anthropic.com/v1"
 VERSION_HEADER = {"anthropic-version": "2023-06-01"}
 MAX_TOKENS = 1024
@@ -124,7 +124,7 @@ def _read_answer(exchange, model):
         calls = [tool_call(b["id"], b["name"], b["input"]) for b in blocks if b["type"] == "tool_use"]
     except (KeyError, TypeError):
         raise ProviderError(
-            "call_failed", "Error calling Anthropic: the answer has an unknown format", exchange
+            "call_failed", "Error calling Anthropic Claude: the answer has an unknown format", exchange
         ) from None
     stop_reason = answer.get("stop_reason")
     if stop_reason == "refusal":
