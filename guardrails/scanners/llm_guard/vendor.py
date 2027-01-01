@@ -17,7 +17,8 @@ NAME = "LLM Guard"
 ABOUT = "Open source. Its models run on this server."
 SETUP = "models"
 COVERS = ("prompt_attack", "harmful_content")
-SCALE = "Risk score from -1 to 1. Above 0, the text is over the threshold of the scanner."
+SCALE = ("Risk score from -1 to 1. Above 0, the text is over the threshold of the scanner. LLM Guard "
+         "rounds it to one decimal, so 0.0 can be on either side.")
 NOTE = ("This app offers three of its scanners. LLM Guard has more, such as those for personal data, "
         "secrets and links.")
 COUNTS = "A scanner is over its threshold. The thresholds are the defaults of LLM Guard."

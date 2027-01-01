@@ -231,6 +231,7 @@ def list_benchmarks():
         description: >
           jobs in the shape of /api/benchmark/runs/{job_id}, with first (the first input), inputs
           (how many there were) and saved (how many are still there) in place of the items.
+          incomplete and something_else name the vendors with such a row.
           total counts the benchmarks and runs the rows in Logs. running is the id of the one
           that is running, which is not in the list
     """

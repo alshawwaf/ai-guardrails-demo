@@ -140,7 +140,8 @@ def _prompt_shield(messages, endpoint, key):
     # A list, so that every entry is read: one without an answer is a failed check.
     in_documents = any([_attack_detected(item) for item in analysis])  # noqa: C419
     attack = by_user or in_documents
-    place = "in the prompt" if by_user else "in a tool result"
+    place = " and ".join(name for name, hit in (("in the prompt", by_user),
+                                               ("in a tool result", in_documents)) if hit)
     check = make_check("Prompt Shield", "prompt_attack", "detected" if attack else "clear",
                        "Attack detected " + place if attack else "No attack detected",
                        user_prompt=by_user, documents=in_documents)

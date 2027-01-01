@@ -61,7 +61,12 @@ def _entry_of(job_id, row_ids):
     runs = Log.query.filter(Log.id.in_(row_ids)).order_by(Log.id).all()
     job = _job_of_runs(job_id, runs)
     items = job.pop("items")
+
+    def vendors_with(test):
+        return [v for v in job["summary"]
+                if any(test(i["results"][v]) for i in items if v in i["results"])]
+
     return {**job, "saved": len(items),
-            "incomplete": [v for v in job["summary"]
-                           if any(is_incomplete(i["results"][v]) for i in items if v in i["results"])],
+            "incomplete": vendors_with(is_incomplete),
+            "something_else": vendors_with(lambda row: row["something_else"]),
             "first": {name: items[0][name] for name in ("id", "title", "prompt", "expect")}}

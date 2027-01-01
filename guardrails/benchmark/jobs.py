@@ -114,7 +114,10 @@ class _Job:
             items = [self._item(index) for index in range(len(self._inputs))]
             finished = self._finished
             cancelled = self._cancelled.is_set()
-        state = "running" if finished is None else ("cancelled" if cancelled else "done")
+            complete = all(len(results) == len(self._configs) for results in self._results)
+        # Stopped during the last scans, a job has everything after all.
+        state = "running" if finished is None else (
+            "cancelled" if cancelled and not complete else "done")
         vendors = [*self._configs, *self._skipped]
         job = job_as_json(self.id, state, self._started, finished, items,
                           [v for v in VENDORS if v in vendors], self._skipped)
