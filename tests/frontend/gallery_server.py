@@ -42,8 +42,12 @@ class GalleryHandler(SimpleHTTPRequestHandler):
         pass
 
 
+class GalleryServer(ThreadingHTTPServer):
+    request_queue_size = 128  # the default of 5 refuses some of the files a page loads at once
+
+
 def make_server(port=0):
-    return ThreadingHTTPServer(("127.0.0.1", port), partial(GalleryHandler, directory=str(ROOT)))
+    return GalleryServer(("127.0.0.1", port), partial(GalleryHandler, directory=str(ROOT)))
 
 
 if __name__ == "__main__":
