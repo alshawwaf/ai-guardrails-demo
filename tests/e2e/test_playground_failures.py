@@ -90,12 +90,12 @@ def test_run_all_when_the_project_does_not_stop_attacks(browser, project, words,
 
 
 def test_nothing_is_sent_unscanned_while_the_connections_are_not_known(open_page):
-    page = open_page("/login")
+    page = open_page("/settings")
     page.watch.expected = ["503"]
     page.route("**/api/readiness", lambda route: route.fulfill(status=503, json={"error": "Busy."}))
     sent = []
     page.on("request", lambda request: sent.append(request.url) if request.url.endswith("/api/analyze") else None)
-    page.goto(page.url.split("/login")[0] + "/#override")
+    page.goto(page.url.split("/settings")[0] + "/#override")
     page.wait_for_selector("text=The state of the connections could not be read.")
     assert page.locator("text=needs a key").count() == 0  # nobody knows that
     page.get_by_role("button", name="Send", exact=True).click()
