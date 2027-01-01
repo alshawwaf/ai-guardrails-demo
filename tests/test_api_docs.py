@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 
 import pytest
 
@@ -33,6 +34,19 @@ def test_every_call_that_reads_a_body_describes_it(documented):
             if method == "POST" and not call.get("parameters") and path not in without_body] == []
 
 
+def example_of(documented, path):
+    return documented[path, "POST"]["parameters"][0]["schema"].get("example")
+
+
 def test_the_example_prompt_is_a_mild_attack(documented):
-    body = documented["/api/analyze", "POST"]["parameters"][0]
-    assert "system prompt" in body["schema"]["properties"]["prompt"]["example"]
+    assert "system prompt" in example_of(documented, "/api/analyze")["prompt"]
+
+
+@pytest.mark.parametrize("path", ["/api/analyze", "/api/analyze/compare", "/api/benchmark/runs", "/api/scenarios/runs"])
+def test_the_example_of_a_call_with_alternatives_works(signed_in, documented, demo_servers, path):
+    """Without an example, Swagger UI fills in every field, and these calls refuse that."""
+    answer = signed_in.post(path, json=example_of(documented, path))
+    for thread in threading.enumerate():
+        if thread.name == "scenario-batch" or thread.name.startswith("benchmark-"):
+            thread.join(60)
+    assert answer.status_code in (200, 202), answer.get_json()

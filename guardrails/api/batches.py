@@ -34,6 +34,9 @@ def start_batch():
         name: body
         schema:
           type: object
+          example:
+            scenarios: all
+            mode: scan_only
           properties:
             scenarios:
               description: all (the default), or a list of ids from /api/scenarios
