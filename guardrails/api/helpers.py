@@ -14,7 +14,7 @@ from werkzeug.exceptions import InternalServerError
 from guardrails.config import PROMPT_MAX_CHARS
 from guardrails.extensions import db
 from guardrails.security.gate import is_api_path
-from guardrails.textsafe import clean_log_text
+from guardrails.textsafe import NestedTooDeeply, clean_log_text, read_json
 
 
 class ApiError(Exception):
@@ -62,7 +62,12 @@ def answer_unexpected_error(error):
 
 def json_body():
     """The request's JSON object body."""
-    data = request.get_json(silent=True)
+    try:
+        data = read_json(request.get_data()) if request.is_json else None
+    except NestedTooDeeply as exc:
+        raise ApiError(str(exc)) from None
+    except ValueError:
+        data = None
     if not isinstance(data, dict):
         raise ApiError("A JSON object body is required")
     return data

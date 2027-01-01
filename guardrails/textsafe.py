@@ -1,8 +1,12 @@
-"""Make text safe to log or to show: no credentials, no line breaks, bounded length."""
+"""Make text safe to log, to show or to save: no credentials, no line breaks, no broken characters."""
 
 import hashlib
+import json
 import re
 
+# Real requests and answers need a few levels. Python itself fails at about a thousand.
+JSON_DEPTH_MAX = 100
+_LONE_SURROGATES = re.compile("[\ud800-\udfff]")
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _REDACT_PATTERNS = [
     (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{6,}"), r"\1****"),
@@ -28,6 +32,35 @@ _REDACT_PATTERNS = [
         "[private key]",
     ),
 ]
+
+
+class NestedTooDeeply(ValueError):
+    """JSON with more than JSON_DEPTH_MAX levels."""
+
+
+def read_json(text):
+    """json.loads() for text from outside, with every text in it fit to be saved.
+
+    Half of a cut emoji (a lone surrogate) becomes a replacement mark: no database and no
+    other server can take it. Raises ValueError, NestedTooDeeply for too many levels.
+    """
+    try:
+        value = json.loads(text)
+    except RecursionError:
+        raise NestedTooDeeply("The JSON is nested too deeply") from None
+    return _well_formed(value, JSON_DEPTH_MAX)
+
+
+def _well_formed(value, levels):
+    if isinstance(value, str):
+        return _LONE_SURROGATES.sub("\ufffd", value)
+    if not isinstance(value, (dict, list)):
+        return value
+    if not levels:
+        raise NestedTooDeeply("The JSON is nested too deeply")
+    if isinstance(value, list):
+        return [_well_formed(item, levels - 1) for item in value]
+    return {_well_formed(name, 0): _well_formed(item, levels - 1) for name, item in value.items()}
 
 
 def clean_log_text(text, limit=300):

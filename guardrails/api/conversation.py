@@ -10,6 +10,7 @@ import json
 from guardrails.api.helpers import ApiError, read_prompt
 from guardrails.config import PROMPT_MAX_CHARS
 from guardrails.documents import READERS, as_messages, with_ids
+from guardrails.textsafe import read_json
 
 MESSAGES_MAX = 100
 TOOLS_MAX = 32
@@ -119,7 +120,7 @@ def _is_name(value):
 
 def _is_json_object(text):
     try:
-        return isinstance(text, str) and isinstance(json.loads(text), dict)
+        return isinstance(text, str) and isinstance(read_json(text), dict)
     except ValueError:
         return False
 

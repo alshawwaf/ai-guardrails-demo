@@ -10,9 +10,11 @@ the app turns most exceptions into an error result and would hide the mistake.
 
 from __future__ import annotations
 
+import io
 import json
 
 import requests
+from urllib3.response import HTTPResponse
 
 GUARD_URL = "https://api.lakera.ai/v2/guard"
 OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
@@ -29,8 +31,7 @@ def make_response(status=200, payload=None, text=None, url=""):
     response.status_code = status
     response.url = url
     body = text if text is not None else json.dumps(payload if payload is not None else {})
-    response._content = body.encode("utf-8")
-    response._content_consumed = True  # lets iter_content() read it
+    response.raw = HTTPResponse(io.BytesIO(body.encode("utf-8")), status=status, preload_content=False)
     response.encoding = "utf-8"
     response.headers["Content-Type"] = "application/json" if text is None else "text/plain"
     return response

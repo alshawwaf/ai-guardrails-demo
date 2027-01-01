@@ -1,5 +1,6 @@
 """The one way out: which addresses may be called, and what is kept about a call."""
 
+import contextlib
 import json
 import shlex
 import socket
@@ -31,7 +32,9 @@ def test_a_key_is_not_sent_to_a_bad_address(fake_http, url):
 
 @pytest.mark.parametrize("url", [
     "http://169.254.169.254/latest/meta-data", "http://[fe80::1]/", "http://[fd00:ec2::254]/",
-    "http://[::ffff:169.254.169.254]/", "http://100.100.100.200/",
+    "http://[::ffff:169.254.169.254]/", "http://100.100.100.200/", "http://168.63.129.16/",
+    # The same address inside an IPv6 one: NAT64, 6to4 and "compatible".
+    "http://[64:ff9b::a9fe:a9fe]/", "http://[2002:a9fe:a9fe::]/", "http://[::a9fe:a9fe]/",
 ])
 def test_metadata_addresses_are_refused_without_a_key_too(fake_http, url):
     with pytest.raises(OutboundError, match="reserved for the cloud platform"):
@@ -90,6 +93,42 @@ def test_a_slow_answer_ends_at_the_timeout(monkeypatch):
     with pytest.raises(OutboundError) as failed:
         send("GET", URL, timeout=15)
     assert failed.value.code == "timed_out"
+
+
+def test_a_server_that_sends_a_byte_now_and_then_does_not_hold_a_run():
+    """Every byte starts the read timeout again, so only the time of the whole answer ends it."""
+    done = threading.Event()
+    with socket.create_server(("127.0.0.1", 0)) as server:
+
+        def answer_slowly():
+            connection, _ = server.accept()
+            with connection, contextlib.suppress(OSError):
+                connection.recv(65536)
+                connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
+                while not done.wait(0.1):
+                    connection.sendall(b" ")
+
+        thread = threading.Thread(target=answer_slowly, daemon=True)
+        thread.start()
+        try:
+            with pytest.raises(OutboundError) as failed:
+                send("GET", "http://127.0.0.1:%d/" % server.getsockname()[1], timeout=1)
+        finally:
+            done.set()
+            thread.join(20)
+    assert failed.value.code == "timed_out" and failed.value.exchange.ms < 5000
+
+
+def test_an_answer_that_is_nested_too_deeply_is_not_json(fake_http):
+    fake_http.on("GET", URL, text="[" * 100000)
+    assert isinstance(send("GET", URL).response, str)
+    fake_http.on("GET", URL, text="[" * 200 + "]" * 200)
+    assert isinstance(send("GET", URL).response, str)
+
+
+def test_half_an_emoji_in_an_answer_can_be_saved(fake_http):
+    fake_http.on("GET", URL, text='{"a": "x\\ud83d", "b": "\\ud83d\\ude00"}')
+    assert send("GET", URL).response == {"a": "x\ufffd", "b": "\U0001f600"}
 
 
 def test_an_answer_that_stops_in_the_middle_is_a_timeout():
