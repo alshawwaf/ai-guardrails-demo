@@ -24,6 +24,7 @@ import requests
 from flask import Flask
 from werkzeug.security import generate_password_hash
 
+from guardrails.guard_client import guard_api_url
 from guardrails.providers.ollama import ollama_timeout_seconds
 from guardrails.scanners.azure_content_safety import scan_with_azure
 from guardrails.textsafe import clean_log_text
@@ -693,11 +694,11 @@ def test_guard_sends_project_id_when_set(app_module, logged_in_client, guard_con
 def test_guard_url_env_precedence(app_module, monkeypatch):
     monkeypatch.delenv("DEMO_API_URL", raising=False)
     monkeypatch.delenv("LAKERA_API_URL", raising=False)
-    assert app_module.guard_api_url() == GUARD_URL_DEFAULT
+    assert guard_api_url() == GUARD_URL_DEFAULT
     monkeypatch.setenv("LAKERA_API_URL", "https://eu.api.lakera.ai/v2/guard")
-    assert app_module.guard_api_url() == "https://eu.api.lakera.ai/v2/guard"
+    assert guard_api_url() == "https://eu.api.lakera.ai/v2/guard"
     monkeypatch.setenv("DEMO_API_URL", "https://us.api.lakera.ai/v2/guard")
-    assert app_module.guard_api_url() == "https://us.api.lakera.ai/v2/guard"
+    assert guard_api_url() == "https://us.api.lakera.ai/v2/guard"
 
 
 def test_analyze_uses_lakera_api_url(app_module, logged_in_client, guard_configured, monkeypatch):

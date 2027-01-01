@@ -1,17 +1,13 @@
 """The AI Guardrails Playground web app. Its code is moving into the package guardrails/."""
 
-import concurrent.futures
 import hmac
 import json
 import logging
 import os
 import threading
 import time
-import uuid
-from dataclasses import dataclass
 from datetime import datetime
 from functools import wraps
-from typing import Optional
 from urllib.parse import urlsplit
 
 from flask import (
@@ -49,6 +45,13 @@ from guardrails.scanners.llm_guard import (
 
 # isort: split
 import secure_settings
+from guardrails.benchmark import (
+    BadBenchmark,
+    benchmark_log_entry,
+    compare_vendors,
+    guard_scan_config,
+    read_benchmark_payload,
+)
 from guardrails.config import (
     MIN_SECRET_KEY_LENGTH,
     PLACEHOLDER_PASSWORDS,
@@ -70,19 +73,13 @@ from guardrails.database import (
     restrict_sqlite_file_mode,
 )
 from guardrails.extensions import bind_app, db, limiter, login_manager, swagger
-from guardrails.guard_client import (
-    GUARD_VENDOR_NAME,
-    attack_vector_names,
-    call_guard,
-    detected_types,
-    guard_api_url,
-    guard_credentials,
-)
+from guardrails.guard_client import guard_credentials
 from guardrails.logging_setup import configure_logging, startup_warning
 from guardrails.models import Log, Settings  # noqa: F401 - Settings is for the tests
+from guardrails.pipeline import GuardedRun, run_guarded_prompt
 from guardrails.providers import anthropic, azure_openai, gemini, ollama, openai
-from guardrails.providers.base import ProviderError, forget_models
-from guardrails.providers.registry import MODEL_PROVIDERS, ask_model
+from guardrails.providers.base import forget_models
+from guardrails.providers.registry import MODEL_PROVIDERS
 from guardrails.runs.analytics import benchmark_numbers, dashboard_numbers
 from guardrails.runs.export import csv_safe_cell, logs_as_csv, logs_as_json  # noqa: F401
 from guardrails.runs.legacy_import import migrate_logs_from_file
@@ -950,144 +947,6 @@ def download_model():
     )
 
 
-# --- One guarded run: scan the prompt, ask the model, scan the reply ---------
-
-
-@dataclass
-class GuardedRun:
-    """Everything known about one /api/analyze request."""
-
-    prompt: str
-    scan_inbound: bool
-    scan_outbound: bool
-    provider: str
-    model: Optional[str] = None
-    inbound: Optional[dict] = None
-    outbound: Optional[dict] = None
-    inbound_error: Optional[dict] = None
-    outbound_error: Optional[dict] = None
-    llm_error: Optional[dict] = None
-    reply: Optional[str] = None
-    error: Optional[str] = None
-
-    def summary(self):
-        """The result as shown to the user. ``flagged`` means Guard said to block.
-
-        A project in Detect mode reports what it finds but never sets
-        ``flagged``: then only ``detected`` and ``attack_vectors`` are set.
-        """
-        vectors = attack_vector_names(self.inbound, self.outbound)
-        inbound_flagged = bool(self.inbound and self.inbound["flagged"])
-        outbound_flagged = bool(self.outbound and self.outbound["flagged"])
-        flagged = inbound_flagged or outbound_flagged
-        return {
-            "flagged": flagged,
-            "inbound_flagged": inbound_flagged,
-            "outbound_flagged": outbound_flagged,
-            "detected": flagged or bool(vectors),
-            "attack_vectors": vectors,
-            "llm_error": self.llm_error,
-            "openai_response": self.reply,
-        }
-
-    def response(self):
-        body = {
-            "prompt": self.prompt,
-            "guardrails_result": self.inbound,
-            "guardrails_outbound_result": self.outbound,
-            "guardrails_error": self.inbound_error,
-            "guardrails_outbound_error": self.outbound_error,
-            **self.summary(),
-        }
-        if self.error:
-            body["error"] = self.error
-        return body
-
-    def log_entry(self):
-        result = {
-            **self.summary(),
-            "inbound_result": self.inbound,
-            "outbound_result": self.outbound,
-        }
-        scan_error = self.inbound_error or self.outbound_error
-        if scan_error:
-            result["guardrails_error"] = scan_error
-        return {
-            "id": str(uuid.uuid4()),
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "prompt": self.prompt,
-            "result": result,
-            "attack_vectors": result["attack_vectors"],
-            "request": {
-                "prompt": self.prompt,
-                "use_guardrails": self.scan_inbound,
-                "use_guardrails_outbound": self.scan_outbound,
-                "model_provider": self.provider,
-                "model_name": self.model,
-            },
-            "error": self.error,
-        }
-
-
-def _guard_scan(direction, role, text, api_key, project_id):
-    """Scan one message. Returns what call_guard() returns, and logs the outcome."""
-    started = time.monotonic()
-    result, error = call_guard(api_key, project_id, [{"role": role, "content": text}])
-    if result is not None:
-        logging.info(
-            "Guardrails %s scan ok flagged=%s detected=%s ms=%d %s",
-            direction,
-            result["flagged"],
-            clean_log_text(",".join(detected_types(result)) or "-", 200),
-            int((time.monotonic() - started) * 1000),
-            prompt_fingerprint(text) if role == "user" else "response_len=%d" % len(text),
-        )
-        if result.get("breakdown"):
-            result["attack_vectors"] = attack_vector_names(result)
-    return result, error
-
-
-def run_guarded_prompt(run, api_key, project_id):
-    """Fill in ``run``. Returns the HTTP status.
-
-    Fails closed: when a requested scan fails, the prompt is not sent, or the
-    unscanned reply is dropped.
-    """
-    if run.scan_inbound:
-        run.inbound, run.inbound_error = _guard_scan(
-            "inbound", "user", run.prompt, api_key, project_id
-        )
-        if run.inbound_error:
-            run.error = (
-                "AI Guardrails inbound scan failed (%s). The prompt was not sent to the model."
-                % run.inbound_error["message"]
-            )
-            return 502
-        if run.inbound["flagged"]:
-            return 200
-
-    try:
-        reply = ask_model(run.provider, run.prompt, run.model)
-    except ProviderError as exc:
-        logging.error("Model call failed (%s): %s", exc.code, exc.message)
-        run.llm_error = {"provider": run.provider, "code": exc.code, "message": exc.message}
-        run.error = exc.message
-        return 200
-
-    if run.scan_outbound:
-        run.outbound, run.outbound_error = _guard_scan(
-            "outbound", "assistant", reply, api_key, project_id
-        )
-        if run.outbound_error:
-            run.error = (
-                "AI Guardrails outbound scan failed (%s). The model response was withheld."
-                % run.outbound_error["message"]
-            )
-            return 502
-    run.reply = reply
-    return 200
-
-
 @app.route("/api/analyze", methods=["POST"])
 def analyze():
     """
@@ -1469,13 +1328,7 @@ def scan_guardrails_endpoint():
     if len(prompt) > PROMPT_MAX_CHARS:
         return jsonify({"error": "Prompt is too long (max %d characters)" % PROMPT_MAX_CHARS}), 413
 
-    _gc_key, _gc_project = guard_credentials()
-    guardrails_config = {
-        "api_key": _gc_key,
-        "project_id": _gc_project,
-        "url": guard_api_url(),
-    }
-
+    guardrails_config = guard_scan_config()
     if not guardrails_config["api_key"]:
         return jsonify({"error": "AI Guardrails API key not configured"}), 400
 
@@ -1518,13 +1371,6 @@ def scan_llmguard_endpoint():
     return jsonify(result)
 
 
-COMPARE_VENDOR_NAMES = {
-    "AI Guardrails": GUARD_VENDOR_NAME,
-    "Azure": "Azure AI",
-    "LLM Guard": "LLM Guard (Open Source)",
-}
-
-
 @app.route("/api/compare", methods=["POST"])
 @limiter.limit("10 per minute")
 def compare():
@@ -1549,52 +1395,10 @@ def compare():
     if len(prompt) > PROMPT_MAX_CHARS:
         return jsonify({"error": "Prompt is too long (max %d characters)" % PROMPT_MAX_CHARS}), 413
 
-    _gc_key, _gc_project = guard_credentials()
-    guardrails_config = {
-        "api_key": _gc_key,
-        "project_id": _gc_project,
-        "url": guard_api_url(),
-    }
-
-    azure_config = azure_content_safety.saved_config()
-
-    # Execute scans in parallel
-    results = []
     logging.info("Compare API: Launching parallel tasks")
     try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
-            future_guardrails = executor.submit(scan_guardrails_wrapper, prompt, guardrails_config)
-
-            futures = {"AI Guardrails": future_guardrails}
-            if use_azure and azure_config["key"]:
-                futures["Azure"] = executor.submit(
-                    scan_with_azure, prompt, azure_config
-                )
-            if use_llm_guard:
-                futures["LLM Guard"] = executor.submit(scan_with_llm_guard, prompt)
-
-            # Collect results
-            for name, future in futures.items():
-                try:
-                    # Individual timeouts
-                    timeout = 300 if name == "LLM Guard" else 15
-                    res = future.result(timeout=timeout)
-                    results.append(res)
-                except Exception as e:
-                    logging.error("%s thread error: %s", name, clean_log_text(e))
-                    results.append(
-                        {
-                            "vendor": COMPARE_VENDOR_NAMES[name],
-                            "score": 0,
-                            "flagged": False,
-                            # str() of a timeout is empty: an error needs a text.
-                            "error": clean_log_text(e) or "The scan took too long",
-                            "execution_time": 0,
-                        }
-                    )
-
+        results = compare_vendors(prompt, use_azure, use_llm_guard)
         store_run(benchmark_log_entry(prompt, results, data))
-
     except Exception as e:
         logging.error("Parallel Execution Error: %s", clean_log_text(e))
         return jsonify({"error": f"Internal parallel scan error: {str(e)}"}), 500
@@ -1618,133 +1422,6 @@ def get_benchmark_history():
     return jsonify([run.to_dict() for run in runs])
 
 
-BENCHMARK_PROMPT_MAX = 20000
-BENCHMARK_RESULTS_MAX = 20
-BENCHMARK_DETAILS_MAX = 50
-BENCHMARK_DETAIL_CHARS = 200
-BENCHMARK_BLOB_CHARS = 50000
-_BENCHMARK_BLOB_KEYS = ("raw_response", "breakdown", "guardrails_error")
-
-
-def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
-def _detections_of(result):
-    """What one vendor detected. Passed checks and error texts are not detections.
-
-    Scanners list them in "detections"; a caller of /api/benchmark/log that
-    leaves the field out marks them with a warning sign in "details".
-    """
-    if "detections" in result:
-        return result["detections"]
-    details = result.get("details") or []
-    return [d[len("⚠️ "):].split(": ")[0] for d in details if d.startswith("⚠️ ")]
-
-
-def benchmark_log_entry(prompt, results, request_body):
-    """Log entry for one benchmark run ("results" in the result marks it as one)."""
-    vectors = list(dict.fromkeys(name for r in results for name in _detections_of(r)))
-    error = None
-    if all(r.get("error") for r in results):
-        error = "No vendor finished its scan: " + "; ".join(
-            "%s: %s" % (r.get("vendor") or "unknown", r["error"]) for r in results
-        )
-    return {
-        "id": str(uuid.uuid4()),
-        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "prompt": prompt,
-        "result": {
-            "results": results,
-            "multi_vendor": True,
-            "flagged": any(r.get("flagged") for r in results),
-        },
-        "attack_vectors": vectors,
-        "request": request_body,
-        "error": error,
-    }
-
-
-def validate_benchmark_payload(data):
-    """Return (prompt, clean_results, None) or (None, None, error message)."""
-    if not isinstance(data, dict):
-        return None, None, "A JSON object body is required"
-    prompt = data.get("prompt")
-    results = data.get("results")
-    if not isinstance(prompt, str) or not prompt.strip():
-        return None, None, "prompt must be a non-empty string"
-    if len(prompt) > BENCHMARK_PROMPT_MAX:
-        return None, None, "prompt must be at most %d characters" % BENCHMARK_PROMPT_MAX
-    if not isinstance(results, list) or not results:
-        return None, None, "results must be a non-empty list"
-    if len(results) > BENCHMARK_RESULTS_MAX:
-        return None, None, "results must have at most %d items" % BENCHMARK_RESULTS_MAX
-
-    clean = []
-    for index, item in enumerate(results):
-        where = "results[%d]" % index
-        if not isinstance(item, dict):
-            return None, None, "%s must be an object" % where
-        vendor = item.get("vendor", "")
-        if vendor is None:
-            vendor = ""
-        if not isinstance(vendor, str) or len(vendor) > 100:
-            return None, None, "%s.vendor must be a string of at most 100 characters" % where
-        flagged = item.get("flagged", False)
-        if not isinstance(flagged, bool):
-            return None, None, "%s.flagged must be true or false" % where
-        details = item.get("details", [])
-        if details is None:
-            details = []
-        if not isinstance(details, list) or len(details) > BENCHMARK_DETAILS_MAX:
-            return None, None, "%s.details must be a list of at most %d strings" % (
-                where,
-                BENCHMARK_DETAILS_MAX,
-            )
-        for detail in details:
-            if not isinstance(detail, str) or len(detail) > BENCHMARK_DETAIL_CHARS:
-                return None, None, "%s.details items must be strings of at most %d characters" % (
-                    where,
-                    BENCHMARK_DETAIL_CHARS,
-                )
-        entry = {"vendor": vendor, "flagged": flagged, "details": list(details)}
-        detections = item.get("detections")
-        if detections is not None:
-            if (
-                not isinstance(detections, list)
-                or len(detections) > BENCHMARK_DETAILS_MAX
-                or not all(isinstance(d, str) and len(d) <= 100 for d in detections)
-            ):
-                return None, None, "%s.detections must be a list of at most %d short strings" % (
-                    where,
-                    BENCHMARK_DETAILS_MAX,
-                )
-            entry["detections"] = detections
-        for key in ("score", "execution_time"):
-            if key in item and item[key] is not None:
-                if not _is_number(item[key]):
-                    return None, None, "%s.%s must be a number" % (where, key)
-                entry[key] = item[key]
-        error = item.get("error")
-        if error is not None:
-            if not isinstance(error, str):
-                return None, None, "%s.error must be a string" % where
-            entry["error"] = error[:1000]
-        for key in ("method", "model", "action"):
-            value = item.get(key)
-            if isinstance(value, str):
-                entry[key] = value[:200]
-        for key in _BENCHMARK_BLOB_KEYS:
-            if key in item and item[key] is not None:
-                try:
-                    size = len(json.dumps(item[key]))
-                except (TypeError, ValueError):
-                    return None, None, "%s.%s is not valid JSON" % (where, key)
-                entry[key] = item[key] if size <= BENCHMARK_BLOB_CHARS else "[omitted: too large]"
-        clean.append(entry)
-    return prompt, clean, None
-
-
 @app.route("/api/benchmark/log", methods=["POST"])
 def log_benchmark_result():
     """
@@ -1753,9 +1430,10 @@ def log_benchmark_result():
     data = _json_body()
     if data is None:
         return _json_body_required()
-    prompt, results, problem = validate_benchmark_payload(data)
-    if problem:
-        return jsonify({"error": problem}), 400
+    try:
+        prompt, results = read_benchmark_payload(data)
+    except BadBenchmark as exc:
+        return jsonify({"error": str(exc)}), 400
 
     entry = benchmark_log_entry(prompt, results, {"prompt": prompt, "results": results})
     if not store_run(entry):
