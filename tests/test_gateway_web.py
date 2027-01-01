@@ -2104,8 +2104,9 @@ def _engine_texts():
     string literals except docstrings, the ``cli`` command of an action and the command
     line text of a Step that has its own web text; plus the texts of the templates. The
     console does not show the texts of the CLI and of the report."""
-    for path in sorted((REPO / "aiguard").glob("*.py")):
-        if path.name in ("cli.py", "__main__.py", "report.py"):
+    root = REPO / "aiguard"
+    for path in sorted(root.rglob("*.py")):
+        if path.relative_to(root).parts[0] in ("cli.py", "__main__.py", "report.py"):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         skip, steps = set(), set()

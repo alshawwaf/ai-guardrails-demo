@@ -1060,7 +1060,8 @@ def test_null_log_offers_what_runlog_offers():
 
 def test_shared_helpers_have_one_definition():
     """Copies of these drifted apart before."""
-    text = {p.name: p.read_text(encoding="utf-8") for p in AIGUARD_DIR.glob("*.py")}
+    text = {p.relative_to(AIGUARD_DIR).as_posix(): p.read_text(encoding="utf-8")
+            for p in AIGUARD_DIR.rglob("*.py")}
     for needle, owner in (("class NullLog", "runlog.py"), ("hashlib.sha1(", "tlsutil.py"),
                           ("datetime.fromisoformat(", "mgmt.py"), ("def object_name", "gateways.py"),
                           ('"show-packages"', "gateways.py"),

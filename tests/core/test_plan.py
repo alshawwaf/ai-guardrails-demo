@@ -24,13 +24,13 @@ from fakes import (LAB_DATA_TYPES_ERROR, FakeMgmtServer, make_cluster,  # noqa: 
                    make_gateway, make_test_pki)
 
 from aiguard import cli  # noqa: E402
-from aiguard import plan as plan_mod  # noqa: E402
 from aiguard import redact  # noqa: E402
 from aiguard.errors import ApprovalError, PlanError  # noqa: E402
 from aiguard.mgmt import MgmtClient  # noqa: E402
 from aiguard.plan import (Plan, PlanOptions, apply_plan, build_plan,  # noqa: E402
                           client_host_name, compute_plan_id, render_value, rollback,
                           undo_preview)
+from aiguard.planning import common, scripts  # noqa: E402
 from aiguard.runlog import RunLog  # noqa: E402
 from aiguard.state import State, moderation_in_place  # noqa: E402
 from aiguard.templates import list_templates, load_template, validate_template  # noqa: E402
@@ -117,7 +117,9 @@ def test_owned_modules_stdlib_only_py38_and_no_insecure_calls():
     stdlib = set(getattr(sys, "stdlib_module_names", ())) | {"__future__"}
     banned = re.compile(r"verify\s*=\s*False|CERT_NONE|check_hostname\s*=\s*False|"
                         r"_create_unverified_context|\beval\(|\bexec\(|subprocess|os\.system|pickle")
-    for path in (AIGUARD_DIR / "plan.py", AIGUARD_DIR / "templates" / "__init__.py"):
+    planning = sorted((AIGUARD_DIR / "planning").glob("*.py"))
+    assert len(planning) > 10
+    for path in [AIGUARD_DIR / "plan.py", AIGUARD_DIR / "templates" / "__init__.py"] + planning:
         src = path.read_text(encoding="utf-8")
         tree = ast.parse(src, filename=str(path), feature_version=(3, 8))
         for node in ast.walk(tree):
@@ -1373,18 +1375,18 @@ def test_moderation_that_cannot_be_read_is_reported(connect, runlog, state):
 def test_settings_are_restored_one_by_one():
     v4, v6 = ("firewall.%s.prompt_injection.enable" % v for v in ("ipv4", "ipv6"))
     payload = {"script": "confp_cli set -p %s -v true && confp_cli set -p %s -v true" % (v4, v6)}
-    read = plan_mod._parse_settings(payload, ["aiguard %s=true\naiguard %s=value:false" % (v4, v6)])
+    read = scripts._parse_settings(payload, ["aiguard %s=true\naiguard %s=value:false" % (v4, v6)])
     assert read == {v4: "true", v6: "false"}
     entry = {"describe": "Put it back", "manual_steps": ["run: confp_cli set -p %s -v false" % v4],
              "rollback": {"payload": {"script": payload["script"].replace("true", "false")}}}
-    plan_mod._set_script_undo(entry, read, "moderation")
+    scripts._set_script_undo(entry, read, "moderation")
     assert entry["rollback"]["payload"]["script"] == (
         "confp_cli set -p %s -v true && confp_cli set -p %s -v false" % (v4, v6))
     assert entry["manual_steps"] == ["run: confp_cli set -p %s -v true" % v4]
     assert entry["describe"] == "Set moderation to ipv4 on, ipv6 off"
     # members that disagree, or a value that is missing: not known
-    assert plan_mod._parse_settings(payload, ["aiguard %s=true" % v4]) == {}
-    assert plan_mod._parse_settings(payload, ["aiguard %s=true\naiguard %s=true" % (v4, v6),
+    assert scripts._parse_settings(payload, ["aiguard %s=true" % v4]) == {}
+    assert scripts._parse_settings(payload, ["aiguard %s=true\naiguard %s=true" % (v4, v6),
                                               "aiguard %s=false" % v4]) == {}
 
 
@@ -1413,7 +1415,7 @@ def test_another_sessions_short_password_does_not_block_an_apply(connect, runlog
     assert state.get_rollback(result.rollback_id)["package"] == "Standard"
 
 
-@pytest.mark.parametrize("shorten", [plan_mod._short, cli._preview])
+@pytest.mark.parametrize("shorten", [common._short, cli._preview])
 def test_text_is_redacted_before_it_is_shortened(shorten):
     secret = "fakeword" + secrets.token_hex(20)
     redact.register_secret(secret, keep_tail=False)

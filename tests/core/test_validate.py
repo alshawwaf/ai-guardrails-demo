@@ -132,7 +132,7 @@ def test_environment_address_is_checked():
 
 def test_advice_never_tells_the_user_to_set_https_proxy():
     """The kit connects directly: HTTPS_PROXY may only be named to say so."""
-    for path in Path(validate.__file__).parent.glob("*.py"):
+    for path in Path(validate.__file__).parent.rglob("*.py"):
         for line in path.read_text(encoding="utf-8").splitlines():
             if "HTTPS_PROXY" in line:
                 assert re.search(r"does not use HTTPS_PROXY", line), (path.name, line)

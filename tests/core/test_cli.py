@@ -617,7 +617,9 @@ def test_pyproject_packaging():
     assert project["scripts"] == {"aiguard": "aiguard.cli:main"}
     assert data["build-system"]["build-backend"] == "setuptools.build_meta"
     st = data["tool"]["setuptools"]
-    assert set(st["packages"]) == {"aiguard", "aiguard.templates"}
+    on_disk = {".".join(p.parent.relative_to(REPO_ROOT).parts)
+               for p in (REPO_ROOT / "aiguard").rglob("__init__.py")}
+    assert set(st["packages"]) == on_disk       # the list is explicit: a new folder must be added
     assert st["package-data"]["aiguard.templates"] == ["*.json"]
     assert data["tool"]["setuptools"]["dynamic"]["version"] == {"attr": "aiguard.__version__"}
     assert list((REPO_ROOT / "aiguard" / "templates").glob("*.json"))
