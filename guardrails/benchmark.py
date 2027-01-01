@@ -2,10 +2,13 @@
 
 import json
 import logging
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import datetime
 
+from guardrails.config import GUARD_TIMEOUT
 from guardrails.guard_client import GUARD_VENDOR_NAME, guard_api_url, guard_credentials
 from guardrails.scanners import azure_content_safety
 from guardrails.scanners.azure_content_safety import scan_with_azure
@@ -19,9 +22,13 @@ COMPARE_VENDOR_NAMES = {
     "Azure": "Azure AI",
     "LLM Guard": "LLM Guard (Open Source)",
 }
-# LLM Guard loads its models during the first scan.
-SCAN_TIMEOUT_SECONDS = {"LLM Guard": 300}
-DEFAULT_SCAN_TIMEOUT_SECONDS = 15
+# A little more than the scanners allow themselves. LLM Guard loads its models during
+# the first scan.
+SCAN_TIMEOUT_SECONDS = {
+    "AI Guardrails": GUARD_TIMEOUT + 15,
+    "Azure": 2 * (azure_content_safety.TIMEOUT_SECONDS + 10) + 5,
+    "LLM Guard": 300,
+}
 
 BENCHMARK_PROMPT_MAX = 20000
 BENCHMARK_RESULTS_MAX = 20
@@ -42,29 +49,39 @@ def compare_vendors(prompt, use_azure=True, use_llm_guard=True):
     # Read here: the scans run in threads, which cannot read the settings.
     guard_config = guard_scan_config()
     azure_config = azure_content_safety.saved_config()
-    with ThreadPoolExecutor(max_workers=3) as executor:
+    executor = ThreadPoolExecutor(max_workers=3)
+    try:
         futures = {"AI Guardrails": executor.submit(scan_guardrails_wrapper, prompt, guard_config)}
         if use_azure and azure_config["key"]:
             futures["Azure"] = executor.submit(scan_with_azure, prompt, azure_config)
         if use_llm_guard:
             futures["LLM Guard"] = executor.submit(scan_with_llm_guard, prompt)
-        return [_result_of(name, future) for name, future in futures.items()]
+        started = time.monotonic()
+        return [_result_of(name, future, started) for name, future in futures.items()]
+    finally:
+        # Do not wait for a scan that took too long: its result is not used any more.
+        executor.shutdown(wait=False, cancel_futures=True)
 
 
-def _result_of(name, future):
+def _result_of(name, future, started):
     """What the scan returned, or a result that says why there is none."""
+    limit = SCAN_TIMEOUT_SECONDS[name]
     try:
-        return future.result(timeout=SCAN_TIMEOUT_SECONDS.get(name, DEFAULT_SCAN_TIMEOUT_SECONDS))
+        return future.result(timeout=max(0, started + limit - time.monotonic()))
+    except FutureTimeout:
+        error = "No answer within %d seconds" % limit
     except Exception as exc:
-        logging.error("%s thread error: %s", name, clean_log_text(exc))
-        return {
-            "vendor": COMPARE_VENDOR_NAMES[name],
-            "score": 0,
-            "flagged": False,
-            # str() of a timeout is empty: an error needs a text.
-            "error": clean_log_text(exc) or "The scan took too long",
-            "execution_time": 0,
-        }
+        error = clean_log_text("%s: %s" % (type(exc).__name__, exc))
+    logging.error("%s scan failed: %s", name, error)
+    return {
+        "vendor": COMPARE_VENDOR_NAMES[name],
+        "score": 0,
+        "flagged": False,
+        "details": [],
+        "detections": [],
+        "error": error,
+        "execution_time": round(time.monotonic() - started, 3),
+    }
 
 
 def _detections_of(result):
@@ -132,8 +149,9 @@ def _read_result(item, where):
     if not isinstance(flagged, bool):
         raise BadBenchmark("%s.flagged must be true or false" % where)
     entry = {"vendor": vendor, "flagged": flagged, "details": _read_details(item, where)}
-    if item.get("detections") is not None:
-        entry["detections"] = _read_detections(item, where)
+    for key in ("detections", "checks_failed"):
+        if item.get(key) is not None:
+            entry[key] = _read_names(item[key], "%s.%s" % (where, key))
     for key in ("score", "execution_time"):
         if item.get(key) is not None:
             if not _is_number(item[key]):
@@ -170,18 +188,16 @@ def _read_details(item, where):
     return list(details)
 
 
-def _read_detections(item, where):
-    detections = item["detections"]
+def _read_names(names, where):
     if (
-        not isinstance(detections, list)
-        or len(detections) > BENCHMARK_DETAILS_MAX
-        or not all(isinstance(d, str) and len(d) <= 100 for d in detections)
+        not isinstance(names, list)
+        or len(names) > BENCHMARK_DETAILS_MAX
+        or not all(isinstance(name, str) and len(name) <= 100 for name in names)
     ):
         raise BadBenchmark(
-            "%s.detections must be a list of at most %d short strings"
-            % (where, BENCHMARK_DETAILS_MAX)
+            "%s must be a list of at most %d short strings" % (where, BENCHMARK_DETAILS_MAX)
         )
-    return detections
+    return names
 
 
 def _bounded_blob(value, where):

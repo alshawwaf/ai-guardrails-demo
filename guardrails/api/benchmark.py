@@ -6,7 +6,7 @@ from datetime import datetime
 from flask import Blueprint, jsonify
 from sqlalchemy.exc import SQLAlchemyError
 
-from guardrails.api.helpers import ApiError, json_body, log_query_errors, read_prompt
+from guardrails.api.helpers import ApiError, as_bool, json_body, log_query_errors, read_prompt
 from guardrails.benchmark import (
     BadBenchmark,
     benchmark_log_entry,
@@ -37,17 +37,14 @@ def compare():
     data = json_body()
     prompt = read_prompt(data)
     logging.info("Compare API: Launching parallel tasks")
-    try:
-        results = compare_vendors(
-            prompt, data.get("use_azure", True), data.get("use_llm_guard", True)
-        )
-        store_run(benchmark_log_entry(prompt, results, data))
-    except Exception as e:
-        logging.error("Parallel Execution Error: %s", clean_log_text(e))
-        return jsonify({"error": f"Internal parallel scan error: {str(e)}"}), 500
-
+    use_azure = as_bool(data.get("use_azure", True))
+    use_llm_guard = as_bool(data.get("use_llm_guard", True))
+    results = compare_vendors(prompt, use_azure, use_llm_guard)
+    request_body = {"prompt": prompt, "use_azure": use_azure, "use_llm_guard": use_llm_guard}
+    saved = store_run(benchmark_log_entry(prompt, results, request_body))
     return jsonify(
         {
+            "saved": saved,
             "prompt": prompt,
             "results": results,
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -103,11 +100,9 @@ def clear_benchmark():
 
 
 @bp.route("/api/benchmark/stats")
+@log_query_errors
 def benchmark_stats():
     """
     Returns aggregated stats for the hero section of the benchmarking page.
     """
-    try:
-        return jsonify(benchmark_numbers())
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    return jsonify(benchmark_numbers())
