@@ -370,7 +370,7 @@ def _html_text(text: str, limit: int = 500) -> str:
     if not body:
         m = re.search(r"(?is)<title[^>]*>(.*?)</title>", text)
         body = html.unescape(m.group(1)).strip() if m else text.strip()
-    return body[:limit]
+    return _redact.redact(body)[:limit]
 
 
 _FAILING_RULE_RE = re.compile(
@@ -405,8 +405,10 @@ def _cap(text: str) -> str:
 
 
 def _truncate(obj: Any, limit: int = 2000) -> Any:
-    """Keep error bodies in logs readable."""
+    """Keep error bodies in logs readable. Redacts first: a secret cut in half by the limit
+    is no longer recognised."""
     if isinstance(obj, str) and len(obj) > limit:
+        obj = _redact.redact(obj)
         return obj[:limit] + "...(%d more characters)" % (len(obj) - limit)
     return obj
 
@@ -446,7 +448,7 @@ def _explain(command: str, http_status: Optional[int], body: Any, *,
     common = dict(command=command, http_status=status)
 
     if not isinstance(parsed, dict):
-        text = parsed if isinstance(parsed, str) else json.dumps(parsed)[:2000]
+        text = parsed if isinstance(parsed, str) else json.dumps(parsed)
         said = _html_text(text) if "<" in text else _redact.redact(text.strip())[:500]
         low = text.lower()
         details = {"body": _truncate(text), "server": server, "port": port}
@@ -1156,7 +1158,8 @@ class MgmtClient(object):
             err = MgmtApiError(
                 "Unexpected reply to %s (not a JSON object)" % command,
                 command=command, http_status=status, code="mgmt.bad_reply",
-                server_said=(_html_text(parsed) if isinstance(parsed, str) else str(parsed))[:300],
+                server_said=(_html_text(parsed) if isinstance(parsed, str) else
+                             _redact.redact(str(parsed)))[:300],
                 why="The server answered with HTTP %d but the body is not a Management API JSON "
                     "object." % status,
                 fix=["Check the address and port point at the Management API", _CHECK_LOG],

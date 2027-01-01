@@ -507,6 +507,20 @@ def test_explain_api_error_redacts_in_to_dict():
 # --------------------------------------------------------------------------- tasks
 
 
+@pytest.mark.parametrize("make_body, limit", [
+    (lambda text: text, 500),
+    (lambda text: text, 2000),
+    (lambda text: "<html><body>%s</body></html>" % text, 500),
+    (lambda text: json.dumps([text]), 2000),
+])
+def test_explain_api_error_redacts_before_it_shortens(make_body, limit):
+    sid = "fakeword" + secrets.token_hex(20)
+    redact.register_secret(sid, keep_tail=False)
+    # the secret crosses the limit, so only its first half is left after a cut
+    err = explain_api_error("login", 502, make_body("x" * (limit - 30) + " " + sid + " y" * 50))
+    assert sid[:12] not in json.dumps(err.to_dict())
+
+
 def test_install_policy_success_and_progress(mgmt):
     srv, client = mgmt()
     client.login(api_key=fake_key())

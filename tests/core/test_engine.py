@@ -1,4 +1,4 @@
-"""End-to-end tests for aiguard.engine.Session (spec 8) and aiguard.report.
+"""End-to-end tests for aiguard.engine.Session and aiguard.report.
 
 FakeMgmtServer (Management API), FakeProviderServer (an LLM API behind a "gateway" that
 blocks some prompts) and FakeLakeraServer (Lakera Guard) run on 127.0.0.1 over TLS that
@@ -1279,4 +1279,4 @@ def test_report_redacts_a_prompt_before_it_shortens_it():
     key = "fakeword" + secrets.token_hex(20)
     redact.register_secret(key, keep_tail=False)
     for pad in range(report_mod.PROMPT_CHARS - 40, report_mod.PROMPT_CHARS, 7):
-        assert key[:12] not in report_mod._short_prompt("x" * pad + " " + key)
+        assert key[:12] not in report_mod._short_prompt("x" * pad + " " + key)["prompt"]

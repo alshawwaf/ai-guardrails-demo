@@ -30,7 +30,7 @@ from fakes import (  # noqa: E402
     make_test_pki,
 )
 
-from aiguard import probe, tlsutil  # noqa: E402
+from aiguard import probe, redact, tlsutil  # noqa: E402
 from aiguard.errors import AiguardError  # noqa: E402
 from aiguard.runlog import RunLog  # noqa: E402
 
@@ -321,6 +321,20 @@ def test_secrets_are_redacted_from_snippet_result_and_log(https_server, tls_pki,
     assert key not in text
     assert "result" in text and "BLOCKED" in text and "ALLOWED" in text
     assert ATTACK not in text  # prompts are logged as length + hash + first 60 chars
+
+
+def test_prompt_head_in_the_log_is_redacted_before_it_is_cut(https_server, tls_pki, aiguard_home):
+    srv = https_server(_EchoKeyHandler)
+    secret = "fakeword" + secrets.token_hex(20)
+    redact.register_secret(secret, keep_tail=False)
+    log = RunLog(home=aiguard_home)
+    try:
+        # the log keeps 60 characters, which ends inside the secret
+        probe.send_prompt("openai", "x" * 30 + " " + secret, base_url=srv.url,
+                          ca_file=str(tls_pki.ca_file), timeout=5, log=log)
+    finally:
+        log.close()
+    assert secret[:12] not in log.jsonl_path.read_text(encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- providers + URLs
