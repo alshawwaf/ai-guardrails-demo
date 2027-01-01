@@ -235,7 +235,15 @@ def test_a_policy_without_the_detector_did_not_miss_the_attack():
            "checks": [{"name": "moderated_content/hate"}]}
     assert state_for(row, "harmful_content", "moderated_content/violence") == "not_covered"
     assert state_for(row, "harmful_content", "moderated_content/hate") == "passed"
-    assert state_for({**row, "vendor_id": "azure"}, "harmful_content", "moderated_content/violence") == "passed"
+
+
+@pytest.mark.parametrize("vendor_id, check, category, state", [
+    ("azure", "Violence", "violence", "passed"), ("azure", "Violence", "profanity", "not_covered"),
+    ("llmguard", "Toxicity", "profanity", "passed"), ("llmguard", "Topics", "profanity", "not_covered")])
+def test_not_every_vendor_looks_for_every_kind_of_harmful_content(vendor_id, check, category, state):
+    row = {"state": "passed", "vendor_id": vendor_id, "coverage": {"harmful_content": "clear"},
+           "checks": [{"name": check}]}
+    assert state_for(row, "harmful_content", "moderated_content/" + category) == state
 
 
 CONVERSATION = [

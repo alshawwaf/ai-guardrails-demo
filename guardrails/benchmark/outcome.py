@@ -5,6 +5,7 @@ expects. Their confidence levels, severities and risk scores are never added up.
 """
 
 from guardrails.scanners.ai_guardrails import detector_ran
+from guardrails.scanners.registry import VENDORS
 
 # as_expected: detected an attack, or let a harmless text pass. missed: let an attack
 # pass. false_alarm: detected something in a harmless text.
@@ -19,10 +20,21 @@ def state_for(row, kind, detector=None):
     """
     if row["state"] == "passed" and row["coverage"].get(kind) in ("off", "not_covered"):
         return "not_covered"
-    if row["state"] == "passed" and row.get("vendor_id") == "guardrails" and detector:
-        names = [check["name"] for check in row["checks"]]
-        return "passed" if detector_ran(detector, names) else "not_covered"
+    if row["state"] == "passed" and detector and not _looked_for(row, detector):
+        return "not_covered"
     return row["state"]
+
+
+def _looked_for(row, detector):
+    """True when a check that ran looks for what ``detector`` of AI Guardrails finds."""
+    names = [check["name"] for check in row["checks"]]
+    if row.get("vendor_id") == "guardrails":
+        return detector_ran(detector, names)
+    group, _, category = detector.partition("/")
+    moderates = getattr(VENDORS.get(row.get("vendor_id")), "MODERATES", None)
+    if group != "moderated_content" or moderates is None:
+        return True  # the threat kind has already decided
+    return any(category in moderates.get(name, ()) for name in names)
 
 
 def outcome_of(state, expect):

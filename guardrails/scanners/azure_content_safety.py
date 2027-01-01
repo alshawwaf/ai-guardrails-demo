@@ -20,6 +20,8 @@ COVERS = ("prompt_attack", "harmful_content")
 SCALE = "Severity of each category: 0, 2, 4 or 6. Prompt Shield answers only yes or no."
 NOTE = ("The two checks that this app asks for look for harmful content and prompt attacks. "
         "Prompt Shield also reads tool results. A severity above 0 counts as detected.")
+MODERATES = {"Hate": ("hate",), "Violence": ("violence", "weapons"), "Sexual": ("sexual",),
+             "SelfHarm": ("self_harm",)}
 API_VERSION = "2024-09-01"
 REQUEST_TIMEOUT_SECONDS = 10
 # Two checks, one after the other, each with some time to connect.

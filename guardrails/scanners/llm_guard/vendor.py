@@ -6,7 +6,7 @@ import traceback
 
 from guardrails.local_models import LLM_GUARD, ModelIsBusy
 from guardrails.scanners.llm_guard import service
-from guardrails.scanners.llm_guard.catalogue import SCANNERS
+from guardrails.scanners.llm_guard.catalogue import BANNED_TOPICS, SCANNERS
 from guardrails.scanners.llm_guard.store import is_downloaded
 from guardrails.scanners.messages import whole_text
 from guardrails.scanners.result import empty_result, failed, finish, make_check, not_set_up
@@ -20,6 +20,8 @@ COVERS = ("prompt_attack", "harmful_content")
 SCALE = "Risk score from -1 to 1. Above 0, the text is over the threshold of the scanner."
 NOTE = ("Runs on this server. Its models read the first 512 tokens of a text and know mostly "
         "English. It gets the messages of a conversation as one text.")
+MODERATES = {SCANNERS["Toxicity"].label: ("hate", "profanity", "sexual", "violence"),
+             SCANNERS["BanTopics"].label: BANNED_TOPICS}
 # Loading the models for the first scan can take minutes on a small server.
 TIMEOUT_SECONDS = 300
 BUSY = "LLM Guard is busy with another scan. Wait a moment, then try again."

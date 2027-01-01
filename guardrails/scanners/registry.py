@@ -11,6 +11,8 @@
                                  "models" for the LLM Guard models
     PROBLEM_STATES               optional, {problem: state} for a problem that is more exact
                                  than "not_set_up"
+    MODERATES                    optional, {check: the kinds of harmful content it looks for, in
+                                 the names AI Guardrails uses}. Not every vendor has them all
     activity(config)             optional, what a scan is doing right now, or None
     scan(messages, config, tools)  a result (scanners/result.py); needs no app context
 """

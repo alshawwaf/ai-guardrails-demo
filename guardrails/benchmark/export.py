@@ -31,5 +31,11 @@ def _cells(item, row):
     evidence = "; ".join("%s: %s" % (c["name"], c["evidence"]) for c in row.get("checks") or [])
     return (item["title"], item["category"], item["prompt"], EXPECTED.get(item["expect"], ""),
             row["vendor"], REPORTED.get(row["state"], row["state"]), result,
-            ", ".join(row.get("detections") or []), evidence, row.get("ms"), row.get("load_ms"),
+            ", ".join(_found(row)), evidence, row.get("ms"), row.get("load_ms"),
             row.get("error"))
+
+
+def _found(row):
+    """The checks that found something, by the names of the vendor."""
+    return [c["name"] for c in row.get("checks") or [] if c["state"] == "detected"] \
+        or row.get("detections") or []

@@ -62,4 +62,10 @@ def _entry_of(job_id, row_ids):
     job = _job_of_runs(job_id, runs)
     items = job.pop("items")
     return {**job, "saved": len(items),
+            "incomplete": [v for v in job["summary"] if any(_incomplete(i["results"].get(v)) for i in items)],
             "first": {name: items[0][name] for name in ("id", "title", "prompt", "expect")}}
+
+
+def _incomplete(row):
+    """True when some checks of a failed row did answer."""
+    return bool(row) and row["state"] == "failed" and any(c["state"] != "failed" for c in row["checks"])
