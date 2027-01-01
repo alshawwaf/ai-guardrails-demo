@@ -36,7 +36,7 @@ function policyNote(status) {
 
 function installNote(status) {
   const check = findCheck(status.preflight, "last_install");
-  if (!check || !["fail", "warn"].includes(check.status)) return null;
+  if (!check || status.web.preflight_outdated || !["fail", "warn"].includes(check.status)) return null;
   return callout(check.status === "fail" ? "bad" : "warn", check.title, el("p", {}, check.detail, " ", link("preflight", "See Preflight")));
 }
 
@@ -202,7 +202,7 @@ export function startDemo() {
       const isInspected = data.tls.status === "inspected";
       box.replaceChildren(callout(isInspected ? "ok" : "warn", isInspected ? "The gateway can read this traffic" : "The gateway may not read this traffic",
         el("p", {}, data.text),
-        data.tls.status === "untrusted" && el("div", {}, actionButton({ id: "outbound_ca" }, output, checkTls)),
+        data.tls.status === "untrusted" && el("div", {}, actionButton({ id: "outbound_ca", label: "Export outbound CA" }, output, checkTls)),
         data.tls.status === "not_inspected" && el("p", {}, link("preflight", "See what to do on Preflight")), output));
     } catch (error) {
       showError(box, error);

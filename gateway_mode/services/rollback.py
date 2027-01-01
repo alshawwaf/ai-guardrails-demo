@@ -15,6 +15,7 @@ class RollbackRun(object):
 
     def __init__(self, entry: _store.Entry, rollback_id: str, *, install: bool,
                  who: Dict[str, Any]) -> None:
+        self.entry = entry
         self.sess = entry.session
         self.rollback_id = rollback_id
         self.point: Dict[str, Any] = self.sess.state.get_rollback(rollback_id) or {}
@@ -40,6 +41,7 @@ class RollbackRun(object):
         self.sess.log.info("approval", "rollback started in the web console",
                            rollback_id=self.rollback_id, install=self.install,
                            gateway=self.point.get("gateway"), **self.who)
+        self.entry.change_starts()
         res = self.sess.rollback(self.rollback_id, progress_cb=job.progress_cb,
                                  install=self.install)
         out = res.to_dict()

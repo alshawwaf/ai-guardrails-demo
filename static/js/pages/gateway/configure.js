@@ -83,6 +83,7 @@ export function startConfigure() {
   };
   let key = status.lakera;
   let hasPlan = false;
+  let choseOtherKey = false; // the server still has the key of the earlier choice
 
   const describe = () => {
     show(hook("scope-object-group"), input("gw-scope").value === "object");
@@ -125,6 +126,7 @@ export function startConfigure() {
       const data = await post("lakera", body);
       input("gw-lakera-key").value = "";
       key = data.lakera;
+      choseOtherKey = false;
       showKey(key);
       if (data.plan_cleared) showNoPlan("The earlier plan is gone", "It was built with another key or project. Build the plan again.");
       return true;
@@ -157,7 +159,7 @@ export function startConfigure() {
     if (!setBusy(buildButton, true)) return;
     hook("plan-error").replaceChildren();
     try {
-      if (!keyIsNew(key) || await sendKey()) await buildPlan();
+      if ((!choseOtherKey && !keyIsNew(key)) || await sendKey()) await buildPlan();
     } catch (error) {
       showError(hook("plan-error"), error);
     } finally {
@@ -168,6 +170,8 @@ export function startConfigure() {
   // `input` covers typing, `change` the boxes and lists: the plan is out of date at once.
   const onEdit = () => { describe(); markStale(); };
   qsa("input, select", form).forEach((field) => field.addEventListener(["checkbox", "radio", "select-one"].includes(field.type) ? "change" : "input", onEdit));
+
+  qsa("input[name=gw-key-source]", form).forEach((choice) => choice.addEventListener("change", () => { choseOtherKey = true; }));
 
   const plan = isDemoPlan(status.plan) ? status.plan : null;
   if (plan) restoreOptions(plan.options || {});

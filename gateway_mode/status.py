@@ -75,6 +75,7 @@ def status_payload(owner: Optional[Key], entry: Optional[_store.Entry]) -> Dict[
         "user": user_id(),
         "plan_applied": bool((st.get("plan") or {}).get("published")),
         "moderation_on": bool(st.get("moderation_on")),
+        "preflight_outdated": bool(entry is not None and entry.preflight_outdated),
         "engine_busy": _store.session_busy(sess) if sess is not None else None,
     }
     st["defaults"] = ctx.defaults_view()

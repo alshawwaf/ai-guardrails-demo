@@ -154,8 +154,6 @@ export function startInstall() {
       if (result.installed) parts.push(demoLink());
       else if (latest.web.plan_applied) parts.push(link("configure", "Build a new plan on Configure to try again"));
       showProgress(failed ? "The installation stopped" : "Result", parts, el("details", { class: "gw-more" }, el("summary", {}, "Show the steps"), stepList(job.steps)));
-    } else if (isOwn && isUndone(latest, last.rollback_id)) {
-      showProgress("This plan was rolled back", [el("p", {}, "To install the demo policy again, build a new plan."), link("configure", "Go to Configure")], "");
     } else if (isOwn) {
       showProgress("Result", [...resultParts(last, last.error, plan), last.installed ? demoLink() : ""], "");
     } else if (plan && latest.web.plan_applied) {
@@ -192,12 +190,6 @@ export function startInstall() {
   } else {
     draw(status);
   }
-}
-
-/** Was this rollback point undone, all of it or a part? Then the plan is not what the gateway has. */
-function isUndone(status, rollbackId) {
-  const point = (status.rollbacks || []).find((item) => item.id === rollbackId);
-  return Boolean(point) && /^roll/.test(point.status);
 }
 
 /** A plan runs once: not while it runs, and not after it was published or installed. */

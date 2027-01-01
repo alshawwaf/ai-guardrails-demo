@@ -1,6 +1,6 @@
 // Step 2: the checks. One sentence says if the demo can start, then what to fix, then the rest.
 
-import { messagePanel } from "../../components/status.js";
+import { callout, messagePanel } from "../../components/status.js";
 import { icon } from "../../components/icons.js";
 import { el, setBusy } from "../../core/dom.js";
 import { plural } from "../../core/format.js";
@@ -119,7 +119,10 @@ export function startPreflight() {
   const wantedFix = takeQuery("fix");
   const wantsRun = takeQuery("run") !== null;
   if (job && job.kind === "preflight" && job.status === "running") follow(job.id);
-  else if (status.preflight && !wantsRun) renderReport(status.preflight);
+  else if (status.preflight && !wantsRun) {
+    renderReport(status.preflight);
+    if (status.web.preflight_outdated) verdict.append(callout("info", "These checks ran before the last change", el("p", {}, "AI Guard started a change after them. Run them again to see what is there now.")));
+  }
   else if (wantsRun && !change) run();
   else verdict.replaceChildren(messagePanel({ tone: "neutral", icon: "off", title: "Not checked yet", text: `Run the checks to see if the demo works through ${status.gateway.name}. They only read.` }));
   if (change) httpsFix.resume(change);

@@ -40,6 +40,10 @@ function drawLastError(status) {
 function drawInstall(status) {
   const check = findCheck(status.preflight, "last_install");
   const link = el("a", { href: pageUrl(status.connected ? "preflight" : "connect") }, status.connected ? "Go to Preflight" : "Go to Connect");
+  if (check && status.web.preflight_outdated) {
+    hook("diag-install").replaceChildren(callout("info", "Not read again since the last change", el("p", {}, "AI Guard started a change after Preflight read the last policy installation. Run the checks again to see what is there now. ", link)));
+    return;
+  }
   hook("diag-install").replaceChildren(check
     ? installCheck(check)
     : callout("info", "Not checked in this session", el("p", {}, "Preflight reads the last policy installation of the gateway. ", link)));
@@ -116,7 +120,7 @@ export function startDiagnostics() {
   // Drawn again only when something changed, so that following the log does not close what is open.
   let drawn = "";
   onStatus((status) => {
-    const now = JSON.stringify([status.web.last_error, status.job && status.job.error, findCheck(status.preflight, "last_install"), status.connected]);
+    const now = JSON.stringify([status.web.last_error, status.job && status.job.error, findCheck(status.preflight, "last_install"), status.web.preflight_outdated, status.connected]);
     if (now === drawn) return;
     drawn = now;
     drawLastError(status);

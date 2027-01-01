@@ -31,7 +31,7 @@ export function createProgress(label) {
       return;
     }
     notice.replaceChildren(callout("warn", "Connection lost. Trying again",
-      el("p", {}, "The work goes on without this page. These are the last steps the page knows about.")));
+      el("p", {}, "Work that the server has started does not stop when this page loses its connection. These are the last steps the page knows about.")));
   };
 
   return { element, draw, follow: (jobId) => followJob(jobId, { onUpdate: draw, onConnection }) };

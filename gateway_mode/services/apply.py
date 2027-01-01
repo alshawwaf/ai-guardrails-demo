@@ -91,6 +91,7 @@ class ApplyRun(object):
                            consent=self.consent["text"], checkbox=self.consent["checkbox"],
                            **self.who)
         self._verify(job)
+        self.entry.change_starts()
         res = self.sess.apply(self.plan_id, progress_cb=job.progress_cb)
         out = dict(res.to_dict(), approved_by=self.who.get("approved_by"),
                    approver=self.who.get("approver"), approved_at=approved_at)

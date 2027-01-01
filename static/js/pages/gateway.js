@@ -55,5 +55,6 @@ export async function init() {
   onStatus(drawSteps);
   onStatus(drawWhere);
   onStatus(drawNotices);
+  qs("[data-step-link][aria-current]", root).scrollIntoView({ block: "nearest", inline: "center" }); // on a phone the line scrolls
   PAGES[root.dataset.step]();
 }

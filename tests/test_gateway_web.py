@@ -1402,6 +1402,23 @@ def test_fields_have_the_names_that_the_advice_uses(logged_in_client, page, labe
         assert label in html, label
 
 
+def test_a_change_makes_the_preflight_report_outdated():
+    from types import SimpleNamespace
+
+    from gateway_mode import store
+
+    session = SimpleNamespace(preflight=None)
+    entry = store.Entry(("admin", "browser-0123456789abcdef"), session, now=0.0)
+    entry.change_starts()
+    assert entry.preflight_outdated is False              # nothing was read yet
+    session.preflight = object()
+    assert entry.preflight_outdated is False
+    entry.change_starts()
+    assert entry.preflight_outdated is True
+    session.preflight = object()                          # the checks ran again
+    assert entry.preflight_outdated is False
+
+
 def test_reaper_keeps_management_sessions_alive(monkeypatch, tmp_path):
     from gateway_mode import store
 
