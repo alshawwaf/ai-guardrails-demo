@@ -187,15 +187,19 @@ def delete_run(log_id):
     return deleted > 0
 
 
-def delete_all_runs():
-    """Returns how many there were."""
-    deleted = db.session.query(Log).delete()
-    db.session.commit()
-    return deleted
+def delete_runs(query, expected=None):
+    """Delete the runs of a query. Returns how many it found.
+
+    When that is not the ``expected`` number, nothing is deleted.
+    """
+    found = query.delete(synchronize_session=False)
+    if expected is None or found == expected:
+        db.session.commit()
+    else:
+        db.session.rollback()
+    return found
 
 
 def delete_benchmark_runs():
     """Delete the benchmark runs only. Returns how many."""
-    deleted = benchmark_runs().delete(synchronize_session=False)
-    db.session.commit()
-    return deleted
+    return delete_runs(benchmark_runs())
