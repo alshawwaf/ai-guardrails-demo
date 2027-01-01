@@ -23,13 +23,17 @@ export const show = (node, visible = true) => { node.hidden = !visible; };
 
 let asked = 0;
 let answered = 0;
+let planOutdated = false;
 
-export function setStatus(next) {
-  answered = ++asked;
+function keepStatus(next, number) {
+  answered = number;
   status = next;
   listeners.forEach((listener) => listener(status));
   return status;
 }
+
+/** Keep the status that came with the answer of a change. */
+export const setStatus = (next) => keepStatus(next, ++asked);
 
 /** Call `listener` now and after every new status. */
 export function onStatus(listener) {
@@ -41,7 +45,15 @@ export function onStatus(listener) {
 export async function refreshStatus() {
   const mine = ++asked;
   const next = await get("status");
-  return mine < answered ? status : setStatus(next);
+  return mine < answered ? status : keepStatus(next, mine);
+}
+
+/** True while the form on Configure differs from the plan that the server keeps. */
+export const isPlanOutdated = () => planOutdated;
+export function setPlanOutdated(outdated) {
+  if (planOutdated === outdated) return;
+  planOutdated = outdated;
+  if (status) listeners.forEach((listener) => listener(status));
 }
 
 /** Address of a step: pageUrl("preflight", "run=1") */

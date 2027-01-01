@@ -6,7 +6,7 @@ import { el, qs, qsa, setBusy } from "../../core/dom.js";
 import { GatewayError, post } from "./api.js";
 import { enableLink, needCard, showError } from "./blocks.js";
 import { apiCalls, changeList, planWarnings } from "./planview.js";
-import { currentStatus, hook, pageUrl, refreshStatus, show } from "./state.js";
+import { currentStatus, hook, pageUrl, refreshStatus, setPlanOutdated, show } from "./state.js";
 import { isDemoPlan, keyWords, policySummary } from "./words.js";
 
 const input = (id) => document.getElementById(id);
@@ -94,6 +94,7 @@ export function startConfigure() {
 
   const showNoPlan = (title, text) => {
     hasPlan = false;
+    setPlanOutdated(false);
     hook("plan-notes").replaceChildren();
     hook("plan-list").replaceChildren(emptyState(title, text));
     show(review, false);
@@ -101,6 +102,7 @@ export function startConfigure() {
 
   const showPlan = (plan) => {
     hasPlan = true;
+    setPlanOutdated(false);
     hook("plan-notes").replaceChildren(...planWarnings(plan));
     hook("plan-list").replaceChildren(changeList(plan), apiCalls(plan));
     show(review);
@@ -112,6 +114,7 @@ export function startConfigure() {
   const markStale = () => {
     if (!hasPlan) return;
     hasPlan = false;
+    setPlanOutdated(true);
     hook("plan-notes").replaceChildren(callout("warn", "This plan is out of date", el("p", {}, "You changed something after it was built. Build the plan again, then approve it.")));
     enableLink(review, false);
     review.classList.remove("btn--primary");
