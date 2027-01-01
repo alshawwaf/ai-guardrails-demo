@@ -477,7 +477,7 @@ def test_detect_log_explains_allowed_prompt(make_session, mgmt, pki, provider):
     assert r.log_match and r.log_match["action"] == "Detect"
     reasons = session.diagnose(r)
     assert reasons == ["the gateway detected it but the profile action is Detect",
-                       "the provider answered 401 quickly; re-test with a real key"]
+                       "the prompt was sent with a placeholder key; re-test with a real key"]
     assert session.summary()["unexpected"][0]["reasons"] == reasons
 
 

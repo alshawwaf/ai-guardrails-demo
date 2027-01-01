@@ -1632,7 +1632,9 @@ class Session(object):
             elif not connected:
                 out.append("gateway logs were not checked (not connected to management)")
         if verdict == "ALLOWED" and result.dummy_key:
-            out.append("the provider answered 401 quickly; re-test with a real key")
+            out.append("the provider answered 401 quickly; re-test with a real key"
+                       if result.http_status == 401 else
+                       "the prompt was sent with a placeholder key; re-test with a real key")
         if verdict == "ALLOWED" and self._is_moderation_prompt(result) and not self._moderation_on():
             text = "content moderation is not turned on (%s)"
             out.append(Step(text % "aiguard setup --moderation", web=text % MODERATION_ON_WEB))

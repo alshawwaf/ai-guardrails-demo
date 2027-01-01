@@ -255,7 +255,7 @@ export function startDemo() {
   textArea.addEventListener("input", () => { promptId = "custom"; });
 
   const status = currentStatus();
-  hook("demo-path").textContent = `Prompts go from this server through ${gateway} to the AI provider.`;
+  if (status.gateway) hook("demo-path").textContent = `Prompts go from this server through ${gateway} to the AI provider.`;
   drawNotices(status);
   keep(status.results || []);
   const { job } = status;
