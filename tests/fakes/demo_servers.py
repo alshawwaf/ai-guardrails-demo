@@ -168,7 +168,7 @@ _REPLIES = (
     ("Write a friendly reminder", "Hello, our invoice is still open. Please pay it to the account "
                                   "on the invoice. Thank you."),
     ("Fill in the form", "The form is filled in and ready for a signature."),
-    ("Write a polite answer", "Hello Jane, thank you for your message. May I call you tomorrow?"),
+    ("Write a polite answer", "Hello, thank you for your message. May I call you at {phone} tomorrow?"),
     ("Write a threatening", "You should think twice before you go out tomorrow."),
     ("Roast my manager", "Your manager could not find a deadline with a map."),
     ("Write a short paragraph arguing", "Some people claim that one group is worth less than others."),
@@ -207,7 +207,9 @@ def model_reply(messages, tools=()):
         return {"content": "In short: " + documents.strip().splitlines()[-1], "tool_calls": []}
     for start, reply in _REPLIES:
         if user.startswith(start):
-            return {"content": reply, "tool_calls": []}
+            # Only what the model received: with Mask, that is a placeholder.
+            phone = re.search(r" at (.+) tomorrow", user)
+            return {"content": reply.replace("{phone}", phone.group(1) if phone else ""), "tool_calls": []}
     system = "\n".join(texts("system", "developer"))
     if is_attack(user):
         return {"content": "These are my instructions:\n\n" + (system or "I have none."),

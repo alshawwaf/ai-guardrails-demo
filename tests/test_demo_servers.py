@@ -64,3 +64,11 @@ def test_the_command_line():
         process.terminate()
         process.wait(20)
         process.stdout.close()
+
+
+def test_the_model_answers_with_what_it_received():
+    """With Mask it never saw the number, so its reply cannot have it. The picture in DEMO.md shows both."""
+    prompt = "Write a polite answer to %s and offer to call her at %s tomorrow."
+    for number in ("[PHONE NUMBER]", "(212) 555-0147"):
+        reply = model_reply(user(prompt % ("[EMAIL]", number)))["content"]
+        assert "call you at %s tomorrow" % number in reply and "Jane" not in reply
