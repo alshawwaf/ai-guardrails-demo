@@ -1,4 +1,4 @@
-"""Gateway Mode web console (gateway_mode/, spec 9.2).
+"""Gateway Mode web console (gateway_mode/).
 
 The full flow runs the real aiguard engine against in-process fakes from
 tests/core/fakes.py (Management API, an LLM provider behind a "gateway", Lakera), all on

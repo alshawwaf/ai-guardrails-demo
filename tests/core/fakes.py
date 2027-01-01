@@ -874,7 +874,7 @@ class FakeMgmtServer(_FakeServerBase):
     the last snapshot.
 
     Scenario names (string, comma/space separated string, or iterable): see ``SCENARIOS``.
-    Extra (not in the build spec) scenarios: ``cluster`` (adds LAB-CL), ``ai_guard_names``
+    Extra scenarios: ``cluster`` (adds LAB-CL), ``ai_guard_names``
     (server uses ai-guard* / test-ai-guard-api-key), ``ai_key_param_rejected`` (the AI test
     command refuses the ``api-key`` parameter), ``script_tasks_only`` (run-script replies with
     ``tasks`` only, like the real schema), ``publish_fails``, ``read_only`` (every session is

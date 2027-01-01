@@ -1,4 +1,4 @@
-"""AiguardError hierarchy (spec 2.1).
+"""AiguardError hierarchy.
 
 Every failure shown to a user is an :class:`AiguardError` carrying five
 user-facing fields, rendered the same way by the CLI and the web console:

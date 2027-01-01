@@ -1,4 +1,4 @@
-"""Tests for the ``aiguard`` command line (aiguard.cli, spec 9.1).
+"""Tests for the ``aiguard`` command line (aiguard.cli).
 
 ``cli.main([...])`` runs against FakeMgmtServer / FakeProviderServer on 127.0.0.1 over TLS
 verified with a CA generated at test time. Answers are scripted with a Console subclass;

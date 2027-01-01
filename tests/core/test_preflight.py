@@ -1,4 +1,4 @@
-"""Tests for aiguard.preflight (spec 6).
+"""Tests for aiguard.preflight.
 
 Management calls go to FakeMgmtServer and the TLS handshakes of ``tls_path`` go to a
 FakeProviderServer through ``probe_endpoints`` (no internet). Every connection is

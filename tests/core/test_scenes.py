@@ -1,4 +1,4 @@
-"""Tests for aiguard.scenes (spec 5.2), plus one end-to-end pass of every scene prompt
+"""Tests for aiguard.scenes, plus one end-to-end pass of every scene prompt
 through aiguard.probe against a FakeProviderServer that behaves like an enforcing gateway."""
 from __future__ import annotations
 
