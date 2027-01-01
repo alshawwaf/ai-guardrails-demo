@@ -1,0 +1,14 @@
+/* The old styles, only for the pages that are not rebuilt yet: playground, dashboard, logs,
+   benchmarking and Gateway Mode. A page that is rebuilt stops loading this file.
+   When the last one is done, delete this folder and the "legacy" layer in main.css. */
+@import url("variables.css") layer(legacy);
+@import url("layout.css") layer(legacy);
+@import url("buttons.css") layer(legacy);
+@import url("inputs.css") layer(legacy);
+@import url("cards.css") layer(legacy);
+@import url("modals.css") layer(legacy);
+@import url("tables.css") layer(legacy);
+@import url("loaders.css") layer(legacy);
+@import url("page-playground.css") layer(legacy);
+@import url("page-dashboard.css") layer(legacy);
+@import url("page-logs.css") layer(legacy);

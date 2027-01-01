@@ -1,0 +1,86 @@
+/* Status: pills, verdicts, detector tags, callouts, toasts.
+   A status is always an icon and a word as well as a colour. */
+@layer components {
+  /* A tone sets three variables. The parts below only use those. */
+  .tone-ok { --tone: var(--ok); --tone-bg: var(--ok-bg); --tone-fill: var(--ok-fill); }
+  .tone-bad { --tone: var(--bad); --tone-bg: var(--bad-bg); --tone-fill: var(--bad-fill); }
+  .tone-warn { --tone: var(--warn); --tone-bg: var(--warn-bg); --tone-fill: var(--warn-fill); }
+  .tone-info { --tone: var(--info); --tone-bg: var(--info-bg); --tone-fill: var(--info-fill); }
+  .tone-neutral { --tone: var(--text-muted); --tone-bg: var(--surface-2); --tone-fill: var(--border-control); }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: 0.125rem var(--sp-2);
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    background: var(--tone-bg, var(--surface-2));
+    color: var(--tone, var(--text-muted));
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  .pill .icon { width: 0.875rem; height: 0.875rem; stroke-width: 2.5; }
+  /* The step failed, so there is no result: an outline, not a filled pill */
+  .pill--failed { border: 1px dashed currentColor; background: transparent; }
+
+  /* ------------------------------------------------------------- verdict */
+  .verdict {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    padding: var(--sp-4) var(--sp-5);
+    border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
+    border-radius: var(--radius-2);
+    background: var(--tone-bg);
+  }
+  .verdict--failed { border-style: dashed; border-color: var(--tone); background: var(--surface-1); }
+  .verdict__icon { display: grid; flex: none; place-items: center; width: 3.5rem; height: 3.5rem; border-radius: var(--radius-2); background: var(--tone-fill); color: var(--on-fill); }
+  .verdict__icon .icon { width: 2rem; height: 2rem; }
+  .tone-neutral .verdict__icon { background: var(--surface-1); color: var(--text-muted); box-shadow: inset 0 0 0 1px var(--border-control); }
+  .verdict__word { color: var(--tone); font-size: var(--fs-3xl); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
+  .verdict__text { margin-top: var(--sp-1); max-width: 70ch; }
+
+  /* ------------------------------------------------------------- detector tag */
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: 0.125rem var(--sp-2);
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-1);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  .tag::before { content: ""; flex: none; width: 0.5rem; height: 0.5rem; border-radius: 2px; background: var(--family, var(--det-other)); }
+  .tag[data-family="attack"] { --family: var(--det-attack); }
+  .tag[data-family="content"] { --family: var(--det-content); }
+  .tag[data-family="pii"] { --family: var(--det-pii); }
+  .tag[data-family="link"] { --family: var(--det-link); }
+
+  /* ------------------------------------------------------------- callout */
+  .callout { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-left: 3px solid var(--tone); border-radius: var(--radius-1); background: var(--tone-bg); font-size: var(--fs-sm); }
+  .callout > .icon { margin-top: 0.125rem; color: var(--tone); }
+  .callout__body { display: flex; flex: 1; flex-direction: column; gap: var(--sp-1); min-width: 0; overflow-wrap: anywhere; }
+  .callout__title { font-weight: 600; }
+  .callout ul { padding-left: 1.2em; }
+
+  /* ------------------------------------------------------------- toasts */
+  .toasts { position: fixed; right: var(--sp-5); bottom: var(--sp-5); z-index: var(--z-toast); display: flex; flex-direction: column; gap: var(--sp-2); width: min(24rem, calc(100vw - 2 * var(--sp-4))); pointer-events: none; }
+  .toast { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4); border: 1px solid var(--border); border-left: 3px solid var(--tone); border-radius: var(--radius-1); background: var(--surface-1); box-shadow: var(--shadow-2); font-size: var(--fs-sm); pointer-events: auto; animation: toast-in var(--slow); }
+  .toast > .icon { margin-top: 0.125rem; color: var(--tone); }
+  .toast__text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .toast .btn { margin: calc(-1 * var(--sp-1)) 0; }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(0.5rem); } }
+
+  @media (max-width: 640px) {
+    .toasts { right: var(--sp-4); bottom: var(--sp-4); }
+    .verdict { gap: var(--sp-3); padding: var(--sp-4); }
+    .verdict__icon { width: 2.75rem; height: 2.75rem; }
+    .verdict__word { font-size: var(--fs-2xl); }
+  }
+}

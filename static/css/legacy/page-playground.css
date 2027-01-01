@@ -51,10 +51,6 @@
 }
 
 .example-category h4 {
-  background: var(--brand-gradient);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
   margin: 1rem 0 0.5rem 0;
   font-size: 0.9rem;
   text-transform: uppercase;
@@ -183,7 +179,7 @@
 .cp2-head { display: flex; align-items: center; gap: 0.8rem; }
 .cp2-head-split { justify-content: space-between; }
 .cp2-head-left { display: flex; align-items: center; gap: 0.8rem; }
-.cp2-badge { width: 42px; height: 42px; border-radius: 13px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; background: var(--brand-gradient); box-shadow: 0 10px 20px -10px rgba(168, 85, 247, 0.55); }
+.cp2-badge { width: 42px; height: 42px; border-radius: 13px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; background: var(--brand-gradient); box-shadow: 0 10px 20px -10px color-mix(in srgb, var(--accent-text) 55%, transparent); }
 .cp2-badge svg { width: 22px; height: 22px; stroke: #fff; fill: none; stroke-width: 2; }
 .cp2-head h2, .cp2-head h3 { margin: 0; font-size: 1.15rem; }
 .cp2-head p { margin: 0.1rem 0 0; color: var(--text-secondary); font-size: 0.86rem; }
@@ -192,12 +188,12 @@
 
 .cp2-guards { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; }
 .cp2-guard { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; padding: 0.7rem 0.85rem; border-radius: 14px; border: 1px solid var(--border-color); background: var(--bg-secondary); cursor: pointer; transition: all 0.16s ease; }
-.cp2-guard:hover { border-color: rgba(124, 58, 237, 0.35); }
-.cp2-guard.on { border-color: transparent; background: linear-gradient(135deg, rgba(99, 102, 241, 0.12), rgba(236, 72, 153, 0.12)); box-shadow: inset 0 0 0 1px rgba(124, 58, 237, 0.3); }
+.cp2-guard:hover { border-color: color-mix(in srgb, var(--accent-text) 35%, transparent); }
+.cp2-guard.on { border-color: transparent; background: linear-gradient(135deg, color-mix(in srgb, var(--accent-text) 12%, transparent), color-mix(in srgb, var(--accent-text) 12%, transparent)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-text) 30%, transparent); }
 .cp2-guard-input { position: absolute; opacity: 0; width: 0; height: 0; }
 .cp2-gtext b { display: block; font-size: 0.9rem; color: var(--text-primary); }
 .cp2-gtext small { color: var(--text-secondary); font-size: 0.74rem; }
-.cp2-sw { width: 38px; height: 22px; border-radius: 999px; background: #cbd0dd; position: relative; flex: 0 0 auto; transition: background 0.18s ease; }
+.cp2-sw { width: 38px; height: 22px; border-radius: 999px; background: var(--border-control); position: relative; flex: 0 0 auto; transition: background 0.18s ease; }
 .cp2-sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); transition: left 0.18s ease; }
 .cp2-guard.on .cp2-sw { background: var(--brand-gradient); }
 .cp2-guard.on .cp2-sw::after { left: 19px; }
@@ -214,8 +210,8 @@
   margin-top: 0.5rem;
   padding: 0.55rem 0.75rem;
   border-radius: 12px;
-  border: 1px solid rgba(239, 68, 68, 0.28);
-  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid color-mix(in srgb, var(--bad) 28%, transparent);
+  background: color-mix(in srgb, var(--bad) 8%, transparent);
   color: var(--text-secondary);
   font-size: 0.78rem;
   line-height: 1.35;
@@ -235,12 +231,12 @@
   cursor: pointer;
   transition: all 0.16s ease;
 }
-.cp2-model-hint-retry:hover { border-color: rgba(124, 58, 237, 0.55); background: rgba(124, 58, 237, 0.06); }
+.cp2-model-hint-retry:hover { border-color: color-mix(in srgb, var(--accent-text) 55%, transparent); background: color-mix(in srgb, var(--accent-text) 6%, transparent); }
 .cp2-model-row > * { flex: 1; min-width: 0; }
-.cp2-default { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.34rem 0.75rem; border-radius: 999px; border: 1px solid rgba(124, 58, 237, 0.28); background: var(--bg-secondary); color: var(--accent-color); font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer; transition: all 0.16s ease; }
+.cp2-default { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.34rem 0.75rem; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent-text) 28%, transparent); background: var(--bg-secondary); color: var(--accent-color); font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer; transition: all 0.16s ease; }
 .cp2-default svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; }
-.cp2-default:hover { border-color: rgba(124, 58, 237, 0.55); background: rgba(124, 58, 237, 0.06); }
-.cp2-default.is-default { border-color: transparent; background: linear-gradient(135deg, rgba(99, 102, 241, 0.16), rgba(236, 72, 153, 0.16)); box-shadow: inset 0 0 0 1px rgba(124, 58, 237, 0.32); }
+.cp2-default:hover { border-color: color-mix(in srgb, var(--accent-text) 55%, transparent); background: color-mix(in srgb, var(--accent-text) 6%, transparent); }
+.cp2-default.is-default { border-color: transparent; background: linear-gradient(135deg, color-mix(in srgb, var(--accent-text) 16%, transparent), color-mix(in srgb, var(--accent-text) 16%, transparent)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-text) 32%, transparent); }
 
 .cp2-grow { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .cp2 #prompt { flex: 1; min-height: 110px; width: 100%; resize: none; }

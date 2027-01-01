@@ -20,7 +20,7 @@
 
 .progress-bar {
   height: 8px;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--border);
   border-radius: 4px;
   overflow: hidden;
   margin-bottom: 0.5rem;
@@ -39,7 +39,7 @@
 }
 
 .progress-bar-bg {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--border);
   height: 8px;
   border-radius: 4px;
   overflow: hidden;

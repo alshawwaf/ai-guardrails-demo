@@ -1,0 +1,16 @@
+/* Swagger UI sits in the base layer, so the few rules below win without !important. */
+@import url("../../vendor/swagger-ui/swagger-ui.css") layer(base);
+
+@layer pages {
+  /* The page has its own heading, and the app has one address and one sign-in */
+  .swagger-ui .info,
+  .swagger-ui .scheme-container { display: none; }
+  .swagger-ui .wrapper { max-width: none; padding: 0; }
+  .swagger-ui { background: none; }
+  .swagger-ui,
+  .swagger-ui .opblock-tag,
+  .swagger-ui .opblock .opblock-summary-path,
+  .swagger-ui .opblock .opblock-summary-description { font-family: var(--font-sans); }
+  .swagger-ui .opblock .opblock-summary-path,
+  .swagger-ui .microlight { font-family: var(--font-mono); }
+}

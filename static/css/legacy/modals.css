@@ -5,7 +5,7 @@
   left: 0;
   width: 100%;
   height: 100%;
-  background: rgba(0, 0, 0, 0.8);
+  background: var(--backdrop);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -122,8 +122,8 @@
   align-items: center;
   gap: 0.75rem;
   padding: 0.75rem 1rem;
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.2);
+  background: color-mix(in srgb, var(--bad) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bad) 20%, transparent);
   border-radius: 0.625rem;
   margin-bottom: 1rem;
 }
@@ -131,7 +131,7 @@
 .threat-section-label {
   font-size: 0.8rem;
   font-weight: 600;
-  color: #ef4444;
+  color: var(--bad);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   flex-shrink: 0;
@@ -217,15 +217,15 @@
 }
 
 .modal-header.danger {
-  border-bottom-color: rgba(220, 38, 38, 0.5);
+  border-bottom-color: color-mix(in srgb, var(--bad) 50%, transparent);
 }
 
 .modal-header.warning {
-  border-bottom-color: rgba(234, 88, 12, 0.5);
+  border-bottom-color: color-mix(in srgb, var(--warn) 50%, transparent);
 }
 
 .modal-header.success {
-  border-bottom-color: rgba(22, 163, 74, 0.5);
+  border-bottom-color: color-mix(in srgb, var(--ok) 50%, transparent);
 }
 
 .modal-header-content {
@@ -289,7 +289,7 @@
 
 .modal-header-icon.success,
 .modal-header-title.success {
-  color: #10b981;
+  color: var(--ok);
 }
 
 .modal-footer {
@@ -369,13 +369,13 @@ pre {
 }
 
 .threat-alert {
-  background: linear-gradient(135deg, rgba(239, 68, 68, 0.1) 0%, rgba(220, 38, 38, 0.05) 100%);
-  border-left: 4px solid #ef4444;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--bad) 10%, transparent) 0%, color-mix(in srgb, var(--bad) 5%, transparent) 100%);
+  border-left: 4px solid var(--bad);
 }
 
 .safe-alert {
-  background: linear-gradient(135deg, rgba(34, 197, 94, 0.1) 0%, rgba(22, 163, 74, 0.05) 100%);
-  border-left: 4px solid #22c55e;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ok) 10%, transparent) 0%, color-mix(in srgb, var(--ok) 5%, transparent) 100%);
+  border-left: 4px solid var(--ok);
 }
 
 .threat-alert strong,
@@ -455,31 +455,23 @@ pre {
 .stat-item {
   text-align: center;
   padding: 1.5rem;
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.2);
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bad) 20%, transparent);
   border-radius: 0.75rem;
 }
 
 .stat-item.success {
-  background: rgba(34, 197, 94, 0.1);
-  border-color: rgba(34, 197, 94, 0.2);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 20%, transparent);
 }
 
 .stat-value {
   font-size: 2rem;
   font-weight: 700;
   margin-bottom: 0.5rem;
-  background: linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #ec4899 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
 }
 
 .stat-item.success .stat-value {
-  background: linear-gradient(135deg, #22c55e 0%, #10b981 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
 }
 
 .stat-label {
@@ -703,7 +695,7 @@ pre {
 
 .batch-progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, #3b82f6, #8b5cf6);
+  background: linear-gradient(90deg, var(--accent-text), var(--accent-text));
   border-radius: 100px;
   transition: width 0.3s ease;
 }
@@ -786,11 +778,11 @@ pre {
 }
 
 .batch-log-list-compact .result.safe {
-  color: #22c55e;
+  color: var(--ok);
 }
 
 .batch-log-list-compact .result.flagged {
-  color: #ef4444;
+  color: var(--bad);
 }
 
 /* Clickable log items */
@@ -849,13 +841,13 @@ pre {
 }
 
 .batch-control-btn.danger {
-  background: rgba(239, 68, 68, 0.15);
-  color: #ef4444;
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: color-mix(in srgb, var(--bad) 15%, transparent);
+  color: var(--bad);
+  border: 1px solid color-mix(in srgb, var(--bad) 30%, transparent);
 }
 
 .batch-control-btn.danger:hover {
-  background: rgba(239, 68, 68, 0.25);
+  background: color-mix(in srgb, var(--bad) 25%, transparent);
 }
 
 .prompt-preview {
@@ -869,4 +861,16 @@ pre {
   margin-top: 0.5rem;
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+.modal-body {
+  padding: 1.25rem 1.5rem;
+  overflow-y: auto;
+}
+
+.close-modal {
+  padding: 0.25rem 0.75rem;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.25rem;
 }

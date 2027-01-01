@@ -1,0 +1,71 @@
+/* Cards, figures with a label, tabs. */
+@layer components {
+  .card {
+    min-width: 0;
+    padding: var(--sp-5);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-2);
+    background: var(--surface-1);
+    box-shadow: var(--shadow-1);
+  }
+  .card--tight { padding: var(--sp-4); }
+  .card--flush { padding: 0; overflow: hidden; }
+  .card--accent { border-top: 3px solid var(--brand); }
+  .card__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2) var(--sp-4);
+    margin-bottom: var(--sp-4);
+  }
+  .card--flush > .card__head { margin: 0; padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--border); }
+  .card__lead { margin-top: var(--sp-1); color: var(--text-muted); font-size: var(--fs-sm); }
+
+  /* A whole card that is a button or a link */
+  .card--action { display: block; width: 100%; color: var(--text); text-align: left; text-decoration: none; transition: border-color var(--fast), background-color var(--fast); }
+  .card--action:hover { border-color: var(--border-control); background: var(--surface-2); }
+  .card--action[aria-pressed="true"],
+  .card--action[aria-current="true"] { border-color: var(--accent-text); box-shadow: inset 3px 0 0 var(--accent-text); }
+
+  .stat { display: flex; flex-direction: column; gap: var(--sp-1); }
+  .stat__label { color: var(--text-muted); font-size: var(--fs-sm); font-weight: 500; }
+  .stat__value { font-size: var(--fs-3xl); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
+  .stat__note { color: var(--text-muted); font-size: var(--fs-xs); }
+
+  /* Nothing here yet, still loading, or could not load */
+  .state { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); padding: var(--sp-7) var(--sp-5); color: var(--text-muted); text-align: center; }
+  .state__title { color: var(--text); font-weight: 600; }
+
+  /* A chart needs a height of its own, or the canvas grows without end */
+  .chart__box { position: relative; height: 18rem; }
+  .chart__data { margin-top: var(--sp-3); font-size: var(--fs-sm); }
+  .chart__data summary { width: fit-content; color: var(--text-muted); cursor: pointer; }
+  .chart__data .table-wrap { margin-top: var(--sp-2); }
+
+  /* ------------------------------------------------------------- tabs */
+  .tabs { display: flex; min-width: 0; gap: var(--sp-1); border-bottom: 1px solid var(--border); overflow-x: auto; }
+  .tab {
+    position: relative; /* keeps its screen-reader text inside the scrolling row */
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-height: var(--control-h);
+    padding: 0 var(--sp-3);
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .tab:hover { color: var(--text); }
+  .tab[aria-selected="true"] { border-bottom-color: var(--accent-text); color: var(--text); }
+  .tab:focus-visible { outline-offset: -3px; border-radius: var(--radius-1); }
+
+  .tabs--vertical { flex-direction: column; border: 0; overflow: visible; }
+  .tabs--vertical .tab { min-height: 2.75rem; border: 0; border-left: 3px solid transparent; border-radius: var(--radius-1); text-align: left; }
+  .tabs--vertical .tab:hover { background: var(--surface-2); }
+  .tabs--vertical .tab[aria-selected="true"] { border-left-color: var(--accent-text); background: var(--surface-2); }
+}

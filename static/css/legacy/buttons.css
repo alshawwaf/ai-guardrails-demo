@@ -1,7 +1,7 @@
 button {
   padding: 0.75rem 1.5rem;
-  background: rgba(255, 255, 255, 0.1);
-  color: white;
+  background: var(--surface-2);
+  color: var(--text);
   border: none;
   border-radius: 0.5rem;
   font-size: 0.95rem;
@@ -13,28 +13,29 @@ button {
   gap: 0.5rem;
 }
 
-button:hover {
-  background: rgba(255, 255, 255, 0.2);
+button:where(:hover) {
+  background: var(--border);
 }
 
 
 .secondary-btn {
-  background: rgba(255, 255, 255, 0.1);
-  color: white;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--border-control);
 }
 
 .secondary-btn:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: var(--surface-2);
 }
 
 .danger-btn {
-  background: rgba(239, 68, 68, 0.2);
-  color: #fca5a5;
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: color-mix(in srgb, var(--bad) 20%, transparent);
+  color: var(--bad);
+  border: 1px solid color-mix(in srgb, var(--bad) 30%, transparent);
 }
 
 .danger-btn:hover {
-  background: rgba(239, 68, 68, 0.3);
+  background: color-mix(in srgb, var(--bad) 30%, transparent);
 }
 
 .icon-btn {
@@ -53,14 +54,14 @@ button:hover {
 
 .delete-btn:hover {
   color: var(--danger-color);
-  background: rgba(239, 68, 68, 0.1);
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
 }
 
 /* Run All Button */
 .run-all-btn {
-  background: rgba(59, 130, 246, 0.1);
-  color: #3b82f6;
-  border: 1px solid rgba(59, 130, 246, 0.2);
+  background: color-mix(in srgb, var(--accent-text) 10%, transparent);
+  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--accent-text) 20%, transparent);
   padding: 0.4rem 0.8rem;
   font-size: 0.85rem;
   display: flex;
@@ -72,14 +73,14 @@ button:hover {
 }
 
 .run-all-btn:hover {
-  background: rgba(59, 130, 246, 0.2);
-  border-color: #3b82f6;
+  background: color-mix(in srgb, var(--accent-text) 20%, transparent);
+  border-color: var(--text);
   color: white;
 }
 
 .copy-btn {
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--border);
+  border: 1px solid var(--border);
   color: var(--text-secondary);
   padding: 0.25rem 0.75rem;
   border-radius: 0.25rem;
@@ -90,8 +91,7 @@ button:hover {
 }
 
 .copy-btn:hover {
-  background: rgba(255, 255, 255, 0.2);
-  color: white;
+  color: var(--text);
 }
 
 .close-details-btn {
@@ -108,17 +108,16 @@ button:hover {
 
 .close-details-btn:hover {
   color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--border);
 }
 
 /* PDF Export Styles & Reusable Gradient Button */
 #export-pdf,
 .btn-gradient {
   opacity: 1;
-  background: linear-gradient(135deg, #6366f1 0%, #a855f7 100%);
+  background: var(--accent-fill);
   color: white;
   border: 1px solid rgba(255, 255, 255, 0.2);
-  box-shadow: 0 4px 15px rgba(99, 102, 241, 0.4);
   font-weight: 600;
   letter-spacing: 0.5px;
   transition: all 0.3s ease;
@@ -129,9 +128,7 @@ button:hover {
   /* Keep the gradient on hover — the generic `button:hover` rule (which sets a
      translucent white background) has higher specificity and would otherwise
      wipe it out, leaving a white box with invisible white text. */
-  background: linear-gradient(135deg, #6366f1 0%, #a855f7 100%);
-  transform: translateY(-2px);
-  box-shadow: 0 6px 20px rgba(99, 102, 241, 0.6);
+  background: var(--accent-fill);
   filter: brightness(1.1);
 }
 
@@ -139,7 +136,7 @@ button:hover {
    visible, instead of the browser graying the button out. */
 #export-pdf:disabled,
 .btn-gradient:disabled {
-  background: linear-gradient(135deg, #6366f1 0%, #a855f7 100%);
+  background: var(--accent-fill);
   opacity: 0.72;
   cursor: wait;
   transform: none;
