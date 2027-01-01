@@ -2,8 +2,9 @@
 // provider has, and takes any other name as it is typed.
 
 import { createCombobox } from "../../components/combobox.js";
-import { api, isSignedOut, messageOf } from "../../core/api.js";
+import { isSignedOut, messageOf } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { loadModels } from "../playground/calls.js";
 import { modelHelp } from "./words.js";
 
 const AZURE = "azure";
@@ -39,6 +40,8 @@ export function createDefaultModel(form) {
     changed();
   }, true);
 
+  /** Only a list that was read is kept. After a failure the next visit to the pane asks again. */
+  const isKept = (list) => Boolean(list) && (list.isLoading || list.state === "ready");
   const choice = () => provider.selectedOptions[0];
   const id = () => provider.value.toLowerCase();
 
@@ -75,18 +78,20 @@ export function createDefaultModel(form) {
     isOpen = true;
     const wanted = id();
     describe();
-    if (wanted === AZURE || !choice().dataset.service || lists.has(wanted)) return;
-    lists.set(wanted, {});
+    if (wanted === AZURE || !choice().dataset.service || isKept(lists.get(wanted))) return;
+    lists.set(wanted, { isLoading: true });
     try {
-      const answer = await api.get("/api/providers/models", { params: { provider: wanted } });
-      lists.set(wanted, answer[wanted]);
+      const answer = await loadModels(wanted);
+      lists.set(wanted, answer);
     } catch (error) {
       if (isSignedOut(error)) return;
       lists.set(wanted, { failed: messageOf(error) });
     }
-    if (id() !== wanted) return;
-    offer();
-    describe();
+    if (id() === wanted) {
+      offer();
+      describe();
+    }
+
   }
 
   provider.addEventListener("change", () => {

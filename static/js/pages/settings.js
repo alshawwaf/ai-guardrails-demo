@@ -8,7 +8,6 @@ import { pill } from "../components/status.js";
 import { initTabs } from "../components/tabs.js";
 import { api, ApiError, isSignedOut, messageOf } from "../core/api.js";
 import { announce, qs, qsa } from "../core/dom.js";
-import { withinTime } from "../core/patience.js";
 import { readPref, writePref } from "../core/store.js";
 import { createConnection } from "./settings/connection.js";
 import { createDefaultModel } from "./settings/default-model.js";
@@ -63,6 +62,14 @@ export function init() {
     tabs.select(`tab-${pane.dataset.pane}`);
     setTimeout(() => { shown = false; }, 0);
   }, true);
+
+  // After a refused save: the page would stay on another pane, with nothing to see of the wrong field.
+  const wrong = qsa("[aria-invalid=true]", form);
+  for (const field of wrong) field.addEventListener("input", () => field.removeAttribute("aria-invalid"), { once: true });
+  if (wrong.length) {
+    tabs.select(`tab-${wrong[0].closest(".sp-pane").dataset.pane}`);
+    wrong[0].focus({ preventScroll: true }); // the reason is on top of the page
+  }
 
   const connections = watchConnections(form);
   watchChanges(form, connections.setEdits);
@@ -148,7 +155,7 @@ function watchConnections(form) {
 
   async function load() {
     try {
-      readiness = await withinTime((signal) => api.get("/api/readiness", { signal }));
+      readiness = await api.get("/api/readiness");
     } catch (error) {
       if (!isSignedOut(error)) overview.fail(messageOf(error));
     }

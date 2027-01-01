@@ -8,6 +8,13 @@
 
 {#- ---------------------------------------------------------------- fields -#}
 
+{#- What describes a field: its help, and after a refused save the reason. -#}
+{% macro described(field, own="") -%}
+  {%- set is_wrong = field in errors|map("first") -%}
+  {%- if is_wrong %} aria-invalid="true"{% endif -%}
+  {%- if is_wrong or own %} aria-describedby="{{ [field ~ '-error' if is_wrong, field ~ '-' ~ own if own]|select|join(' ') }}"{% endif -%}
+{%- endmacro %}
+
 {#- Secret inputs are write-only: the saved value is never rendered. The page
     only shows a masked hint (****abcd) taken from secret_setting_status(). -#}
 {% macro secret_input(field, label="API key", empty_placeholder="") -%}
@@ -15,7 +22,7 @@
   <div class="field">
     <label class="field__label" for="{{ field }}">{{ label }}</label>
     <input class="input" type="password" id="{{ field }}" name="{{ field }}" value=""
-           autocomplete="new-password" spellcheck="false"{% if s.source == 'env' %} aria-describedby="{{ field }}-state"{% endif %}
+           autocomplete="new-password" spellcheck="false"{{ described(field, "state" if s.source == "env") }}
            placeholder="{% if s.source == 'saved' %}Saved ({{ s.masked }}). Leave blank to keep.{% elif s.source == 'env' %}Leave blank to keep.{% else %}{{ empty_placeholder }}{% endif %}">
     {% if s.source == 'env' %}
     <p class="small muted" id="{{ field }}-state">The server environment sets the key <code>{{ s.masked }}</code>. A key you save here is used instead.</p>
@@ -32,7 +39,7 @@
   <div class="field">
     <label class="field__label" for="{{ field }}">{{ label }}</label>
     <input class="input" type="text" id="{{ field }}" name="{{ field }}" value="{{ values[field] }}" spellcheck="false"
-           placeholder="{{ placeholder }}"{% if help %} aria-describedby="{{ field }}-help"{% endif %}>
+           placeholder="{{ placeholder }}"{{ described(field, "help" if help) }}>
     {% if help %}<p class="help" id="{{ field }}-help">{{ help }}</p>{% endif %}
   </div>
 {%- endmacro %}
@@ -91,7 +98,7 @@
   {% if success %}{% call callout("ok", "Settings saved successfully") %}{% endcall %}{% endif %}
   {% if errors %}
   {% call callout("bad", "Nothing was saved.") %}
-    <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+    <ul>{% for field, error in errors %}<li id="{{ field }}-error">{{ error }}</li>{% endfor %}</ul>
     <p>Correct this and save again. If you entered a new key, enter it again too.</p>
   {% endcall %}
   {% endif %}
@@ -199,7 +206,7 @@
           {{ text_input("ollama_api_url", "Server URL", "http://localhost:11434", "The address as this app reaches it. The model must already be on that server.") }}
           <div class="field">
             <label class="field__label" for="ollama_timeout">Timeout in seconds</label>
-            <input class="input settings-number" type="number" id="ollama_timeout" name="ollama_timeout" value="{{ values.ollama_timeout }}" min="1" max="3600" aria-describedby="ollama_timeout-help">
+            <input class="input settings-number" type="number" id="ollama_timeout" name="ollama_timeout" value="{{ values.ollama_timeout }}" min="1" max="3600"{{ described("ollama_timeout", "help") }}>
             <p class="help" id="ollama_timeout-help">How long to wait for an answer. Large models on a small server need more.</p>
           </div>
         {% elif id == "azure-cs" %}

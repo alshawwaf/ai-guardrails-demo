@@ -91,7 +91,9 @@ export function otherModel({ checks, providers }) {
   // Ollama is never "missing", because it needs no key: it only counts once it has answered.
   const usable = Object.values(providers).filter((check) => check.provider !== model.provider &&
     (check.state === "ready" || (check.state === "not_tested" && check.provider !== "ollama")));
-  const best = usable.find((check) => check.state === "ready") ?? (model.state === "not_tested" && model.provider !== "ollama" ? null : usable[0]);
+  const ready = usable.filter((check) => check.state === "ready");
+  // "Installed" is less than an answer: the server has the model, and nobody has asked it yet.
+  const best = ready.find((check) => check.answered !== false) ?? ready[0] ?? (model.state === "not_tested" && model.provider !== "ollama" ? null : usable[0]);
   return best?.service ?? null;
 }
 

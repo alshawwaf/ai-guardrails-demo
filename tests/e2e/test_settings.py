@@ -139,6 +139,21 @@ def test_without_readiness_the_page_says_what_is_entered(open_page):
     expect(need(page, "project_mode").locator(".pill")).to_be_visible()
 
 
+def test_a_refused_field_is_marked_and_in_view(open_page):
+    page = open_page("/settings#azure-openai")
+    page.watch.expected = ["400"]
+    page.fill("#azure_openai_endpoint", "http://azure.example")
+    page.click("#tab-gemini")
+    page.click("text=Save changes")
+    field = page.locator("#azure_openai_endpoint")
+    expect(field).to_be_focused()
+    expect(field).to_have_attribute("aria-invalid", "true")
+    assert "must be an https:// URL" in page.evaluate("(id) => document.getElementById(id).textContent", field.get_attribute("aria-describedby").split()[0])
+    assert page.locator("[aria-invalid]").count() == 1
+    field.fill("")
+    assert field.get_attribute("aria-invalid") is None
+
+
 # ---- the default model ----------------------------------------------------------------
 
 
@@ -163,6 +178,19 @@ def test_the_default_model_is_chosen_from_the_list(open_page, app):
     page.select_option("#default_llm_provider", "openai")
     assert page.input_value("#default_llm_model") == "demo-model"
     assert page.inner_text("#settings-changes") == "One save for all services."
+
+
+def test_a_list_of_models_that_failed_is_read_again(open_page):
+    page = open_page("/settings#guardrails")
+    page.watch.expected = ["500"]
+    page.route("**/api/providers/models*", lambda route: route.fulfill(status=500, json={"error": "Busy."}))
+    page.click("#tab-default-model")
+    expect(page.locator("#default_llm_model-help")).to_contain_text("could not be read")
+    page.unroute("**/api/providers/models*")
+    page.click("#tab-guardrails")
+    with page.expect_response("**/api/providers/models*"):
+        page.click("#tab-default-model")
+    expect(page.locator("#default_llm_model-help")).not_to_contain_text("could not be read")
 
 
 def test_a_typed_model_is_kept_and_an_unknown_one_is_named(open_page, app):
