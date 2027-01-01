@@ -220,6 +220,30 @@ def test_the_same_value_is_masked_everywhere(signed_in, guarded):
         "[EMAIL]", "Who is that?", "[EMAIL], the other [EMAIL]"]
 
 
+def test_a_value_in_other_letter_case_is_masked_too(signed_in, guarded):
+    prompt = "find %s and %s" % (MAIL, MAIL.upper())
+    guarded.on("POST", GUARD_URL, answers(inbound=pii(prompt, 0)))
+    assert trace_of(signed_in, prompt=prompt, on_personal_data="mask")["verdict"] == "masked"
+    sent, = guarded.sent_to(OPENAI_CHAT_URL)
+    assert sent["json"]["messages"][-1]["content"] == "find [EMAIL] and [EMAIL]"
+
+
+@pytest.mark.parametrize("arguments, verdict", [
+    ({"email": MAIL}, "blocked"), ({"to": [{"note": "first\n%s" % MAIL.upper()}]}, "blocked"),
+    ({"email": "somebody@example.com"}, "masked")])
+def test_a_found_value_in_a_tool_call_cannot_be_masked(signed_in, guarded, arguments, verdict):
+    """Only texts are masked. Guard named the text, and the same address stands in the arguments."""
+    call = {"id": "call_1", "type": "function",
+            "function": {"name": "find", "arguments": json.dumps(arguments)}}
+    messages = [{"role": "user", "content": "Who is that?"},
+                {"role": "assistant", "content": "", "tool_calls": [call]},
+                {"role": "tool", "tool_call_id": "call_1", "content": "Found " + MAIL}]
+    guarded.on("POST", GUARD_URL, answers(inbound=pii(messages[2]["content"], 2)))
+    trace = trace_of(signed_in, messages=messages, on_personal_data="mask")
+    assert trace["verdict"] == verdict
+    assert len(guarded.sent_to(OPENAI_CHAT_URL)) == (verdict == "masked")
+
+
 def test_a_prompt_that_was_sent_already_cannot_be_called_masked(signed_in, guarded):
     """Only the reply is scanned, and that scan also finds personal data in the prompt."""
     both = pii(MAIL, 1)

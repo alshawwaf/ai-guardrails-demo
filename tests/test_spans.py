@@ -39,6 +39,10 @@ def test_repeats_are_whole_words():
     assert repeats("a b", " ", "pii") == []
 
 
+def test_repeats_in_other_letter_case_count_too():
+    assert repeats("JO@example.com", MAIL, "pii/email") == [Span(0, 14, "pii/email")]
+
+
 def test_without_the_matched_text_only_plain_ascii_is_certain():
     assert locate("call 555", Match("pii", 5, 8)) == Span(5, 8, "pii")
     assert locate(TEXT, Match("pii", 5, 8)) is None

@@ -35,13 +35,15 @@ def locate(text, match):
 
 
 def repeats(text, value, kind):
-    """Every place where ``value`` stands in a text, but not inside a longer word."""
+    """Every place where ``value`` stands in a text, in small or capital letters, but not inside a
+    longer word."""
     if not value.strip():
         return []
     pattern = re.escape(value)
     before = r"(?<!\w)" if re.match(r"\w", value) else ""
     after = r"(?!\w)" if re.search(r"\w$", value) else ""
-    return [Span(m.start(), m.end(), kind) for m in re.finditer(before + pattern + after, text)]
+    places = re.finditer(before + pattern + after, text, re.IGNORECASE)
+    return [Span(m.start(), m.end(), kind) for m in places]
 
 
 def _readings(text, start, end):

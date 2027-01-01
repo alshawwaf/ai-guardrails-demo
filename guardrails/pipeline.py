@@ -1,5 +1,6 @@
 """One guarded run: scan the prompt, ask the model, scan the reply."""
 
+import json
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -234,7 +235,8 @@ def _locate_matches(stage):
 def _decide(run, stage, all_located):
     hits = stage.scan.hits
     if stage.scan.flagged:
-        can_mask = run.request.mask_personal_data and all_located and _only_personal_data(stage)
+        can_mask = (run.request.mask_personal_data and all_located and _only_personal_data(stage)
+                    and not _found_in_tool_calls(stage))
         return "mask" if can_mask else "block"
     if stage.id == "outbound" and run.inbound.status != "off":
         # Guard looks at the prompt again next to the reply. The first scan reported that.
@@ -265,17 +267,54 @@ def _only_personal_data(stage):
     )
 
 
+def _found_values(stage):
+    """The personal data that was found, each as (text, type)."""
+    return list(dict.fromkeys(
+        (stage.messages[index]["content"][span.start:span.end], span.type)
+        for index, span in stage.spans if is_personal_data(span.type)))
+
+
+def _goes_on(stage, index):
+    """True when a message is still to be sent. Before a reply, everything has been sent already."""
+    return stage.id == "inbound" or index == len(stage.messages) - 1
+
+
+def _found_in_tool_calls(stage):
+    """True when a found value also stands in the arguments of a tool call, which are not masked."""
+    arguments = [text for index, message in enumerate(stage.messages) if _goes_on(stage, index)
+                 for call in message.get("tool_calls") or []
+                 for text in _texts_in(call["function"]["arguments"])]
+    return any(repeats(text, value, kind)
+               for value, kind in _found_values(stage) for text in arguments)
+
+
+def _texts_in(arguments):
+    """The names and values in the arguments of a tool call, without the escapes of JSON."""
+    try:
+        waiting = [json.loads(arguments)]
+    except ValueError:
+        return [arguments]
+    texts = []
+    while waiting:
+        value = waiting.pop()
+        if isinstance(value, dict):
+            waiting += [*value, *value.values()]
+        elif isinstance(value, list):
+            waiting += value
+        else:
+            texts.append(str(value))
+    return texts
+
+
 def _add_repeats(stage):
     """Find the same personal data wherever else it stands. Guard may name one place only, and
     a text that is called masked must not still hold the value."""
-    last = len(stage.messages) - 1
-    found = [(stage.messages[index]["content"][span.start:span.end], span.type)
-             for index, span in stage.spans if is_personal_data(span.type)]
+    found = _found_values(stage)
     for index, message in enumerate(stage.messages):
-        # Before a reply, everything has been sent already. The operator wrote the system prompt.
-        if (stage.id == "outbound" and index != last) or message["role"] in ("system", "developer"):
+        # The operator wrote the system prompt.
+        if not _goes_on(stage, index) or message["role"] in ("system", "developer"):
             continue
-        for value, kind in dict.fromkeys(found):
+        for value, kind in found:
             known = [span for at, span in stage.spans if at == index]
             stage.spans += [
                 (index, span) for span in repeats(message["content"], value, kind)
