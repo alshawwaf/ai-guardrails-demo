@@ -24,6 +24,8 @@ import requests
 from flask import Flask
 from werkzeug.security import generate_password_hash
 
+from guardrails.textsafe import clean_log_text
+
 PUBLIC_ENDPOINTS = {"login", "static", "health", "health_check"}
 SECRET_FIELDS = {
     "api_key": "DEMO_API_KEY",
@@ -755,8 +757,8 @@ def test_prompts_are_not_logged_in_full(app_module, logged_in_client, guard_conf
         assert not message.startswith(("Inbound:", "Outbound:"))
 
 
-def test_clean_log_text_redacts_credentials(app_module):
-    clean = app_module._clean_log_text
+def test_clean_log_text_redacts_credentials():
+    clean = clean_log_text
     key = "sk-" + secrets.token_hex(16)
     text = "Authorization: Bearer %s\tapi_key=%s url=https://x.test/?key=%s" % (key, key, key)
     out = clean(text)

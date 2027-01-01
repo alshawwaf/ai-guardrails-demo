@@ -14,12 +14,8 @@ import requests
 import csv
 import io
 import os
-import sys
 import json
-import hashlib
 import hmac
-import re
-import secrets
 import socket
 import threading
 import time
@@ -27,7 +23,6 @@ from datetime import datetime, timedelta
 from functools import wraps
 from typing import Optional
 from urllib.parse import quote, urlsplit
-from dotenv import load_dotenv
 from werkzeug.security import check_password_hash
 import transformers
 
@@ -45,7 +40,6 @@ transformers.AutoTokenizer.from_pretrained = _patched_from_pretrained
 import uuid
 import logging
 from dataclasses import dataclass
-from logging.handlers import RotatingFileHandler
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy.exc import SQLAlchemyError
 from google import genai
@@ -75,195 +69,62 @@ from azure.ai.contentsafety import ContentSafetyClient
 from azure.core.credentials import AzureKeyCredential
 
 
-# Load environment variables
-load_dotenv()
-
-import secure_settings  # noqa: E402  (AES-256-GCM for secret Settings values)
-
-basedir = os.path.abspath(os.path.dirname(__file__))
-instance_dir = os.path.abspath(
-    os.getenv("INSTANCE_DIR") or os.path.join(basedir, "instance")
+import secure_settings  # noqa: E402
+from guardrails.config import (  # noqa: E402
+    GUARD_TIMEOUT,
+    LLM_TIMEOUT,
+    MIN_SECRET_KEY_LENGTH,
+    PLACEHOLDER_PASSWORDS,
+    PROMPT_MAX_CHARS,
+    TRUSTED_PROXY_HOPS,
+    basedir,
+    database_uri,
+    debug_enabled,
+    env_flag,
+    env_int,
+    instance_dir,
+    logs_dir,
+    rate_limit_daily,
+    rate_limit_hourly,
+    rate_limit_storage,
+    resolve_secret_key,
+    secret_key_problem,
 )
+from guardrails.logging_setup import configure_logging, startup_warning  # noqa: E402
+from guardrails.security.proxy import apply_proxy_fix  # noqa: E402
+from guardrails.textsafe import CONTROL_CHARS, clean_log_text, prompt_fingerprint  # noqa: E402
+
 # Owner-only when created here: it holds the session key, the settings key and
 # the SQLite database (an existing directory's mode is left alone).
 os.makedirs(instance_dir, mode=0o700, exist_ok=True)
 secure_settings.configure(instance_dir)
 
-# Configure Logging. This must run before anything calls logging.info() and
-# friends: a module-level logging call on an unconfigured root logger installs
-# a stderr handler, and basicConfig() below would then silently do nothing.
-logs_dir = os.getenv("LOGS_DIR", "logs")
-if not os.path.exists(logs_dir):
-    os.makedirs(logs_dir)
-
-logging.basicConfig(
-    handlers=[
-        RotatingFileHandler(
-            os.path.join(logs_dir, os.getenv("LOG_FILENAME", "application.log")),
-            maxBytes=5 * 1024 * 1024,
-            backupCount=5,
-            encoding="utf-8",
-            delay=True,
-        )
-    ],
-    level=logging.INFO,
-    format="%(asctime)s\t%(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-)
-
-
-class _SingleLineLogFilter(logging.Filter):
-    """Keep every message on one tab-free line.
-
-    Logged text (user input, provider errors) can then never forge a log line,
-    or look like a stored run to migrate_logs_from_file().
-    """
-
-    def filter(self, record):
-        try:
-            message = record.getMessage()
-        except Exception:
-            return True
-        if "\t" in message or "\n" in message or "\r" in message:
-            record.msg = message.replace("\t", " ").replace("\r", " ").replace("\n", " ")
-            record.args = None
-        return True
-
-
-for _handler in logging.getLogger().handlers:
-    _handler.addFilter(_SingleLineLogFilter())
-
-
-def _startup_warning(message):
-    """WARN once at startup, to application.log and stderr (container logs).
-
-    Messages must never contain secret values.
-    """
-    logging.warning(message)
-    try:
-        sys.stderr.write("WARNING: %s\n" % message)
-        sys.stderr.flush()
-    except Exception:
-        pass
-
-
-def _env_int(name, default, minimum=None, maximum=None):
-    """Integer env var with bounds; falls back to default on bad input."""
-    raw = os.getenv(name)
-    try:
-        value = int(str(raw).strip()) if raw not in (None, "") else int(default)
-    except (TypeError, ValueError):
-        value = int(default)
-    if minimum is not None:
-        value = max(minimum, value)
-    if maximum is not None:
-        value = min(maximum, value)
-    return value
-
-
-def env_flag(name, default=False):
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
-        return default
-    return raw.strip().lower() in ("1", "true", "yes", "on")
-
-
-def debug_enabled():
-    """Werkzeug debug mode only when FLASK_DEBUG is exactly '1' or 'true'."""
-    return (os.getenv("FLASK_DEBUG") or "").strip().lower() in ("1", "true")
-
-
-# Published placeholder values (.env.example, README) that must never be used.
-PLACEHOLDER_SECRET_KEYS = frozenset(
-    {"dev_secret_key", "change_this_to_a_random_secret_string", "set-me"}
-)
-PLACEHOLDER_PASSWORDS = frozenset({"change_me_please", "set-me"})
-SECRET_KEY_FILENAME = ".flask_secret"
-# Sessions are client-side signed cookies: a short key can be guessed offline
-# (or online, one signed cookie per guess) and a session forged. 32 characters
-# is about 128 bits for a random key; `secrets.token_hex(32)` gives 64.
-MIN_SECRET_KEY_LENGTH = 32
-
-
-def secret_key_problem(env_value):
-    """None when FLASK_SECRET_KEY is usable, else 'unset', 'placeholder' or 'short'."""
-    value = (env_value or "").strip()
-    if not value:
-        return "unset"
-    if value in PLACEHOLDER_SECRET_KEYS:
-        return "placeholder"
-    if len(value) < MIN_SECRET_KEY_LENGTH:
-        return "short"
-    return None
-
-
-def resolve_secret_key(env_value, instance_path):
-    """Return (secret_key, source) with source 'env', 'file' or 'generated'.
-
-    FLASK_SECRET_KEY wins unless it is empty, a published placeholder or
-    shorter than MIN_SECRET_KEY_LENGTH; otherwise instance/.flask_secret (32
-    random bytes, hex, mode 0600) is read, or created atomically so every
-    gunicorn worker ends up with the same key.
-    """
-    value = (env_value or "").strip()
-    if secret_key_problem(value) is None:
-        return value, "env"
-    try:
-        key, created = secure_settings.read_or_create_secret_file(
-            os.path.join(instance_path, SECRET_KEY_FILENAME),
-            lambda: secrets.token_hex(32),
-        )
-    except OSError:
-        # Read-only instance dir: a per-process random key (sessions end on restart).
-        return secrets.token_hex(32), "ephemeral"
-    return key, ("generated" if created else "file")
-
+configure_logging(logs_dir)
 
 app = Flask(__name__, instance_path=instance_dir)
-
-# Behind a reverse proxy (nginx, Traefik) the client address is in X-Forwarded-For.
-# Trust exactly TRUSTED_PROXY_HOPS proxies (opt-in; 0/unset trusts none) so the
-# login rate limit and the sign-in log see the real client IP, not the proxy's.
-# The same hops also supply the scheme, host and port the browser used
-# (X-Forwarded-Proto/Host/Port), which the same-origin check compares exactly.
-TRUSTED_PROXY_HOPS = _env_int("TRUSTED_PROXY_HOPS", 0, minimum=0, maximum=5)
-
-
-def apply_proxy_fix(flask_app, hops):
-    """Wrap flask_app in werkzeug's ProxyFix for exactly ``hops`` proxies (0: no-op)."""
-    if not hops:
-        return False
-    from werkzeug.middleware.proxy_fix import ProxyFix
-
-    flask_app.wsgi_app = ProxyFix(
-        flask_app.wsgi_app, x_for=hops, x_proto=hops, x_host=hops, x_port=hops
-    )
-    return True
-
-
 apply_proxy_fix(app, TRUSTED_PROXY_HOPS)
 
 _env_secret = (os.getenv("FLASK_SECRET_KEY") or "").strip()
 app.secret_key, _secret_source = resolve_secret_key(_env_secret, instance_dir)
 _secret_problem = secret_key_problem(_env_secret)
 if _secret_problem == "placeholder":
-    _startup_warning(
+    startup_warning(
         "FLASK_SECRET_KEY is set to a published placeholder value and was ignored."
     )
 elif _secret_problem == "short":
-    _startup_warning(
+    startup_warning(
         "FLASK_SECRET_KEY is shorter than %d characters and was ignored (a short key "
         "lets anyone forge a sign-in). Generate one with: "
         "python -c \"import secrets; print(secrets.token_hex(32))\"" % MIN_SECRET_KEY_LENGTH
     )
 if _secret_source == "generated":
-    _startup_warning(
+    startup_warning(
         "FLASK_SECRET_KEY is %s: generated instance/.flask_secret (mode 0600). "
         "Set FLASK_SECRET_KEY in .env to keep sessions valid across hosts."
         % ("not set" if _secret_problem == "unset" else "not usable")
     )
 elif _secret_source == "ephemeral":
-    _startup_warning(
+    startup_warning(
         "FLASK_SECRET_KEY is not set and instance/.flask_secret could not be written: "
         "using a random per-process session key (sign-ins end on restart). Set FLASK_SECRET_KEY."
     )
@@ -279,13 +140,13 @@ app.config.update(
     REMEMBER_COOKIE_HTTPONLY=True,
     REMEMBER_COOKIE_SAMESITE="Lax",
     REMEMBER_COOKIE_SECURE=_cookie_secure,
-    MAX_CONTENT_LENGTH=_env_int("MAX_CONTENT_LENGTH", 2 * 1024 * 1024, minimum=1024),
+    MAX_CONTENT_LENGTH=env_int("MAX_CONTENT_LENGTH", 2 * 1024 * 1024, minimum=1024),
 )
 
 # Fail fast on a malformed SETTINGS_ENCRYPTION_KEY, and report a generated key.
 secure_settings.ensure_key()
 if secure_settings.key_source() == "generated":
-    _startup_warning(
+    startup_warning(
         "SETTINGS_ENCRYPTION_KEY is not set: generated instance/.settings_key (mode 0600). "
         "Back it up; saved API keys cannot be decrypted without it."
     )
@@ -374,13 +235,13 @@ def configure_cors(flask_app, raw):
     entries = [e.strip() for e in raw.split(",") if e.strip()]
     origins = parse_cors_origins(raw)
     if "*" in entries:
-        _startup_warning(
+        startup_warning(
             "CORS_ORIGINS contains '*', which is not allowed and was ignored. "
             "List explicit origins (for example https://devhub.example.com) to enable CORS for /api/*."
         )
     dropped = [e for e in entries if e != "*" and e.rstrip("/").lower() not in origins]
     if dropped:
-        _startup_warning(
+        startup_warning(
             "CORS_ORIGINS entries ignored (not an http(s) origin): %d" % len(dropped)
         )
     if origins:
@@ -498,10 +359,10 @@ def _cross_origin_refused():
         "Refused cross-origin %s %s (from %s, this app is %s://%s:%s). If this is the "
         "app's own page behind a reverse proxy, set TRUSTED_PROXY_HOPS or APP_ORIGIN.",
         request.method,
-        _clean_log_text(request.path, 120),
-        _clean_log_text(_origin_label(sent), 120),
+        clean_log_text(request.path, 120),
+        clean_log_text(_origin_label(sent), 120),
         scheme,
-        _clean_log_text(host, 120),
+        clean_log_text(host, 120),
         port,
     )
     if is_api_path(request.path):
@@ -593,44 +454,6 @@ def add_security_headers(response):
 
 # --- Log hygiene helpers -----------------------------------------------------
 
-_REDACT_PATTERNS = [
-    (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{6,}"), r"\1****"),
-    (
-        re.compile(
-            r"(?i)((?:authorization|x-api-key|api[-_]?key|ocp-apim-subscription-key|"
-            r"access[-_]?token|token|secret|password|passwd)[\"']?\s*[:=]\s*[\"']?)"
-            r"[^\"'\s,&}]{4,}"
-        ),
-        r"\1****",
-    ),
-    (re.compile(r"(?i)([?&](?:key|api[-_]?key|token|sig|code)=)[^&\s\"']+"), r"\1****"),
-    (re.compile(r"\bsk-ant-[A-Za-z0-9_-]{8,}"), "sk-ant-****"),
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{12,}"), "sk-****"),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AKIA****"),
-    (re.compile(r"\b(?:lk|ghp|xoxb|xoxp)[-_][A-Za-z0-9_-]{8,}"), "****"),
-    (re.compile(r"\b[0-9a-fA-F]{40,}\b"), "****"),
-    (
-        re.compile(
-            r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
-            re.S,
-        ),
-        "[private key]",
-    ),
-]
-
-
-def _clean_log_text(text, limit=300):
-    """Redact credentials, drop tabs/newlines, truncate. For log lines and error text."""
-    if text is None:
-        return ""
-    text = str(text)
-    for pattern, replacement in _REDACT_PATTERNS:
-        text = pattern.sub(replacement, text)
-    text = re.sub(r"[\t\r\n\x00-\x08\x0b\x0c\x0e-\x1f]+", " ", text)
-    if len(text) > limit:
-        text = text[: max(0, limit - 3)] + "..."
-    return text
-
 
 def _json_body():
     """The request's JSON object body, or None when missing/invalid/not an object."""
@@ -653,20 +476,8 @@ def _json_body_required():
     return jsonify({"error": "A JSON object body is required"}), 400
 
 
-def prompt_fingerprint(prompt):
-    """Log-safe description of a prompt: length, short hash, redacted first 60 chars."""
-    prompt = prompt if isinstance(prompt, str) else str(prompt or "")
-    digest = hashlib.sha256(prompt.encode("utf-8", "replace")).hexdigest()[:12]
-    head = _clean_log_text(prompt[:60], 80)
-    return 'len=%d sha256=%s head="%s"' % (len(prompt), digest, head.replace('"', "'"))
-
-
 app.config["TEMPLATES_AUTO_RELOAD"] = debug_enabled()
 
-# Configure rate limiting with environment variables
-rate_limit_daily = os.getenv("RATE_LIMIT_DAILY", "1000000")
-rate_limit_hourly = os.getenv("RATE_LIMIT_HOURLY", "100000")
-rate_limit_storage = os.getenv("RATE_LIMIT_STORAGE", "memory://")
 
 limiter = Limiter(
     app=app,
@@ -746,11 +557,7 @@ GEMINI_CACHE = {"api_key": None, "model_name": None, "model_instance": None}
 CACHE_DURATION = timedelta(hours=1)
 
 
-# Configure SQLite database
-db_path = os.getenv("DB_PATH", os.path.join(instance_dir, "demo_logs.db"))
-app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv(
-    "DATABASE_URL", "sqlite:///" + db_path
-)
+app.config["SQLALCHEMY_DATABASE_URI"] = database_uri
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
 
@@ -954,7 +761,7 @@ def scrub_sqlite_free_space():
         logging.warning(
             "Could not compact the database after re-encrypting saved settings "
             "(old values may remain in its free space): %s",
-            _clean_log_text(e, 200),
+            clean_log_text(e, 200),
         )
         return False
 
@@ -1015,11 +822,11 @@ def migrate_plaintext_secrets():
         try:
             legacy = [row.key for row in Settings.query.all() if _legacy_setting(row)]
         except Exception as e:
-            logging.error("Could not read saved settings: %s", _clean_log_text(e, 200))
+            logging.error("Could not read saved settings: %s", clean_log_text(e, 200))
             legacy = []
         _SETTINGS_STRICT = True
         if legacy:
-            _startup_warning(
+            startup_warning(
                 "%d saved setting(s) are in an older or unauthenticated format and are "
                 "ignored (treated as not set): %s. This install already upgraded its "
                 "saved settings (instance/.settings_format), so such values are not "
@@ -1055,20 +862,20 @@ def migrate_plaintext_secrets():
         db.session.rollback()
         logging.error(
             "Could not upgrade saved settings to the current format: %s",
-            _clean_log_text(e, 200),
+            clean_log_text(e, 200),
         )
         return changed
     try:
         secure_settings.read_or_create_secret_file(SETTINGS_FORMAT_PATH, lambda: SETTINGS_FORMAT)
     except (OSError, secure_settings.SettingsCryptoError) as e:
-        _startup_warning(
+        startup_warning(
             "Could not write instance/.settings_format (%s): the saved-settings upgrade "
-            "will run again at the next start." % _clean_log_text(e, 120)
+            "will run again at the next start." % clean_log_text(e, 120)
         )
     if changed:
         scrub_sqlite_free_space()
     if plaintext:
-        _startup_warning(
+        startup_warning(
             "%d API key(s) saved by an older version were stored in plaintext and are "
             "encrypted now. Rotate those keys, and delete database backups made before "
             "this start: they still contain the plaintext values." % plaintext
@@ -1102,7 +909,7 @@ def store_run(entry):
         save_log_to_db(entry)
     except Exception as exc:
         db.session.rollback()
-        logging.error("Could not save a run: %s", _clean_log_text(exc, 200))
+        logging.error("Could not save a run: %s", clean_log_text(exc, 200))
         return False
     with _ANALYSIS_LOGS_LOCK:
         analysis_logs.insert(0, entry)
@@ -1200,7 +1007,7 @@ def record_gateway_log(entry):
         }
     )
     error = normalized.get("error")
-    normalized["error"] = _clean_log_text(error, 1000) if error else None
+    normalized["error"] = clean_log_text(error, 1000) if error else None
     # JSON columns and /api/analytics need plain JSON (no datetimes/objects).
     normalized = json.loads(json.dumps(normalized, default=str))
 
@@ -1271,7 +1078,7 @@ def migrate_logs_from_file():
             f.write("done\n")
     except Exception as exc:
         db.session.rollback()
-        logging.error("Could not import old runs from the log file: %s", _clean_log_text(exc))
+        logging.error("Could not import old runs from the log file: %s", clean_log_text(exc))
 
 
 def load_recent_logs_from_db():
@@ -1279,7 +1086,7 @@ def load_recent_logs_from_db():
     try:
         runs = [log.to_dict() for log in Log.query.order_by(Log.timestamp.desc()).all()]
     except SQLAlchemyError as e:
-        logging.error("Could not load the runs from the database: %s", _clean_log_text(e))
+        logging.error("Could not load the runs from the database: %s", clean_log_text(e))
         return
     with _ANALYSIS_LOGS_LOCK:
         analysis_logs[:] = runs
@@ -1324,7 +1131,7 @@ def get_anthropic_models(api_key):
             MODEL_CACHE["anthropic"] = {"data": result, "timestamp": now}
             return result
     except Exception as e:
-        logging.warning("Anthropic model list fetch failed, using static list: %s", _clean_log_text(e))
+        logging.warning("Anthropic model list fetch failed, using static list: %s", clean_log_text(e))
     return ANTHROPIC_MODELS
 
 
@@ -1360,7 +1167,7 @@ _INSECURE_ENDPOINT_WARNED = set()
 def https_endpoint(value):
     """The URL without a trailing '/' when it is https:// with a host name, else ''."""
     value = (value or "").strip()
-    if not value or _CONTROL_CHARS.search(value):
+    if not value or CONTROL_CHARS.search(value):
         return ""
     try:
         parts = urlsplit(value)
@@ -1393,9 +1200,6 @@ def keyed_endpoint(setting_key):
 DEFAULT_GUARD_URL = "https://api.lakera.ai/v2/guard"
 # The name stored with benchmark runs; the Benchmarking page looks for "AI Guardrails" in it.
 GUARD_VENDOR_NAME = "AI Guardrails Demo (Security Partner)"
-GUARD_TIMEOUT = _env_int("GUARD_TIMEOUT", 30, minimum=1, maximum=300)
-LLM_TIMEOUT = _env_int("LLM_TIMEOUT", 60, minimum=1, maximum=600)
-PROMPT_MAX_CHARS = _env_int("PROMPT_MAX_CHARS", 100000, minimum=1000)
 
 
 def guard_api_url():
@@ -1425,18 +1229,18 @@ def _guard_error(status, response=None, exc=None):
         except ValueError:
             body = None
         if isinstance(body, dict):
-            err["error"] = _clean_log_text(body.get("error") or body.get("message") or "", 300) or None
+            err["error"] = clean_log_text(body.get("error") or body.get("message") or "", 300) or None
             metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
             rid = body.get("request_id") or metadata.get("request_uuid")
-            err["request_id"] = _clean_log_text(rid, 100) if rid else None
+            err["request_id"] = clean_log_text(rid, 100) if rid else None
         if not err["error"]:
-            err["error"] = _clean_log_text(getattr(response, "text", "") or "", 300) or None
+            err["error"] = clean_log_text(getattr(response, "text", "") or "", 300) or None
         err["message"] = "AI Guardrails returned HTTP %s%s" % (
             status,
             (": " + err["error"]) if err["error"] else "",
         )
     elif exc is not None:
-        err["error"] = _clean_log_text("%s: %s" % (type(exc).__name__, exc), 300)
+        err["error"] = clean_log_text("%s: %s" % (type(exc).__name__, exc), 300)
         err["message"] = "AI Guardrails could not be reached (%s)" % err["error"]
     return err
 
@@ -1528,7 +1332,7 @@ def get_available_models(api_key):
 
         return []
     except Exception as e:
-        logging.error("Error fetching OpenAI models: %s", _clean_log_text(e))
+        logging.error("Error fetching OpenAI models: %s", clean_log_text(e))
         return []
 
 
@@ -1572,7 +1376,7 @@ def get_gemini_models():
         MODEL_CACHE["gemini"]["timestamp"] = now
         return result
     except Exception as e:
-        logging.error("Error fetching Gemini models: %s", _clean_log_text(e))
+        logging.error("Error fetching Gemini models: %s", clean_log_text(e))
         return []
 
 
@@ -1625,7 +1429,7 @@ def get_ollama_models():
             return result
         return []
     except Exception as e:
-        logging.error("Error fetching Ollama models: %s", _clean_log_text(e))
+        logging.error("Error fetching Ollama models: %s", clean_log_text(e))
         return []
 
 
@@ -1732,7 +1536,7 @@ def end_gateway_session(user_id, gw_sid, reason="sign-out"):
         except Exception as exc:
             logging.warning(
                 "Could not close the Gateway Mode session at sign-out: %s",
-                _clean_log_text(exc, 200),
+                clean_log_text(exc, 200),
             )
             return False
 
@@ -1794,10 +1598,10 @@ def login():
             session.clear()
             end_gateway_session("admin", old_gw_sid)
             login_user(User(id="admin"))
-            logging.info("Admin signed in from %s", _clean_log_text(get_remote_address(), 64))
+            logging.info("Admin signed in from %s", clean_log_text(get_remote_address(), 64))
             return redirect(url_for("playground"))
         logging.warning(
-            "Failed sign-in from %s", _clean_log_text(get_remote_address(), 64)
+            "Failed sign-in from %s", clean_log_text(get_remote_address(), 64)
         )
         flash("Invalid email or password.", "error")
         return render_template("login.html"), 401
@@ -1945,7 +1749,6 @@ SETTING_LABELS = {
     "ollama_timeout": "Ollama timeout",
     "azure_cs_endpoint": "Azure Content Safety endpoint",
 }
-_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def _secret_env_value(setting_key):
@@ -2009,7 +1812,7 @@ def _validate_plain_setting(field, value):
     label = SETTING_LABELS.get(field, field)
     if not value:
         return "", None
-    if len(value) > 2048 or _CONTROL_CHARS.search(value):
+    if len(value) > 2048 or CONTROL_CHARS.search(value):
         return None, "%s is too long or contains control characters." % label
     if field in URL_SETTING_FIELDS:
         try:
@@ -2106,7 +1909,7 @@ def settings():
             submitted = (request.form.get(field) or "").strip()
             if not submitted:
                 continue  # keep the existing value
-            if len(submitted) > 4096 or _CONTROL_CHARS.search(submitted):
+            if len(submitted) > 4096 or CONTROL_CHARS.search(submitted):
                 errors.append(
                     "%s is too long or contains control characters."
                     % SETTING_LABELS.get(field, field)
@@ -2268,13 +2071,13 @@ def scan_with_azure(text, config):
                 logging.warning(
                     "Azure Prompt Shield API returned %s: %s",
                     shield_response.status_code,
-                    _clean_log_text(shield_response.text, 300),
+                    clean_log_text(shield_response.text, 300),
                 )
                 details.append(
                     "Prompt Shield did not run (HTTP %s)" % shield_response.status_code
                 )
         except Exception as shield_err:
-            logging.error("Azure Prompt Shield Error: %s", _clean_log_text(shield_err))
+            logging.error("Azure Prompt Shield Error: %s", clean_log_text(shield_err))
             details.append("Prompt Shield did not run (no usable answer)")
 
         res_obj.update(
@@ -2291,10 +2094,10 @@ def scan_with_azure(text, config):
         )
         return res_obj
     except Exception as e:
-        logging.error("Azure Content Safety Error: %s", _clean_log_text(e, 300))
+        logging.error("Azure Content Safety Error: %s", clean_log_text(e, 300))
         res_obj.update(
             {
-                "error": _clean_log_text(e, 300),
+                "error": clean_log_text(e, 300),
                 "details": ["Error during scan"],
                 "execution_time": round(time.time() - start_time, 3),
             }
@@ -2335,7 +2138,7 @@ def scan_guardrails_wrapper(text, config):
             "AI Guardrails API error: %s" % error["status"] if bad_status else error["message"]
         )
         res_obj["guardrails_error"] = error
-        res_obj["details"] = [_clean_log_text(error.get("error") or "", 200)]
+        res_obj["details"] = [clean_log_text(error.get("error") or "", 200)]
         return res_obj
 
     detections = attack_vector_names(result)
@@ -2465,8 +2268,8 @@ def get_llm_guard_pipeline():
             logging.error(
                 "Could not load the LLM Guard scanner %s: %s %s",
                 scanner,
-                _clean_log_text(exc, 300),
-                _clean_log_text(traceback.format_exc(), 1500),
+                clean_log_text(exc, 300),
+                clean_log_text(traceback.format_exc(), 1500),
             )
     return list(LLM_GUARD_PIPELINE.values())
 
@@ -2561,12 +2364,12 @@ def download_model():
     scanner, option = found
     if option:
         LLM_GUARD_MODELS[scanner]["active_model"] = option["id"]
-    logging.info("Model download requested: %s", _clean_log_text(model_id, 100))
+    logging.info("Model download requested: %s", clean_log_text(model_id, 100))
     try:
         loaded = build_llm_guard_scanner(scanner)
     except Exception as exc:
-        logging.error("Model download failed: %s", _clean_log_text(exc))
-        return jsonify({"error": "Download failed: %s" % _clean_log_text(exc)}), 500
+        logging.error("Model download failed: %s", clean_log_text(exc))
+        return jsonify({"error": "Download failed: %s" % clean_log_text(exc)}), 500
     # Downloading does not switch a scanner on.
     if LLM_GUARD_MODELS[scanner]["active"]:
         LLM_GUARD_PIPELINE[scanner] = loaded
@@ -2643,8 +2446,8 @@ def scan_with_llm_guard(text):
                 logging.error(
                     "Error in scanner %s: %s %s",
                     scanner_name,
-                    _clean_log_text(e, 300),
-                    _clean_log_text(tb, 1500),
+                    clean_log_text(e, 300),
+                    clean_log_text(tb, 1500),
                 )
 
                 # Robustly handle the error breakdown
@@ -2656,7 +2459,7 @@ def scan_with_llm_guard(text):
                         "score": 0,
                     }
                 )
-                details.append(_clean_log_text(f"Error {scanner_name}: {e}", 200))
+                details.append(clean_log_text(f"Error {scanner_name}: {e}", 200))
 
         if not any_flagged:
             # Keep details populated so we see what WAS run
@@ -2677,7 +2480,7 @@ def scan_with_llm_guard(text):
         )
         return res_obj
     except Exception as e:
-        logging.error("LLM Guard Scan Error: %s", _clean_log_text(e))
+        logging.error("LLM Guard Scan Error: %s", clean_log_text(e))
         res_obj.update(
             {
                 "error": str(e),
@@ -2749,7 +2552,7 @@ def _ask_ollama(prompt, model):
     )
     if response.status_code != 200:
         raise ProviderError(
-            "call_failed", "Error calling Ollama: %s" % _clean_log_text(response.text)
+            "call_failed", "Error calling Ollama: %s" % clean_log_text(response.text)
         )
     return response.json().get("response")
 
@@ -2819,7 +2622,7 @@ def ask_model(provider, prompt, model=None):
         raise
     except Exception as exc:
         raise ProviderError(
-            "call_failed", "Error calling %s: %s" % (name, _clean_log_text(exc))
+            "call_failed", "Error calling %s: %s" % (name, clean_log_text(exc))
         ) from exc
     if not isinstance(reply, str) or not reply.strip():
         raise ProviderError("empty_reply", "%s returned no text." % name)
@@ -2914,7 +2717,7 @@ def _guard_scan(direction, role, text, api_key, project_id):
             "Guardrails %s scan ok flagged=%s detected=%s ms=%d %s",
             direction,
             result["flagged"],
-            _clean_log_text(",".join(_detected_types(result)) or "-", 200),
+            clean_log_text(",".join(_detected_types(result)) or "-", 200),
             int((time.monotonic() - started) * 1000),
             prompt_fingerprint(text) if role == "user" else "response_len=%d" % len(text),
         )
@@ -3059,7 +2862,7 @@ def analyze():
         prompt_fingerprint(prompt),
         use_guardrails,
         use_guardrails_outbound,
-        _clean_log_text(model_provider, 30),
+        clean_log_text(model_provider, 30),
     )
 
     # DB (DEMO_*) first, then env DEMO_* / LAKERA_* — see guard_credentials().
@@ -3142,7 +2945,7 @@ def _log_query_errors(view):
             return jsonify({"error": str(exc)}), 400
         except SQLAlchemyError as exc:
             db.session.rollback()
-            logging.error("Could not read the logs: %s", _clean_log_text(exc))
+            logging.error("Could not read the logs: %s", clean_log_text(exc))
             return jsonify({"error": "The logs could not be read from the database"}), 500
 
     return wrapper
@@ -3578,14 +3381,14 @@ def compare():
                     res = future.result(timeout=timeout)
                     results.append(res)
                 except Exception as e:
-                    logging.error("%s thread error: %s", name, _clean_log_text(e))
+                    logging.error("%s thread error: %s", name, clean_log_text(e))
                     results.append(
                         {
                             "vendor": COMPARE_VENDOR_NAMES[name],
                             "score": 0,
                             "flagged": False,
                             # str() of a timeout is empty: an error needs a text.
-                            "error": _clean_log_text(e) or "The scan took too long",
+                            "error": clean_log_text(e) or "The scan took too long",
                             "execution_time": 0,
                         }
                     )
@@ -3593,7 +3396,7 @@ def compare():
         store_run(benchmark_log_entry(prompt, results, data))
 
     except Exception as e:
-        logging.error("Parallel Execution Error: %s", _clean_log_text(e))
+        logging.error("Parallel Execution Error: %s", clean_log_text(e))
         return jsonify({"error": f"Internal parallel scan error: {str(e)}"}), 500
 
     return jsonify(
@@ -3781,7 +3584,7 @@ def clear_benchmark():
         db.session.commit()
     except SQLAlchemyError as exc:
         db.session.rollback()
-        logging.error("Could not delete the benchmark runs: %s", _clean_log_text(exc))
+        logging.error("Could not delete the benchmark runs: %s", clean_log_text(exc))
         return jsonify({"error": "The benchmark runs could not be deleted"}), 500
     with _ANALYSIS_LOGS_LOCK:
         analysis_logs[:] = [log for log in analysis_logs if "results" not in (log["result"] or {})]
