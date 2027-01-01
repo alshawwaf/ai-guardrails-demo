@@ -20,6 +20,7 @@ Two things solve many problems:
 | The sign-in page comes back without a message | `SESSION_COOKIE_SECURE` is `true`, but the page was opened with `http://`. | Open it with `https://`, or set `SESSION_COOKIE_SECURE` to `false`. |
 | You have to sign in again | The sign-in ended after 8 hours without use or after 3 days, or the admin settings changed. | Sign in. The times are `SESSION_IDLE_MINUTES` and `SESSION_MAX_HOURS`. |
 | A change in `.env` does nothing | `docker compose restart` does not read `.env`. Or the value was also saved on the Settings page, which wins. | Run `docker compose up -d`, or change it on the Settings page. |
+| "no matching manifest for linux/arm64" or "exec format error" when Docker starts the app | The image is for Intel and AMD processors, and this computer has an ARM processor. | See [On an ARM computer](DEPLOYMENT.md#on-an-arm-computer). |
 | The browser cannot open the page | The app is still starting, or another program uses the port. | Read `docker compose logs web`. Change `APP_PORT` if the port is taken. |
 
 ## Blocked: cross-origin request refused
@@ -155,7 +156,7 @@ screen first: it has the exact names. The tables below are for looking up a code
 
 | Code | Cause | Fix |
 |---|---|---|
-| `lakera.no_key`, `lakera.bad_key_format`, `lakera.bad_key`, `lakera.rejected_format`, `lakera.rejected` | The Guard key is missing, damaged, revoked, or of another kind. | Copy a Guard API key from **AI Security > AI Guardrails > Settings > API Access**. It has 64 characters, 0 to 9 and a to f. |
+| `lakera.no_key`, `lakera.bad_key_format`, `lakera.bad_key`, `lakera.rejected_format`, `lakera.rejected` | The Guard key is missing, damaged, revoked, or of another kind. Or the management server could not ask the Check Point Portal: "Server said" shows it. | Copy a Guard API key from **AI Security > AI Guardrails > Settings > API Access**. It has 64 characters, 0 to 9 and a to f. If the connection is the problem, look at **Manage & Settings > Integrations & Services** in SmartConsole, and at the proxy and DNS of the server. |
 | `lakera.no_project`, `lakera.bad_project`, `lakera.project_not_found` | The project ID is missing or belongs to another organisation. | Copy it from the Projects page. |
 | `lakera.policy_error` | The project has no working policy. | Assign one in the portal. |
 | `lakera.rate_limited`, `lakera.service` | Too many requests, or a problem at AI Guardrails. | Wait and try again. |

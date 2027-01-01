@@ -26,7 +26,7 @@ It is not a service for several customers, not a place for real customer data, a
 | Pages | The content policy allows this server only: no inline scripts, no other host. Framing is refused unless you allow a site. |
 | Calls to AI services | One module sends them. A key goes to `https://` only (or to this computer itself), redirects are not followed, time and size are limited, and cloud metadata addresses are refused. The address behind a name is checked before the call only, so a name that changes its answer in between can pass. Gateway Mode has a client of its own, which never turns certificate checks off. |
 | Failed scans | They stop the run. An unclear answer counts as a failure, never as a pass. |
-| Records | `security.log` has sign-ins, changed settings (names only), deleted runs and changes through Gateway Mode, with the client address. |
+| Records | `security.log` has sign-ins, changed settings (their names, and the server of a changed address, never a key), deleted runs and changes through Gateway Mode, with the client address. |
 | Container | Runs without root, cannot change its own code, and has no extra rights. Packages and images are pinned, and CI scans the image. |
 
 ## What you should know
@@ -39,7 +39,9 @@ It is not a service for several customers, not a place for real customer data, a
 - **The default Ollama model is uncensored**, on purpose. Its replies can be offensive or wrong.
 - **Gateway Mode can change a real gateway.** It is off by default. Turn it on for a lab or your own computer, not on a shared site. Its security model is in
   [docs/GATEWAY_MODE.md](docs/GATEWAY_MODE.md#security-model).
-- **Known problems we accept** for now are listed with a reason and an end date in `.trivyignore.yaml`.
+- **Some packages have known problems.** The serious ones that have a fix and that we accept for now are in `.trivyignore.yaml`, with a reason and
+  an end date. That is not the full list: `make audit` also shows the smaller ones and those without a fix. They are about `transformers`, which
+  only LLM Guard uses.
 
 ## Before other people can reach it
 

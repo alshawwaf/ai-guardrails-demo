@@ -12,6 +12,9 @@ For the person who runs the app on a server: start it, put it behind HTTPS, keep
 
 You need Docker with Compose 2.24 or later. The commands are for Linux, macOS and Git Bash.
 
+The published image is for Intel and AMD processors (x86_64) only. Do you have a Mac with an Apple chip, or an ARM server? Read
+[On an ARM computer](#on-an-arm-computer) first.
+
 1. Get the code and make your settings file.
 
    ```bash
@@ -40,6 +43,22 @@ again. It then has no HTTPS, and a firewall such as ufw does not block the port.
 | delete everything, after one last backup to `backups/` | | `make destroy-data CONFIRM=yes` |
 
 `make help` lists all commands. Never add `-v` to `docker compose down`: it deletes the volumes.
+
+### On an ARM computer
+
+This means a Mac with an Apple chip, an ARM server or a Raspberry Pi. There is no image for them. The simplest way is to run the app on a
+computer with an Intel or AMD processor and open it from yours.
+
+Docker Desktop can also imitate such a processor. Tell Docker to use the x86_64 image, in the same terminal and before every
+`docker compose` command:
+
+```bash
+export DOCKER_DEFAULT_PLATFORM=linux/amd64
+docker compose up -d
+```
+
+This has not been tried with this app. Expect it to be slow, and LLM Guard may not run. Do not count on building the image yourself:
+the lock files of its packages are made for x86_64.
 
 ## Put it behind HTTPS
 
@@ -233,6 +252,7 @@ Sign-in, "Cross-origin request refused", failed scans and Ollama are in [TROUBLE
 The files are checked by automatic tests, and the migration, backup and restore scripts are tested with stand-ins for Docker. These
 parts have not been confirmed on a real host, so watch them the first time:
 
+- the x86_64 image on an ARM computer;
 - a deploy and the data move on a real Dokploy host;
 - the visitor address and `APP_ORIGIN` behind a real Cloudflare tunnel, and the right number of trusted proxies for a tunnel in
   front of another proxy;

@@ -28,11 +28,14 @@ The Playground needs one key and five minutes. Gateway Mode needs a lab, so prep
 | You need | Details |
 |---|---|
 | A management server | R82.20 (Management API 2.2). A Security Management Server or a Multi-Domain Server. |
-| A gateway or cluster | R82.20, in **Custom** Threat Prevention mode, licensed for AI Agent Security. |
+| A connection to the Check Point Portal | The management server must be connected to it and reach the internet, because it checks the Guard key there. In SmartConsole: **Manage & Settings > Integrations & Services**. |
+| A gateway or cluster | R82.20, in **Custom** Threat Prevention mode. AI Agent Security needs an AI Guardrails license. |
 | HTTPS Inspection | On for the gateway, in **Full** mode, with an outbound CA certificate. Gateway Mode can turn it on for you once the certificate exists. |
 | A demo computer | It runs this app. Its internet traffic passes through the gateway, and it trusts the outbound CA. |
 | An administrator | May edit Threat Prevention, install policy, and log in to the Management API. Content moderation also needs "Run One Time Script", and turning on HTTPS Inspection needs Access Control. |
 | A Guard API key and a project ID | From the Check Point Portal: **AI Security > AI Guardrails > Settings > API Access > Guard API keys**. It has 64 characters. A Platform API key does not work. |
+
+The preflight does not check the connection to the portal or the license, so look at both before the demo day.
 
 Two settings are often forgotten:
 
@@ -48,6 +51,8 @@ to show that they arrived.
 ## Switch it on
 
 ### In a lab, on a Linux computer behind the gateway
+
+The computer needs an Intel or AMD processor (x86_64), because the image is made for it.
 
 One script installs everything: it finds the outbound CA, installs Docker if it is missing, writes `.env`, builds the image and starts
 it. Then it walks you through the setup.

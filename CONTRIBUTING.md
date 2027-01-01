@@ -20,7 +20,7 @@ python app.py
 Open `http://127.0.0.1:9000` and sign in. This installs everything except LLM Guard, which the app does not need. `make install-ml` adds
 it, on Linux x86_64 with Python 3.12 only.
 
-With Docker, `make dev` builds the image, runs the code in this folder and restarts after a change. It has its own volumes.
+With Docker, `make dev` builds the image, runs the code in this folder and restarts after a change. It has its own volumes. The image is for x86_64.
 
 ### Without keys
 
