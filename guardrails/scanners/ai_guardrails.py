@@ -17,6 +17,8 @@ from guardrails.textsafe import clean_log_text
 
 ID = "guardrails"
 NAME = "Check Point AI Guardrails"
+ABOUT = "A cloud service. Your project has the policy."
+SETUP = "guardrails"
 COVERS = tuple(THREAT_KINDS)
 SCALE = "Confidence level of each detector, from l1 (confident) to l5 (unlikely)."
 NOTE = "The policy of your AI Guardrails project decides which detectors run."

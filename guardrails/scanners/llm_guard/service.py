@@ -19,6 +19,7 @@ _switch_lock = threading.Lock()
 _load_lock = threading.Lock()
 # Loading takes seconds and a lot of memory, so each scanner is loaded once and kept.
 _loaded = {}
+_loading = None  # key of the scanner that is being loaded at this moment
 
 
 def is_installed():
@@ -55,22 +56,25 @@ def is_loaded(scanner):
     return scanner.key in _loaded
 
 
+def loading_now():
+    """The scanner that is being loaded at this moment, or None."""
+    return SCANNERS.get(_loading)
+
+
 def load_scanners(keys):
     """({key: loaded scanner}, {key: reason of a failure}). Never downloads anything."""
     ready, problems = {}, {}
     # One at a time: two scans at once must not load the same model twice.
     with _load_lock:
         for key in keys:
-            scanner = SCANNERS[key]
             # Kept here as well: a scanner that is switched off now still finishes this scan.
             loaded = _loaded.get(key)
             if loaded is None:
-                if not is_downloaded(scanner):
+                if not is_downloaded(SCANNERS[key]):
                     problems[key] = "The model is not downloaded yet"
                     continue
                 try:
-                    logging.info("Loading the LLM Guard scanner %s", key)
-                    loaded = _loaded[key] = build_scanner(scanner)
+                    loaded = _loaded[key] = _load(key)
                 except Exception as exc:
                     logging.error("Could not load the LLM Guard scanner %s: %s", key,
                                   clean_log_text(traceback.format_exc(), 1500))
@@ -78,6 +82,16 @@ def load_scanners(keys):
                     continue
             ready[key] = loaded
     return ready, problems
+
+
+def _load(key):
+    global _loading
+    logging.info("Loading the LLM Guard scanner %s", key)
+    _loading = key
+    try:
+        return build_scanner(SCANNERS[key])
+    finally:
+        _loading = None
 
 
 def build_scanner(scanner):

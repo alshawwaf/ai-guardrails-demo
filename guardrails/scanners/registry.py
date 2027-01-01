@@ -6,6 +6,12 @@
     TIMEOUT_SECONDS              after this time nobody waits for an answer
     read_config()                its settings; needs an app context
     setup_problem(config)        why it cannot scan, or None
+    ABOUT                        one sentence about what it is
+    SETUP                        where somebody sets it up: a pane of the Settings page, or
+                                 "models" for the LLM Guard models
+    PROBLEM_STATES               optional, {problem: state} for a problem that is more exact
+                                 than "not_set_up"
+    activity(config)             optional, what a scan is doing right now, or None
     scan(messages, config, tools)  a result (scanners/result.py); needs no app context
 """
 
@@ -25,7 +31,12 @@ def _describe(vendor, problem):
     return {
         "id": vendor.ID,
         "name": vendor.NAME,
+        "about": vendor.ABOUT,
         "ready": problem is None,
+        # ready, not_set_up, or a more exact one: not_installed, off or no_models
+        "state": "ready" if problem is None
+        else getattr(vendor, "PROBLEM_STATES", {}).get(problem, "not_set_up"),
+        "setup": vendor.SETUP,
         "reason": problem,
         "covers": list(vendor.COVERS),
         "scale": vendor.SCALE,

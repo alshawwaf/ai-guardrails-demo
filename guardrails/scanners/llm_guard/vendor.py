@@ -13,7 +13,9 @@ from guardrails.scanners.result import empty_result, failed, finish, make_check,
 from guardrails.textsafe import clean_log_text
 
 ID = "llmguard"
-NAME = "LLM Guard (Open Source)"
+NAME = "LLM Guard"
+ABOUT = "Open source. Its models run on this server."
+SETUP = "models"
 COVERS = ("prompt_attack", "harmful_content")
 SCALE = "Risk score from -1 to 1. Above 0, the text is over the threshold of the scanner."
 NOTE = ("Runs on this server. Its models read the first 512 tokens of a text and know mostly "
@@ -22,6 +24,9 @@ NOTE = ("Runs on this server. Its models read the first 512 tokens of a text and
 TIMEOUT_SECONDS = 300
 BUSY = "LLM Guard is busy with another scan. Wait a moment, then try again."
 NOT_INSTALLED = "LLM Guard is not installed on this server"
+ALL_OFF = "No LLM Guard scanner is switched on"
+NO_MODELS = "The LLM Guard models are not downloaded yet"
+PROBLEM_STATES = {NOT_INSTALLED: "not_installed", ALL_OFF: "off", NO_MODELS: "no_models"}
 
 
 def read_config():
@@ -34,11 +39,20 @@ def setup_problem(config):
     if not service.is_installed():
         return NOT_INSTALLED
     if not config["active"]:
-        return "No LLM Guard scanner is switched on"
+        return ALL_OFF
     if not any(is_downloaded(SCANNERS[key]) or service.is_loaded(SCANNERS[key])
                for key in config["active"]):
-        return "The LLM Guard models are not downloaded yet"
+        return NO_MODELS
     return None
+
+
+def activity(config):
+    """What a scan is doing right now, or None when there is nothing special to say."""
+    scanner = service.loading_now()
+    if scanner is None:
+        return None
+    return "Loading the model for %s (%s). Only the first scan after a start waits for this." % (
+        scanner.label.lower(), scanner.size)
 
 
 def scan(messages, config, tools=()):

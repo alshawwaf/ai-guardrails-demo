@@ -121,7 +121,7 @@ def test_guard_scan_needs_a_key(signed_in, app):
 def test_azure_scan(signed_in, vendors):
     data = scan(signed_in, "azure").get_json()
     assert {"vendor", "score", "flagged", "details", "execution_time", "raw_response"} <= set(data)
-    assert data["vendor"] == "Azure AI" and data["flagged"] is False
+    assert data["vendor"] == "Azure AI Content Safety" and data["flagged"] is False
     assert data["details"] == ["Hate: 0", "SelfHarm: 0", "Sexual: 0", "Violence: 0",
                                "✓ No Jailbreak Detected"]
     shield, = vendors.sent_to(SHIELD_URL)
@@ -153,7 +153,7 @@ def test_azure_scan_error(signed_in, vendors):
 
 def test_llm_guard_scan(signed_in, vendors, llm_guard):
     data = scan(signed_in, "llmguard").get_json()
-    assert data["vendor"] == "LLM Guard (Open Source)"
+    assert data["vendor"] == "LLM Guard"
     assert data["flagged"] is False and data["details"] == ["✓ PromptInjection: risk score -1.0"]
     assert data["breakdown"] == [{"detector_type": "PromptInjection", "score": -1.0, "detected": False,
                                   "model": "protectai/deberta-v3-base-prompt-injection-v2"}]
@@ -193,7 +193,7 @@ def test_compare_runs_all_vendors(app, signed_in, vendors):
     data = response.get_json()
     assert set(data) == {"prompt", "results", "timestamp", "saved"}
     assert [r["vendor"] for r in data["results"]] == [
-        GUARD_VENDOR, "Azure AI", "LLM Guard (Open Source)"]
+        GUARD_VENDOR, "Azure AI Content Safety", "LLM Guard"]
     with app.app_context():
         row = Log.query.one()
         assert len(row.result_json["results"]) == 3 and row.result_json["multi_vendor"] is True
@@ -387,7 +387,7 @@ def test_compare_does_not_wait_for_a_vendor_that_hangs(signed_in, vendors, monke
         released.set()
     assert time.monotonic() - started < 10
     late = results[-1]
-    assert late["vendor"] == "LLM Guard (Open Source)"
+    assert late["vendor"] == "LLM Guard"
     assert late["error"] == "No answer within 0 seconds" and late["flagged"] is False
 
 

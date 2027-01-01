@@ -13,7 +13,9 @@ from guardrails.scanners.result import empty_result, finish, make_check, not_set
 from guardrails.settings.store import setting_value
 
 ID = "azure"
-NAME = "Azure AI"
+NAME = "Azure AI Content Safety"
+ABOUT = "A cloud service of Microsoft, in your Azure subscription."
+SETUP = "azure-cs"
 COVERS = ("prompt_attack", "harmful_content")
 SCALE = "Severity of each category: 0, 2, 4 or 6. Prompt Shield answers only yes or no."
 NOTE = ("The two checks that this app asks for look for harmful content and prompt attacks. "
