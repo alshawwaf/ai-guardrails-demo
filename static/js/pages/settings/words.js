@@ -12,6 +12,7 @@ const LOOK = {
 /** The pill of a check of /api/readiness: {text, tone, icon}. */
 export function lookOf(check) {
   if (check.id === "project_mode" && check.state === "ready") return { ...LOOK.ready, text: "Enforce mode" };
+  if (check.state === "ready" && check.answered === false) return { ...LOOK.ready, text: "Installed" };
   return LOOK[check.state] ?? LOOK.unknown;
 }
 
@@ -64,10 +65,14 @@ export function summary({ checks }) {
   if (model.state === "missing" || model.state === "failed") {
     return { tone: model.state === "failed" ? "bad" : "warn", icon: "error", title: "The default model does not answer yet", text: "Scans do not need a model, but a prompt gets no reply." };
   }
-  if (guard.state === "not_tested" || model.state === "not_tested") return { tone: "neutral", icon: "help", title: "Not tested yet", text: "Everything is entered. Test it before a demo." };
+  if (guard.state === "not_tested" || model.state === "not_tested") {
+    const title = guard.state === model.state ? "Not tested yet" : `${guard.state === "not_tested" ? "AI Guardrails" : "The default model"} is not tested yet`;
+    return { tone: "neutral", icon: "help", title, text: "Everything is entered. Test it before a demo." };
+  }
   if (policy.state === "attention") return { tone: "warn", icon: "alert", title: "Ready, but nothing will be blocked", text: "The project is in Detect mode. Attacks are reported and still reach the model." };
-  if (policy.state !== "ready") return { tone: "ok", icon: "check", title: "Scans and the model work", text: "Nobody knows yet whether the policy blocks." };
-  return { tone: "ok", icon: "check", title: "Ready for a demo", text: "The key works, the policy blocks, and the model answers." };
+  const answers = model.answered === false ? "the model is installed. Its first answer can take a minute" : "the model answers";
+  if (policy.state !== "ready") return { tone: "ok", icon: "check", title: "Scans work", text: `The key works and ${answers}. Nobody knows yet whether the policy blocks.` };
+  return { tone: "ok", icon: "check", title: "Ready for a demo", text: `The key works, the policy blocks, and ${answers}.` };
 }
 
 /** What the button on top tests: [service, …] and its words. */

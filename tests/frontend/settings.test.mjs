@@ -14,13 +14,22 @@ test("the headline names the first thing that stops a demo", () => {
   assert.equal(titleOf("missing", "unknown", "missing"), "AI Guardrails needs a key");
   assert.equal(titleOf("failed", "unknown", "ready"), "AI Guardrails does not work yet");
   assert.equal(titleOf("ready", "ready", "failed"), "The default model does not answer yet");
-  assert.equal(titleOf("not_tested", "unknown", "ready"), "Not tested yet");
+  assert.equal(titleOf("not_tested", "unknown", "ready"), "AI Guardrails is not tested yet");
+  assert.equal(titleOf("ready", "ready", "not_tested"), "The default model is not tested yet");
+  assert.equal(titleOf("not_tested", "unknown", "not_tested"), "Not tested yet");
   assert.equal(titleOf("ready", "attention", "ready"), "Ready, but nothing will be blocked");
   assert.equal(titleOf("ready", "ready", "ready"), "Ready for a demo");
 });
 
 test("a policy nobody knows is never called ready", () => {
-  assert.equal(titleOf("ready", "unknown", "ready"), "Scans and the model work");
+  assert.equal(titleOf("ready", "unknown", "ready"), "Scans work");
+});
+
+test("a model that is only installed is not said to answer", () => {
+  const installed = { ...model("ollama", "ready"), answered: false };
+  assert.match(summary(readiness("ready", "ready", installed)).text, /the model is installed/);
+  assert.match(summary(readiness("ready", "ready", { ...installed, answered: true })).text, /the model answers/);
+  assert.deepEqual([lookOf(installed).text, lookOf({ ...installed, answered: true }).text], ["Installed", "Works"]);
 });
 
 test("only a state that worked is green", () => {

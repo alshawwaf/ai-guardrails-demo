@@ -29,7 +29,8 @@ def ask(provider, messages, model=None, tools=None):
             exc.exchange.ms if exc.exchange else None, {"model": model}))
         raise
     remember(provider, provider_settings(provider), Contact(
-        True, "%s answered." % MODEL_PROVIDERS[provider].NAME, ms=result.exchange.ms,
+        True, "%s answered with the model %s." % (MODEL_PROVIDERS[provider].NAME, result.model or model),
+        ms=result.exchange.ms,
         details={"model": result.model}))
     return result
 

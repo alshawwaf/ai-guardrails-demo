@@ -55,6 +55,7 @@ def test_one_button_tests_what_a_demo_needs(open_page):
     expect(need(page, "guard").locator(".pill")).to_have_text("Works")
     expect(need(page, "project_mode").locator(".pill")).to_have_text("Enforce mode")
     expect(need(page, "model")).to_contain_text("Model: Ollama")
+    expect(need(page, "model").locator(".pill")).to_have_text("Installed")  # the test did not ask it anything
     expect(box(page, "guardrails")).to_contain_text("The key works.")
     expect(box(page, "guardrails").locator(".tag", has_text="Prompt attack")).to_be_visible()
     expect(page.locator("#tab-guardrails .settings-tabs__state")).to_have_attribute("data-state", "ready")
