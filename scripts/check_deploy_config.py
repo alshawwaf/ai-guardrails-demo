@@ -365,6 +365,9 @@ def dockerfile_problems(text):
     if torch is None or others is None or torch >= others:
         problems.append("Dockerfile: install requirements-torch first, in a step of its own; otherwise pip "
                         "downloads the GPU libraries.")
+    for step in steps:
+        if "pip install" in step and not ("--require-hashes" in step and "--no-deps" in step):
+            problems.append("Dockerfile: pip must install from the lock files only (--no-deps --require-hashes).")
     return problems
 
 
@@ -495,6 +498,7 @@ def self_test():
         ("root user", "USER app", "USER root", "as root"),
         ("no health check", "HEALTHCHECK", "LABEL", "health check"),
         ("torch not first", "-r requirements-torch.txt", "--upgrade pip", "GPU libraries"),
+        ("no hashes", "--no-deps --require-hashes -r requirements.txt", "-r requirements.txt", "lock files only"),
     ):
         expect(label, dockerfile_problems(changed("Dockerfile", old, new)), needle)
     ignore = _read(".dockerignore")

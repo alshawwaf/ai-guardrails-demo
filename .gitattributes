@@ -9,4 +9,5 @@ Dockerfile text eol=lf
 Makefile text eol=lf
 .env.example text eol=lf
 requirements*.txt text eol=lf
+requirements*.in text eol=lf
 scripts/*.py text eol=lf

@@ -1,0 +1,8 @@
+# Newer versions than llm-guard and presidio-anonymizer allow, because the versions
+# they ask for have known security problems. This is why the lock file is installed
+# with --no-deps. scripts/lock_requirements.py reads this file.
+
+# presidio-anonymizer asks for <44.1. It uses only the AES and padding classes.
+cryptography>=50
+# llm-guard asks for 0.44.1, for its JSON scanner. The app does not use that scanner.
+json-repair>=0.60.1

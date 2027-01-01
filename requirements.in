@@ -1,0 +1,14 @@
+# Everything in the image. requirements.txt is the lock file made from this list:
+# exact versions with hashes, for Linux on x86_64 and Python 3.12.
+# After a change: make lock
+-r requirements-web.in
+
+# LLM Guard, for the Benchmarking page. It demands exactly transformers 4.51.3, so the
+# known problems of that version cannot be fixed by an update. They are reviewed in
+# .trivyignore.yaml.
+llm-guard>=0.3.16
+transformers
+torch
+sentencepiece
+# The newest numpy that llm-guard's language packages were built for.
+numpy<2

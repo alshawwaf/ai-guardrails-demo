@@ -1,0 +1,6 @@
+# What the tests of the aiguard command line need, on Python 3.8 and later.
+# The command line itself needs no packages. After a change: make lock
+pytest
+pytest-timeout
+# Makes the throw-away certificates of the tests.
+cryptography

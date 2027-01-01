@@ -7,8 +7,9 @@ FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6
 
 WORKDIR /app
 
-# curl is for the health check.
+# The security fixes Debian made since the base image, and curl for the health check.
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
@@ -22,13 +23,14 @@ ENV PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
     REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
-# The CPU build of torch in a layer of its own. It is by far the largest
-# download, and the default build would add several GB of GPU libraries.
+# Exact versions with hashes (make lock). --no-deps because the lock files are complete,
+# and hold newer versions of two packages than others ask for (requirements-overrides.txt).
+# The CPU build of torch gets a layer of its own: it is by far the largest download.
 COPY requirements-torch.txt ./
-RUN pip install --no-cache-dir -r requirements-torch.txt
+RUN pip install --no-cache-dir --no-deps --require-hashes -r requirements-torch.txt
 
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --no-deps --require-hashes -r requirements.txt
 
 # Absolute paths, so the data folders do not depend on where the code runs from.
 ENV PYTHONUNBUFFERED=1 \
@@ -50,8 +52,11 @@ RUN groupadd --gid 10001 app \
 COPY . .
 RUN chmod 0755 scripts/*.sh
 
+# The commit this image was built from (.github/workflows/ci.yml).
 ARG GIT_SHA=dev
 ENV APP_VERSION=$GIT_SHA
+LABEL org.opencontainers.image.revision=$GIT_SHA \
+      org.opencontainers.image.source=https://github.com/alshawwaf/ai-guardrails-demo
 
 USER app
 EXPOSE 9000

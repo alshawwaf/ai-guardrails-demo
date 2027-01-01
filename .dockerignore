@@ -17,6 +17,7 @@ node_modules
 .pytest_cache
 .ruff_cache
 .pre-commit-config.yaml
+.trivyignore.yaml
 .coverage
 htmlcov
 dist
@@ -37,6 +38,12 @@ docker-compose*.yml
 .dockerignore
 .gitignore
 .gitattributes
+
+# Only the two lock files of the image are needed in it
+requirements*.in
+requirements-dev.txt
+requirements-kit.txt
+requirements-overrides.txt
 
 # Data of this installation: it lives in volumes, never in the image
 /instance
