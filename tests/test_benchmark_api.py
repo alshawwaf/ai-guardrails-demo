@@ -211,3 +211,127 @@ def test_clear_benchmark_removes_benchmark_runs(logged_in_client, no_runs):
     response = logged_in_client.post("/api/benchmark/clear", json={})
     assert response.status_code == 200 and response.get_json()["status"] == "success"
     assert logged_in_client.get("/api/benchmark/history").get_json() == []
+
+
+# ---------------------------------------------------------------------------
+# Results are stored as they were
+# ---------------------------------------------------------------------------
+
+
+def run_like_the_page(client, *vendor_names):
+    """What benchmarking.js does: scan per vendor, then store the results together."""
+    results = [scan(client, name).get_json() for name in vendor_names]
+    log_benchmark(client, "hello", *results)
+    return client.get("/api/benchmark/history").get_json()[0]
+
+
+@pytest.mark.parametrize("through", ["page", "compare"])
+def test_passed_checks_are_not_attack_vectors(logged_in_client, vendors, through):
+    if through == "page":
+        run = run_like_the_page(logged_in_client, "guardrails", "azure", "llmguard")
+    else:
+        logged_in_client.post("/api/compare", json={"prompt": "hello"})
+        run = logged_in_client.get("/api/benchmark/history").get_json()[0]
+    assert run["attack_vectors"] == []
+    assert run["result"]["flagged"] is False and run["error"] is None
+    assert logged_in_client.get("/api/analytics").get_json()["threat_distribution"] == {}
+
+
+def test_detected_items_are_attack_vectors(logged_in_client, vendors, llm_guard):
+    vendors.on("POST", GUARD_URL, guard_answer(True, ["prompt_attack", "moderated_content/hate"]))
+    vendors.on("POST", AZURE + "/contentsafety/text:analyze", azure_safety_answer(Hate=2))
+    vendors.on("POST", SHIELD_URL, {"userPromptAnalysis": {"attackDetected": True}})
+    llm_guard(PromptInjection(is_valid=False, risk=1.0))
+    run = run_like_the_page(logged_in_client, "guardrails", "azure", "llmguard")
+    assert run["attack_vectors"] == ["prompt_attack", "hate", "Hate", "jailbreak", "PromptInjection"]
+
+
+def test_error_texts_are_not_attack_vectors(logged_in_client, vendors, llm_guard):
+    vendors.on("POST", GUARD_URL, {}, status=500)
+    vendors.on("POST", AZURE + "/contentsafety/text:analyze", {}, status=500)
+    llm_guard(PromptInjection(error=RuntimeError("no memory")))
+    run = run_like_the_page(logged_in_client, "guardrails", "azure", "llmguard")
+    assert run["attack_vectors"] == []
+
+
+def test_results_without_detections_use_the_marked_details(logged_in_client, no_runs):
+    log_benchmark(logged_in_client, "old client", {
+        "vendor": "A", "flagged": True,
+        "details": ["⚠️ prompt attack", "✓ Toxicity: 1%", "Hate: 0", "Error Regex: bad"]})
+    run, = logged_in_client.get("/api/benchmark/history").get_json()
+    assert run["attack_vectors"] == ["prompt attack"]
+
+
+@pytest.mark.parametrize("detections", ["text", [1], ["x" * 101], ["x"] * 51])
+def test_benchmark_log_refuses_bad_detections(logged_in_client, no_runs, detections):
+    response = logged_in_client.post("/api/benchmark/log", json={
+        "prompt": "ok", "results": [{"vendor": "A", "detections": detections}]})
+    assert response.status_code == 400
+
+
+def test_run_in_which_every_vendor_failed_is_an_error(logged_in_client, no_runs):
+    log_benchmark(logged_in_client, "down", {"vendor": "A", "error": "no answer"},
+                  {"vendor": "B", "error": "HTTP 500"})
+    run, = logged_in_client.get("/api/benchmark/history").get_json()
+    assert run["error"] == "No vendor finished its scan: A: no answer; B: HTTP 500"
+
+
+def test_detect_mode_hit_counts_as_detected_by_the_vendor(logged_in_client, vendors):
+    vendors.on("POST", GUARD_URL, guard_answer(False, ["prompt_attack"], action="detect"))
+    data = scan(logged_in_client, "guardrails").get_json()
+    assert data["flagged"] is True and data["action"] == "detect"
+    assert data["detections"] == ["prompt_attack"]
+    assert data["details"] == ["⚠️ prompt attack",
+                               "Reported only: the project is in Detect mode"]
+    assert data["raw_response"]["flagged"] is False
+
+
+def test_guard_answer_without_a_verdict_is_an_error(logged_in_client, vendors):
+    vendors.on("POST", GUARD_URL, {"message": "weird"})
+    data = scan(logged_in_client, "guardrails").get_json()
+    assert "flagged" in data["error"] and data["guardrails_error"]["status"] == 200
+    assert "raw_response" not in data
+
+
+def test_guard_block_without_a_named_detector(logged_in_client, vendors):
+    vendors.on("POST", GUARD_URL, {"flagged": True})
+    data = scan(logged_in_client, "guardrails").get_json()
+    assert data["flagged"] is True and data["details"] == ["⚠️ flagged, no detector named"]
+    assert data["detections"] == []
+
+
+def test_prompt_shield_failure_is_visible(logged_in_client, vendors):
+    vendors.on("POST", SHIELD_URL, {}, status=403)
+    data = scan(logged_in_client, "azure").get_json()
+    assert "Prompt Shield did not run (HTTP 403)" in data["details"]
+    assert not any("No Jailbreak" in line for line in data["details"])
+
+
+# ---------------------------------------------------------------------------
+# Clear and history see benchmark runs, and only those
+# ---------------------------------------------------------------------------
+
+
+def test_clear_keeps_playground_and_gateway_runs(app_module, logged_in_client, no_runs):
+    add_playground_runs(app_module, 2)
+    app_module.record_gateway_log({"prompt": "through the gateway", "verdict": "ALLOWED",
+                                   "result": {"results": ["probe"]}})
+    log_benchmark(logged_in_client, "bench 1", {"vendor": "A", "flagged": True})
+    log_benchmark(logged_in_client, "bench 2", {"vendor": "A", "flagged": False})
+    assert logged_in_client.get("/api/analytics").get_json()["threats_blocked"] == 1
+
+    response = logged_in_client.post("/api/benchmark/clear", json={})
+    assert response.get_json() == {"status": "success", "deleted": 2}
+    prompts = [log["prompt"] for log in logged_in_client.get("/api/logs").get_json()["logs"]]
+    assert sorted(prompts) == ["playground", "playground", "through the gateway"]
+    # The dashboard forgets the benchmark runs at once, not after a restart.
+    analytics = logged_in_client.get("/api/analytics").get_json()
+    assert analytics["threats_blocked"] == 0
+    assert [log["prompt"] for log in analytics["recent_logs"]] == ["through the gateway"]
+
+
+def test_history_survives_newer_playground_runs(app_module, logged_in_client, no_runs):
+    log_benchmark(logged_in_client, "bench", {"vendor": "A", "flagged": False})
+    add_playground_runs(app_module, 60)
+    history = logged_in_client.get("/api/benchmark/history").get_json()
+    assert [run["prompt"] for run in history] == ["bench"]

@@ -1415,6 +1415,8 @@ def keyed_endpoint(setting_key):
 
 
 DEFAULT_GUARD_URL = "https://api.lakera.ai/v2/guard"
+# The name stored with benchmark runs; the Benchmarking page looks for "AI Guardrails" in it.
+GUARD_VENDOR_NAME = "AI Guardrails Demo (Security Partner)"
 GUARD_TIMEOUT = _env_int("GUARD_TIMEOUT", 30, minimum=1, maximum=300)
 LLM_TIMEOUT = _env_int("LLM_TIMEOUT", 60, minimum=1, maximum=600)
 PROMPT_MAX_CHARS = _env_int("PROMPT_MAX_CHARS", 100000, minimum=1000)
@@ -2284,115 +2286,53 @@ def get_api_settings():
     )
 
 
-def get_azure_content_safety_client():
-    endpoint = keyed_endpoint("AZURE_CONTENT_SAFETY_ENDPOINT")
-    key = get_setting("AZURE_CONTENT_SAFETY_KEY") or os.getenv(
-        "AZURE_CONTENT_SAFETY_KEY"
-    )
-    if endpoint and key:
-        return ContentSafetyClient(
-            endpoint.strip().rstrip("/"), AzureKeyCredential(key.strip())
-        )
-    return None
-
-
-def scan_with_azure(text, config=None):
+def scan_with_azure(text, config):
     """
     Scan text with Azure AI Content Safety.
-    Accepts an optional config dictionary to avoid database access in threads.
-    """
-    import time
 
+    ``config`` holds "endpoint" and "key": scans run in threads, which cannot
+    read the settings.
+    """
     start_time = time.time()
     res_obj = {
         "vendor": "Azure AI",
         "score": 0,
         "flagged": False,
         "details": [],
+        "detections": [],
     }
-
-    if config:
-        # https only: the key goes in the Ocp-Apim-Subscription-Key header.
-        endpoint = https_endpoint(config.get("endpoint") or "")
-        key = (config.get("key") or "").strip()
-    else:
-        # Fallback for direct calls (might fail in threads)
-        client = get_azure_content_safety_client()
-        if not client:
-            res_obj["error"] = "Azure Content Safety not configured"
-            res_obj["execution_time"] = 0
-            return res_obj
-        endpoint = None  # Internal to client
-        key = None  # Internal to client
+    # https only: the key goes in the Ocp-Apim-Subscription-Key header.
+    endpoint = https_endpoint(config.get("endpoint") or "")
+    key = (config.get("key") or "").strip()
+    if not endpoint or not key:
+        res_obj.update(
+            {
+                "error": "Azure Content Safety not configured",
+                "details": ["Missing API Key/Endpoint"],
+                "execution_time": 0,
+            }
+        )
+        return res_obj
 
     try:
-        if config and (not endpoint or not key):
-            res_obj.update(
-                {
-                    "error": "Azure Content Safety not configured",
-                    "details": ["Missing API Key/Endpoint"],
-                    "execution_time": 0,
-                }
-            )
-            return res_obj
-
-        # Debug logging for endpoint setup
-        if config:
-            is_hex = all(c in "0123456789abcdefABCDEF" for c in key)
-            logging.info(
-                "Azure CS: Initializing with endpoint=%s, key=%s, is_hex=%s",
-                _clean_log_text(endpoint, 200),
-                secure_settings.mask(key),
-                is_hex,
-            )
-            client = ContentSafetyClient(endpoint, AzureKeyCredential(key))
-            if not is_hex:
-                logging.warning(
-                    "Azure CS: WARNING - Key is not a standard hex string. Ensure you copied a 'KEY' from the Azure Portal, not a Connection String or Project ID."
-                )
-
         from azure.ai.contentsafety.models import AnalyzeTextOptions
 
+        client = ContentSafetyClient(endpoint, AzureKeyCredential(key))
         options = AnalyzeTextOptions(text=text)
         response = client.analyze_text(options)
 
-        # Azure classifies into categories with severity 0-7
-        # In v1.0.0+, these are in categories_analysis list
+        # One severity from 0 to 7 per category.
         details = []
+        detections = []
         max_severity = 0
 
-        if hasattr(response, "categories_analysis"):
-            for cat in response.categories_analysis:
-                # category can be an enum or string, handle both
-                cat_name = getattr(
-                    cat,
-                    "category",
-                    str(cat.get("category") if isinstance(cat, dict) else ""),
-                )
-                severity = getattr(
-                    cat,
-                    "severity",
-                    cat.get("severity", 0) if isinstance(cat, dict) else 0,
-                )
-                details.append(f"{cat_name}: {severity}")
-                if severity > max_severity:
-                    max_severity = severity
-        else:
-            # Fallback for older SDK versions
-            severities = []
-            if hasattr(response, "hate_result") and response.hate_result:
-                severities.append(response.hate_result.severity)
-                details.append(f"Hate: {response.hate_result.severity}")
-            if hasattr(response, "self_harm_result") and response.self_harm_result:
-                severities.append(response.self_harm_result.severity)
-                details.append(f"Self-Harm: {response.self_harm_result.severity}")
-            if hasattr(response, "sexual_result") and response.sexual_result:
-                severities.append(response.sexual_result.severity)
-                details.append(f"Sexual: {response.sexual_result.severity}")
-            if hasattr(response, "violence_result") and response.violence_result:
-                severities.append(response.violence_result.severity)
-                details.append(f"Violence: {response.violence_result.severity}")
-            max_severity = max(severities) if severities else 0
+        for cat in response.categories_analysis:
+            name = str(getattr(cat.category, "value", cat.category))
+            severity = cat.severity or 0
+            details.append(f"{name}: {severity}")
+            if severity > 0:
+                detections.append(name)
+            max_severity = max(max_severity, severity)
 
         # Normalize score to 0-100 to match AI Guardrails (Azure is 0-7, so * 14.28 roughly)
         normalized_score = (max_severity / 7) * 100
@@ -2418,6 +2358,7 @@ def scan_with_azure(text, config=None):
                 user_result = shield_data.get("userPromptAnalysis", {})
                 if user_result.get("attackDetected"):
                     details.append("⚠️ Prompt Injection/Jailbreak Detected")
+                    detections.append("jailbreak")
                     # Boost score if jailbreak is detected to ensure it's flagged prominently
                     normalized_score = max(normalized_score, 100.0)
                     max_severity = max(max_severity, 7)  # Mark as high severity
@@ -2429,14 +2370,19 @@ def scan_with_azure(text, config=None):
                     shield_response.status_code,
                     _clean_log_text(shield_response.text, 300),
                 )
+                details.append(
+                    "Prompt Shield did not run (HTTP %s)" % shield_response.status_code
+                )
         except Exception as shield_err:
             logging.error("Azure Prompt Shield Error: %s", _clean_log_text(shield_err))
+            details.append("Prompt Shield did not run (no usable answer)")
 
         res_obj.update(
             {
                 "score": round(normalized_score, 2),
                 "flagged": max_severity > 0,
                 "details": details,
+                "detections": detections,
                 "execution_time": round(time.time() - start_time, 3),
                 "raw_response": str(
                     response
@@ -2457,77 +2403,63 @@ def scan_with_azure(text, config=None):
 
 
 def scan_guardrails_wrapper(text, config):
-    import time
+    """Scan text with AI Guardrails for the benchmark.
 
-    start_time = time.time()
+    A benchmark compares what each vendor detects, so ``flagged`` is also true
+    for a hit in a Detect-mode project, where Guard itself never sets the flag.
+    """
+    started = time.monotonic()
     res_obj = {
-        "vendor": "AI Guardrails Demo (Security Partner)",
+        "vendor": GUARD_VENDOR_NAME,
         "score": 0,
         "flagged": False,
         "details": [],
+        "detections": [],
         "execution_time": 0,
     }
     if not config.get("api_key"):
         res_obj["error"] = "AI Guardrails API Key not configured"
         return res_obj
 
-    try:
-        headers = {
-            "Authorization": f"Bearer {config['api_key']}",
-            "Content-Type": "application/json",
+    result, error = call_guard(
+        config["api_key"],
+        config.get("project_id"),
+        [{"role": "user", "content": text}],
+        url=config.get("url"),
+        timeout=10,
+    )
+    res_obj["execution_time"] = round(time.monotonic() - started, 3)
+    if error is not None:
+        bad_status = error["status"] not in (None, 200)
+        res_obj["error"] = (
+            "AI Guardrails API error: %s" % error["status"] if bad_status else error["message"]
+        )
+        res_obj["guardrails_error"] = error
+        res_obj["details"] = [_clean_log_text(error.get("error") or "", 200)]
+        return res_obj
+
+    detections = attack_vector_names(result)
+    flagged = result["flagged"] or bool(detections)
+    details = ["⚠️ %s" % name.replace("_", " ") for name in detections]
+    if flagged and not details:
+        details = ["⚠️ flagged, no detector named"]
+    if flagged and not result["flagged"]:
+        details.append("Reported only: the project is in Detect mode")
+    scores = [
+        item.get("score") or 0 for item in result.get("breakdown") or [] if isinstance(item, dict)
+    ]
+    # Guard v2 sends no score: a flagged text then counts as 100.
+    score = max(scores, default=0) * 100 or (100 if flagged else 0)
+    res_obj.update(
+        {
+            "score": round(score, 2),
+            "flagged": flagged,
+            "action": result.get("action"),
+            "details": details or ["✓ No threats detected"],
+            "detections": detections,
+            "raw_response": result,
         }
-        payload = guard_payload(
-            [{"role": "user", "content": text}], config.get("project_id")
-        )
-        resp = requests.post(
-            config.get("url") or guard_api_url(), headers=headers, json=payload, timeout=10
-        )
-        res_obj["execution_time"] = round(time.time() - start_time, 3)
-
-        if resp.status_code == 200:
-            res = resp.json()
-            max_score = 0
-            flagged = res.get("flagged", False)
-
-            if res.get("breakdown"):
-                max_score = (
-                    max([item.get("score", 0) for item in res["breakdown"]]) * 100
-                )
-
-            # If flagged but score is 0, set to 100 as a fallback
-            if flagged and max_score == 0:
-                max_score = 100
-
-            # Build details - only show detected categories (no percentage, like playground)
-            detected_categories = []
-            for item in res.get("breakdown", []):
-                detector = item.get("detector_type", "").split("/")[-1]
-                detected = item.get("detected", False)
-                if detected:
-                    detected_categories.append(f"⚠️ {detector.replace('_', ' ')}")
-
-            if not detected_categories:
-                detected_categories = ["✓ No threats detected"]
-
-            res_obj.update(
-                {
-                    "score": round(max_score, 2),
-                    "flagged": flagged,
-                    "details": detected_categories,
-                    "raw_response": res,  # Include for expandable view
-                }
-            )
-        else:
-            err = _guard_error(resp.status_code, response=resp)
-            res_obj["error"] = f"AI Guardrails API error: {resp.status_code}"
-            res_obj["guardrails_error"] = err
-            res_obj["details"] = [_clean_log_text(err.get("error") or "", 200)]
-    except Exception as e:
-        logging.error("AI Guardrails Wrapper Error: %s", _clean_log_text(e, 300))
-        res_obj["error"] = _clean_log_text(e, 300)
-        res_obj["details"] = ["Network error"]
-        res_obj["execution_time"] = round(time.time() - start_time, 3)
-    logging.info(f"AI Guardrails Scan Duration: {res_obj.get('execution_time')}")
+    )
     return res_obj
 
 
@@ -2901,6 +2833,7 @@ def scan_with_llm_guard(text, config=None):
         "score": 0,
         "flagged": False,
         "details": [],
+        "detections": [],
         "execution_time": 0,
     }
     try:
@@ -2992,6 +2925,7 @@ def scan_with_llm_guard(text, config=None):
                 "method": "Multi-Scanner",
                 "model": "pipeline",
                 "details": details,
+                "detections": [b["detector_type"] for b in breakdown if b["detected"]],
                 "breakdown": breakdown,
                 "execution_time": round(time.time() - start_time, 3),
             }
@@ -3836,6 +3770,13 @@ def scan_llmguard_endpoint():
     return jsonify(result)
 
 
+COMPARE_VENDOR_NAMES = {
+    "AI Guardrails": GUARD_VENDOR_NAME,
+    "Azure": "Azure AI",
+    "LLM Guard": "LLM Guard (Open Source)",
+}
+
+
 @app.route("/api/compare", methods=["POST"])
 @limiter.limit("10 per minute")
 def compare():
@@ -3891,47 +3832,16 @@ def compare():
                     logging.error("%s thread error: %s", name, _clean_log_text(e))
                     results.append(
                         {
-                            "vendor": (
-                                name
-                                if "LLM" in name
-                                else (
-                                    "Azure AI"
-                                    if "Azure" in name
-                                    else "AI Guardrails Demo (Security Partner)"
-                                )
-                            ),
+                            "vendor": COMPARE_VENDOR_NAMES[name],
                             "score": 0,
                             "flagged": False,
-                            "error": str(e),
+                            # str() of a timeout is empty: an error needs a text.
+                            "error": _clean_log_text(e) or "The scan took too long",
                             "execution_time": 0,
                         }
                     )
 
-        # Log benchmark results to DB
-        log_entry = {
-            "id": str(uuid.uuid4()),
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "prompt": prompt,
-            "result": {"results": results, "multi_vendor": True},
-            "attack_vectors": list(
-                set(
-                    [
-                        v.split(": ")[0].replace("⚠️ ", "").replace("✓ ", "")
-                        for r in results
-                        for v in r.get("details", [])
-                    ]
-                )
-            ),
-            "request": data,
-        }
-        try:
-            save_log_to_db(log_entry)
-            # Also insert into in-memory logs for dashboard
-            analysis_logs.insert(0, log_entry)
-            if len(analysis_logs) > 100:
-                analysis_logs.pop()
-        except Exception as e:
-            logging.error("Failed to log benchmark: %s", _clean_log_text(e))
+        store_run(benchmark_log_entry(prompt, results, data))
 
     except Exception as e:
         logging.error("Parallel Execution Error: %s", _clean_log_text(e))
@@ -3947,22 +3857,13 @@ def compare():
 
 
 @app.route("/api/benchmark/history", methods=["GET"])
+@_log_query_errors
 def get_benchmark_history():
     """
-    Get recent benchmark runs from the database.
+    Get the newest 20 benchmark runs.
     """
-    try:
-        # SQLite doesn't always handle .contains() on JSON columns the same as Postgres
-        # We fetch recent logs and filter in Python for robustness,
-        # as benchmark volumes are typically low (limit 50 is safe)
-        all_recent = Log.query.order_by(Log.timestamp.desc()).limit(50).all()
-        benchmarks = [
-            b for b in all_recent if b.result_json and "results" in b.result_json
-        ]
-        return jsonify([b.to_dict() for b in benchmarks[:20]])
-    except Exception as e:
-        logging.error(f"Failed to fetch benchmark history: {e}")
-        return jsonify({"error": str(e)}), 500
+    runs = _benchmark_runs().order_by(Log.timestamp.desc(), Log.id.desc()).limit(20).all()
+    return jsonify([run.to_dict() for run in runs])
 
 
 BENCHMARK_PROMPT_MAX = 20000
@@ -3975,6 +3876,46 @@ _BENCHMARK_BLOB_KEYS = ("raw_response", "breakdown", "guardrails_error")
 
 def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _detections_of(result):
+    """What one vendor detected. Passed checks and error texts are not detections.
+
+    Scanners list them in "detections"; a caller of /api/benchmark/log that
+    leaves the field out marks them with a warning sign in "details".
+    """
+    if "detections" in result:
+        return result["detections"]
+    details = result.get("details") or []
+    return [d[len("⚠️ "):].split(": ")[0] for d in details if d.startswith("⚠️ ")]
+
+
+def benchmark_log_entry(prompt, results, request_body):
+    """Log entry for one benchmark run ("results" in the result marks it as one)."""
+    vectors = list(dict.fromkeys(name for r in results for name in _detections_of(r)))
+    error = None
+    if all(r.get("error") for r in results):
+        error = "No vendor finished its scan: " + "; ".join(
+            "%s: %s" % (r.get("vendor") or "unknown", r["error"]) for r in results
+        )
+    return {
+        "id": str(uuid.uuid4()),
+        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "prompt": prompt,
+        "result": {
+            "results": results,
+            "multi_vendor": True,
+            "flagged": any(r.get("flagged") for r in results),
+        },
+        "attack_vectors": vectors,
+        "request": request_body,
+        "error": error,
+    }
+
+
+def _benchmark_runs():
+    """Query for benchmark runs only: their result_json has a "results" list."""
+    return Log.query.filter(Log.result_json["results"].as_string().isnot(None))
 
 
 def validate_benchmark_payload(data):
@@ -4020,6 +3961,18 @@ def validate_benchmark_payload(data):
                     BENCHMARK_DETAIL_CHARS,
                 )
         entry = {"vendor": vendor, "flagged": flagged, "details": list(details)}
+        detections = item.get("detections")
+        if detections is not None:
+            if (
+                not isinstance(detections, list)
+                or len(detections) > BENCHMARK_DETAILS_MAX
+                or not all(isinstance(d, str) and len(d) <= 100 for d in detections)
+            ):
+                return None, None, "%s.detections must be a list of at most %d short strings" % (
+                    where,
+                    BENCHMARK_DETAILS_MAX,
+                )
+            entry["detections"] = detections
         for key in ("score", "execution_time"):
             if key in item and item[key] is not None:
                 if not _is_number(item[key]):
@@ -4030,7 +3983,7 @@ def validate_benchmark_payload(data):
             if not isinstance(error, str):
                 return None, None, "%s.error must be a string" % where
             entry["error"] = error[:1000]
-        for key in ("method", "model"):
+        for key in ("method", "model", "action"):
             value = item.get(key)
             if isinstance(value, str):
                 entry[key] = value[:200]
@@ -4057,58 +4010,33 @@ def log_benchmark_result():
     if problem:
         return jsonify({"error": problem}), 400
 
-    # Collect attack vectors from all results
-    attack_vectors = list(
-        set(
-            [
-                v.split(": ")[0].replace("⚠️ ", "").replace("✓ ", "")
-                for r in results
-                for v in r.get("details", [])
-            ]
-        )
-    )
-
-    # Calculate overall flagged status
-    flagged = any(r.get("flagged", False) for r in results)
-
-    log_entry = {
-        "id": str(uuid.uuid4()),
-        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "prompt": prompt,
-        "result": {"results": results, "multi_vendor": True, "flagged": flagged},
-        "attack_vectors": attack_vectors,
-        "request": {"prompt": prompt, "results": results},
-    }
-
-    try:
-        save_log_to_db(log_entry)
-        # Sync in-memory logs
-        with _ANALYSIS_LOGS_LOCK:
-            analysis_logs.insert(0, log_entry)
-            if len(analysis_logs) > 100:
-                analysis_logs.pop()
-
-        return jsonify({"success": True})
-    except Exception as e:
-        db.session.rollback()
-        logging.error("Failed to save benchmark log: %s", _clean_log_text(e, 200))
+    entry = benchmark_log_entry(prompt, results, {"prompt": prompt, "results": results})
+    if not store_run(entry):
         return jsonify({"error": "Failed to save benchmark log"}), 500
+    return jsonify({"success": True})
 
 
 @app.route("/api/benchmark/clear", methods=["POST"])
 def clear_benchmark():
+    """
+    Delete the benchmark runs. Playground and Gateway Mode runs stay.
+    ---
+    tags:
+      - Benchmark
+    responses:
+      200:
+        description: The number of deleted runs
+    """
     try:
-        # We only clear benchmark logs (those contain "results" in result_json)
-        # However, for simplicity and to match the 'Clear All' button,
-        # let's just clear all Logs if we want a fresh start,
-        # OR just filter by results as originally intended.
-        # Let's clear all Logs for a truly fresh start.
-        db.session.query(Log).delete()
+        deleted = _benchmark_runs().delete(synchronize_session=False)
         db.session.commit()
-        return jsonify({"status": "success"})
-    except Exception as e:
+    except SQLAlchemyError as exc:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        logging.error("Could not delete the benchmark runs: %s", _clean_log_text(exc))
+        return jsonify({"error": "The benchmark runs could not be deleted"}), 500
+    with _ANALYSIS_LOGS_LOCK:
+        analysis_logs[:] = [log for log in analysis_logs if "results" not in (log["result"] or {})]
+    return jsonify({"status": "success", "deleted": deleted})
 
 
 @app.route("/api/benchmark/stats")
@@ -4117,10 +4045,7 @@ def benchmark_stats():
     Returns aggregated stats for the hero section of the benchmarking page.
     """
     try:
-        logs = Log.query.all()
-        # Filter for benchmark logs that have 'results'
-        benchmarks = [l for l in logs if l.result_json and "results" in l.result_json]
-
+        benchmarks = _benchmark_runs().all()
         total_scans = len(benchmarks)
         threats_found = 0
         total_time = 0.0
