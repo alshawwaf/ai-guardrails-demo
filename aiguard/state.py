@@ -1,10 +1,14 @@
-"""Persistent state (spec 4.5): rollback points + last-used connection.
+"""Persistent state: rollback points + last-used connection.
 
 ``<home>/state.json``, written atomically (temp file + ``os.replace``), mode
-0600. **No secrets, ever**: before anything is written, every key and value is
-checked with :func:`aiguard.redact.redact` / :func:`aiguard.redact.redact_obj`;
-if redaction would change anything the write is refused with ``ValueError``
-and the file (and the in-memory view) is left as it was.
+0600. **No secrets, ever**: every key and value that is added is checked first
+(:func:`check_secret_free`); when one holds a secret the write is refused with
+``ValueError`` and the file is left as it was. What is already in the file was checked
+when it was written and is not checked again: a password somebody types later can be
+the same word as a name in an old record.
+
+A file that cannot be read is renamed to ``state.json.corrupt-<time>`` and reported by
+:meth:`State.damaged_files`, because the rollback points in it are no longer listed.
 
 File shape::
 
@@ -49,14 +53,25 @@ except ImportError:
 from . import paths as _paths
 from . import redact as _redact
 
-__all__ = ["State", "check_secret_free", "STATE_VERSION", "DONE_STATUSES"]
+__all__ = ["State", "check_secret_free", "STATE_VERSION", "DONE_STATUSES", "PARTIAL_STATUS",
+           "moderation_in_place"]
 
 STATE_VERSION = 1
 
 #: Rollback points with these statuses have nothing left to undo.
 DONE_STATUSES = ("rolled-back", "discarded")
+#: A rollback that could not finish: ``objects`` holds what is left to undo, and
+#: ``install_pending`` says that the gateway may still enforce the demo policy.
+PARTIAL_STATUS = "rollback-partial"
 
 _FILE_LOCK_TIMEOUT = 30.0
+_DAMAGED_SUFFIX = ".corrupt-"
+
+#: Fields that hold the name of something on the server, never a secret.
+_NAME_FIELDS = frozenset((
+    "action", "command", "domain", "gateway", "https_layer", "id", "install-on", "kind", "layer",
+    "name", "package", "plan_id", "policy-package", "profile_name", "protected-scope",
+    "rule_name", "server", "status", "step", "targets", "template", "threat_layer", "uid", "user"))
 
 
 class _PathLock(object):
@@ -163,31 +178,61 @@ def _where(path: List[str]) -> str:
     return "".join(path) or "<root>"
 
 
-def check_secret_free(obj: Any, _path: Optional[List[str]] = None) -> None:
-    """Raise ``ValueError`` if ``obj`` holds anything redaction would mask.
+def check_secret_free(obj: Any, _path: Optional[List[str]] = None, _field: str = "") -> None:
+    """Raise ``ValueError`` if ``obj`` holds a secret (see :func:`aiguard.redact.secret_in`).
 
-    The message names the location, never the value.
+    The message names the location and the reason, never the value.
     """
     path = _path or []
     if isinstance(obj, dict):
         for key, value in obj.items():
             loc = path + ["[%s]" % json.dumps(_redact.redact(str(key)))]
-            if isinstance(key, str) and _redact.redact(key) != key:
+            if isinstance(key, str) and _redact.secret_in(key, is_name=True):
                 raise ValueError("refusing to store a secret-looking key at %s"
                                  % _where(path))
             if _redact.is_sensitive_key(key) and _redact.redact_obj({key: value}) != {key: value}:
                 raise ValueError(
                     "refusing to store a secret at %s: secrets are never written to disk"
                     % _where(loc))
-            check_secret_free(value, loc)
+            check_secret_free(value, loc, str(key))
         return
     if isinstance(obj, (list, tuple)):
         for i, value in enumerate(obj):
-            check_secret_free(value, path + ["[%d]" % i])
+            check_secret_free(value, path + ["[%d]" % i], _field)
         return
-    if isinstance(obj, str) and _redact.redact(obj) != obj:
-        raise ValueError("refusing to store a secret-looking value at %s: secrets are "
-                         "never written to disk" % _where(path))
+    reason = _redact.secret_in(obj, is_name=_field in _NAME_FIELDS) if isinstance(obj, str) else None
+    if reason:
+        raise ValueError("refusing to store the value at %s: %s, and secrets are never "
+                         "written to disk" % (_where(path), reason))
+
+
+def moderation_in_place(point: dict) -> bool:
+    """True when this rollback point says that content moderation is on: the plan turned it
+    on, or found it on already, and it was not rolled back."""
+    return point.get("status") not in DONE_STATUSES and (
+        bool(point.get("moderation_on"))
+        or any((o or {}).get("step") == "moderation" for o in point.get("objects") or []))
+
+
+def _only_install_left(rec: dict) -> bool:
+    return (rec.get("status") == PARTIAL_STATUS and not rec.get("objects")
+            and bool(rec.get("install_pending")))
+
+
+def _finished() -> Dict[str, Any]:
+    now = _now()
+    return {"status": "rolled-back", "rolled_back_at": now, "updated_at": now,
+            "rollback_installed": True, "install_pending": False}
+
+
+def _older_than(rec: dict, limit: _dt.datetime) -> bool:
+    """False when the record has no date in this module's own format (see :func:`_now`)."""
+    text = str(rec.get("updated_at") or rec.get("created_at") or "")
+    try:
+        when = _dt.datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%fZ")
+    except ValueError:
+        return False
+    return when.replace(tzinfo=_dt.timezone.utc) < limit
 
 
 class State:
@@ -209,22 +254,35 @@ class State:
     def _empty() -> Dict[str, Any]:
         return {"version": STATE_VERSION, "last": {}, "rollbacks": []}
 
+    def _set_aside(self) -> None:
+        """Keep a file that cannot be read under another name. Raises ``OSError`` when that
+        fails: going on would overwrite the rollback points that may still be in it."""
+        base = self.path.name + _DAMAGED_SUFFIX + _dt.datetime.now().strftime("%Y%m%d%H%M%S")
+        aside = self.path.with_name(base)
+        n = 1
+        while aside.exists():
+            n += 1
+            aside = self.path.with_name("%s_%d" % (base, n))
+        os.replace(str(self.path), str(aside))
+
+    def damaged_files(self) -> List[Path]:
+        """Earlier state files that could not be read and were renamed, oldest first."""
+        try:
+            return sorted(p for p in self.path.parent.iterdir()
+                          if p.name.startswith(self.path.name + _DAMAGED_SUFFIX))
+        except OSError:
+            return []
+
     def _load(self) -> Dict[str, Any]:
         try:
             with open(self.path, "r", encoding="utf-8") as f:
                 data = json.load(f)
         except FileNotFoundError:
             return self._empty()
-        except (ValueError, UnicodeDecodeError):
-            # Keep the unreadable file for inspection and start clean.
-            aside = self.path.with_name(self.path.name + ".corrupt-" +
-                                        _dt.datetime.now().strftime("%Y%m%d%H%M%S"))
-            try:
-                os.replace(str(self.path), str(aside))
-            except OSError:
-                pass
-            return self._empty()
+        except ValueError:      # not JSON, or not UTF-8
+            data = None
         if not isinstance(data, dict):
+            self._set_aside()
             return self._empty()
         data.setdefault("version", STATE_VERSION)
         if not isinstance(data.get("last"), dict):
@@ -234,9 +292,10 @@ class State:
         data["rollbacks"] = [r for r in data["rollbacks"] if isinstance(r, dict)]
         return data
 
-    def _save(self, data: Dict[str, Any]) -> None:
+    def _save(self, data: Dict[str, Any], added: Any) -> None:
+        """Write ``data``; ``added`` is the part of it that is new (checked for secrets)."""
+        check_secret_free(_normalize(added))
         data = _normalize(data)
-        check_secret_free(data)
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         tmp = self.path.with_name(".%s.%d.%s.tmp" % (self.path.name, os.getpid(),
                                                      secrets.token_hex(4)))
@@ -279,7 +338,7 @@ class State:
                     last[key] = _normalize(value)
             last["updated_at"] = _now()
             data["last"] = last
-            self._save(data)
+            self._save(data, kwargs)
 
     # ------------------------------------------------------------------ rollbacks
 
@@ -302,7 +361,7 @@ class State:
             record.setdefault("created_at", _now())
             record.setdefault("status", "recorded")
             data["rollbacks"].append(record)
-            self._save(data)
+            self._save(data, record)
             return rid
 
     def get_rollback(self, rid: Any) -> Optional[dict]:
@@ -323,17 +382,25 @@ class State:
 
     def latest_rollback(self, server: Optional[str] = None, *,
                         include_done: bool = False,
-                        domain: Optional[str] = None) -> Optional[dict]:
+                        domain: Optional[str] = None, install: bool = True) -> Optional[dict]:
         """Newest rollback point (for ``server`` and, when given, ``domain``). Points with
         nothing left to undo (status ``"rolled-back"`` or ``"discarded"``) are skipped
-        unless ``include_done``."""
-        for rec in reversed(self.list_rollbacks()):
+        unless ``include_done``. With ``install`` False, points that only wait for a policy
+        installation are skipped too: undoing them without one does nothing.
+
+        A rollback that could not finish comes after the points nobody rolled back yet,
+        because what it waits for is often in one of those (a host object both plans use)."""
+        points = list(reversed(self.list_rollbacks()))
+        if not include_done:
+            points.sort(key=lambda p: p.get("status") == PARTIAL_STATUS)
+        for rec in points:
             if server is not None and rec.get("server") != server:
                 continue
             if domain is not None and (rec.get("domain") or "").lower() not in (
                     "", str(domain).lower()):
                 continue
-            if not include_done and rec.get("status") in DONE_STATUSES:
+            if not include_done and (rec.get("status") in DONE_STATUSES
+                                     or (not install and _only_install_left(rec))):
                 continue
             return rec
         return None
@@ -352,7 +419,7 @@ class State:
                             continue
                         rec[k] = _normalize(v)
                     rec["updated_at"] = _now()
-                    self._save(data)
+                    self._save(data, kw)
                     return copy.deepcopy(rec)
         return None
 
@@ -375,9 +442,50 @@ class State:
                     if k != "id":
                         rec[k] = _normalize(v)
                 rec["updated_at"] = _now()
-                self._save(data)
+                self._save(data, kw)
                 return copy.deepcopy(rec)
         return None
+
+    def settle_installs(self, *, server: str, domain: Optional[str], gateway: str, package: str,
+                        access: bool, threat_prevention: bool) -> List[str]:
+        """A policy was just installed: finish the rollback points that only waited for that
+        (same gateway and package, and at least the same policy types). Returns their ids."""
+        done: List[str] = []
+        with self._path_lock.write():
+            data = self._load()
+            for rec in data["rollbacks"]:
+                wants = rec.get("install") or {}
+                if (_only_install_left(rec) and rec.get("server") == server
+                        and (rec.get("domain") or "").lower() == (domain or "").lower()
+                        and rec.get("gateway") == gateway and rec.get("package") == package
+                        and (access or not wants.get("access", False))
+                        and (threat_prevention or not wants.get("threat_prevention", True))):
+                    rec.update(_finished())
+                    done.append(str(rec.get("id")))
+            if done:
+                self._save(data, _finished())
+        return done
+
+    def prune_finished(self, *, days: int, keep: int) -> List[str]:
+        """Remove finished rollback points older than ``days``, except the newest ``keep``.
+        Returns the removed ids.
+
+        Only points that are certainly finished go: discarded ones, and rolled back ones
+        whose policy was installed afterwards. Earlier versions also marked points as rolled
+        back without an installation, so those stay, as does every point without a date
+        that can be read."""
+        limit = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=days)
+        with self._path_lock.write():
+            data = self._load()
+            finished = [r for r in data["rollbacks"]
+                        if r.get("status") == "discarded"
+                        or (r.get("status") == "rolled-back" and r.get("rollback_installed") is True)]
+            old = {str(r.get("id")) for r in finished[:max(0, len(finished) - keep)]
+                   if _older_than(r, limit)}
+            if old:
+                data["rollbacks"] = [r for r in data["rollbacks"] if str(r.get("id")) not in old]
+                self._save(data, {})
+        return sorted(old)
 
     # ------------------------------------------------------------------ misc
 

@@ -1,4 +1,4 @@
-"""Send prompts to LLM developer APIs through the gateway and judge the result (spec 5.1).
+"""Send prompts to LLM developer APIs through the gateway and judge the result.
 
 Ported from ``ai_guard_test.py`` and extended:
 
@@ -15,7 +15,7 @@ Ported from ``ai_guard_test.py`` and extended:
 * :func:`local_ip_for` -- the source IP this computer uses towards a host
   (UDP ``connect`` trick; no packet is sent to the host).
 
-Verdicts (spec section 10):
+Verdicts:
 
 * ``BLOCKED`` -- a 3xx whose ``Location`` contains ``/UserCheck/``, a non-JSON
   block page (UserCheck / Check Point markers), or the connection was reset,
@@ -611,10 +611,10 @@ def send_prompt(provider: str, prompt: str, *, prompt_id: str = "custom", expect
         dummy_key=(key_source == "dummy"), evidence="", prompt_id=pid, model=model_name,
         url=url, key_source=key_source, sent_epoch=sent_epoch,
     )
-    digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:12]
+    digest = hashlib.sha256(prompt.encode("utf-8", "backslashreplace")).hexdigest()[:12]
     _log(log, "info", "send", id=rid, provider=name, url=url, model=model_name,
          prompt_id=pid, expect=expect, prompt_len=len(prompt), prompt_sha256=digest,
-         prompt_head=_redact.redact(prompt[:60]), key=key_source, timeout=timeout)
+         prompt_head=_redact.redact(prompt)[:60], key=key_source, timeout=timeout)
 
     t0 = time.monotonic()
     conn = _ProbeConnection(host, port, context=ctx, timeout=timeout)

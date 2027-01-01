@@ -1,4 +1,4 @@
-"""Check Point Management API client (spec 3.1 - 3.3, section 10).
+"""Check Point Management API client.
 
 * :class:`MgmtClient` -- JSON over verified HTTPS (``tlsutil.VerifiedHTTPSConnection``),
   one connection per call. Every call is logged to the :class:`~aiguard.runlog.RunLog`
@@ -447,7 +447,7 @@ def _explain(command: str, http_status: Optional[int], body: Any, *,
 
     if not isinstance(parsed, dict):
         text = parsed if isinstance(parsed, str) else json.dumps(parsed)[:2000]
-        said = _html_text(text) if "<" in text else text.strip()[:500]
+        said = _html_text(text) if "<" in text else _redact.redact(text.strip())[:500]
         low = text.lower()
         details = {"body": _truncate(text), "server": server, "port": port}
         if status == 403 or "permission to access" in low or "access to the api server is forbidden" in low:

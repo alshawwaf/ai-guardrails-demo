@@ -1,4 +1,4 @@
-"""Masking and redaction of secrets (spec 2.2).
+"""Masking and redaction of secrets.
 
 Everything that leaves the core (log lines, state, reports, JSON for the web
 console, error text) goes through :func:`redact` or :func:`redact_obj`.
@@ -44,6 +44,7 @@ __all__ = [
     "mask_secret",
     "redact",
     "redact_obj",
+    "secret_in",
     "is_sensitive_key",
     "is_password_key",
 ]
@@ -78,8 +79,9 @@ def _variants(value: str) -> Tuple[str, ...]:
         candidates.append(json.dumps(value, ensure_ascii=False)[1:-1])
     except (TypeError, ValueError):  # pragma: no cover - str always serialises
         pass
-    candidates.append(quote(value, safe=""))
-    candidates.append(quote_plus(value, safe=""))
+    # errors="replace": a lone surrogate (broken JSON input) cannot be encoded
+    candidates.append(quote(value, safe="", errors="replace"))
+    candidates.append(quote_plus(value, safe="", errors="replace"))
     out: List[str] = []
     for c in candidates:
         if len(c) >= 4 and c not in out:
@@ -374,9 +376,34 @@ def redact(text: Any) -> str:
     for secret, masked in _active:
         if secret in text:
             text = text.replace(secret, masked)
+    return _mask_patterns(text)
+
+
+def _mask_patterns(text: str) -> str:
     for pattern, repl in _PATTERNS:
         text = pattern.sub(repl, text)
     return text
+
+
+#: A registered value at least this long cannot be part of an ordinary name by chance.
+_LONG_SECRET = 16
+
+
+def secret_in(text: str, *, is_name: bool = False) -> Optional[str]:
+    """Why ``text`` must not be stored, or None. For checks before writing a file.
+
+    :func:`redact` masks every registered value wherever it occurs. That is right for
+    output, but a registered password such as ``admin`` or ``Standard`` is also an ordinary
+    word, and refusing each text that contains it would let one web session stop every
+    other one. So a short value counts only when it is the whole text, and not at all in
+    a field that holds a name (``is_name``).
+    """
+    if _mask_patterns(text) != text:
+        return "it looks like a key or password"
+    for secret, _masked in _active:
+        if (secret in text) if len(secret) >= _LONG_SECRET else (secret == text and not is_name):
+            return "it is a key or password in use right now"
+    return None
 
 
 # --------------------------------------------------------------------------- objects

@@ -59,9 +59,11 @@ def _to_dict(obj: Any) -> Optional[dict]:
 
 def _short_prompt(text: Any) -> Dict[str, Any]:
     value = "" if text is None else str(text)
-    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
-    shown = value if len(value) <= PROMPT_CHARS else value[:PROMPT_CHARS] + "..."
-    return {"prompt": _redact.redact(shown), "prompt_len": len(value), "prompt_sha256": digest}
+    digest = hashlib.sha256(value.encode("utf-8", "backslashreplace")).hexdigest()[:12]
+    # Redact first: a secret cut in half by the limit is no longer recognised.
+    safe = _redact.redact(value)
+    shown = safe if len(safe) <= PROMPT_CHARS else safe[:PROMPT_CHARS] + "..."
+    return {"prompt": shown, "prompt_len": len(value), "prompt_sha256": digest}
 
 
 def _result_row(session: Any, r: Any) -> Dict[str, Any]:
@@ -92,7 +94,7 @@ def _apply_summary(res: Any) -> Optional[Dict[str, Any]]:
     data = _to_dict(res)
     if not data:
         return None
-    keep = ("ok", "kind", "plan_id", "rollback_id", "published", "installed", "message",
+    keep = ("ok", "complete", "kind", "plan_id", "rollback_id", "published", "installed", "message",
             "state", "warnings", "moderation_enabled", "error")
     out = {k: data.get(k) for k in keep}
     out["steps"] = [{k: s.get(k) for k in ("id", "action", "status", "message", "ms")}
@@ -376,7 +378,7 @@ def render_html(data: Dict[str, Any]) -> str:
 
 def _create_exclusive(path: Path) -> IO[str]:
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    return os.fdopen(fd, "w", encoding="utf-8", newline="\n")
+    return os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace", newline="\n")
 
 
 def write_report(data: Union[Dict[str, Any], Any], *, home: Optional[Union[str, Path]] = None,
