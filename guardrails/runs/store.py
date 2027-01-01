@@ -10,6 +10,7 @@ from sqlalchemy import Text, cast
 
 from guardrails.extensions import db, needs_app_context
 from guardrails.models import Log
+from guardrails.runs.timing import step_columns
 from guardrails.textsafe import clean_log_text
 from guardrails.verdicts import VERDICTS, kind_of_saved, verdict_of_saved
 
@@ -28,6 +29,7 @@ def save_log_to_db(entry):
         model=entry.get("model"),
         total_ms=entry.get("total_ms"),
         trace_json=entry.get("trace"),
+        **step_columns(entry.get("trace")),
         uuid=entry["id"],
         timestamp=datetime.strptime(entry["timestamp"], "%Y-%m-%d %H:%M:%S"),
         prompt=entry["prompt"],
@@ -187,15 +189,19 @@ def delete_run(log_id):
     return deleted > 0
 
 
-def delete_all_runs():
-    """Returns how many there were."""
-    deleted = db.session.query(Log).delete()
-    db.session.commit()
-    return deleted
+def delete_runs(query, expected=None):
+    """Delete the runs of a query. Returns how many it found.
+
+    When that is not the ``expected`` number, nothing is deleted.
+    """
+    found = query.delete(synchronize_session=False)
+    if expected is None or found == expected:
+        db.session.commit()
+    else:
+        db.session.rollback()
+    return found
 
 
 def delete_benchmark_runs():
     """Delete the benchmark runs only. Returns how many."""
-    deleted = benchmark_runs().delete(synchronize_session=False)
-    db.session.commit()
-    return deleted
+    return delete_runs(benchmark_runs())

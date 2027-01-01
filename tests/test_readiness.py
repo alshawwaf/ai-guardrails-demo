@@ -66,6 +66,7 @@ def test_a_failed_guard_test_names_the_repair(signed_in, demo_servers, monkeypat
     assert result["ok"] is False and text in result["message"]
     data, checks = readiness(signed_in)
     assert checks["guard"]["state"] == "failed" and checks["guard"]["action"]["text"] == action
+    assert checks["guard"]["code"] == result["code"]  # the page gives the same advice after a reload
     assert data["can_scan"] is False
 
 
@@ -82,6 +83,10 @@ def test_models(signed_in, demo_servers, monkeypatch):
 def test_ollama_is_asked_for_its_models_only(signed_in, demo_servers):
     result = try_service(signed_in, "ollama")
     assert result["ok"] is True and "demo-model is installed" in result["message"]
+    check = readiness(signed_in)[0]["providers"]["ollama"]
+    assert check["state"] == "ready" and check["answered"] is False  # nobody asked the model itself
+    signed_in.post("/api/analyze", json={"prompt": "hi", "model_provider": "ollama"})
+    assert readiness(signed_in)[0]["providers"]["ollama"]["answered"] is True
     result = try_service(signed_in, "ollama", model="other")
     assert result["ok"] is False and "ollama pull other" in result["message"]
 

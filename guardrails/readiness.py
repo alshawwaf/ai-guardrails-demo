@@ -40,7 +40,8 @@ _SERVICE_OF_PROVIDER = {provider: service for service, provider in MODEL_SERVICE
 
 def _check(check_id, name, state, message, action=None, required=True, contact=None, **more):
     return {"id": check_id, "name": name, "state": state, "message": message, "action": action,
-            "required": required, "tested_at": iso_time(contact.at) if contact else None, **more}
+            "required": required, "tested_at": iso_time(contact.at) if contact else None,
+            "code": contact.code if contact else None, **more}
 
 
 def _open_settings(text, service):
@@ -119,7 +120,9 @@ def _model_check(provider):
     module, service = MODEL_PROVIDERS[provider], _SERVICE_OF_PROVIDER[provider]
     contact = last_contact(provider, provider_settings(provider))
     more = {"provider": provider, "service": service, "model": default_model(provider),
-            "contact": contact}
+            "contact": contact,
+            # Ollama can be reached and have the model without having answered a prompt yet.
+            "answered": bool(contact and contact.ok and not contact.details.get("only_listed"))}
     name = "Model: " + module.NAME
     if not module.is_configured():
         return _check("model", name, "missing", "%s is not set up yet." % module.NAME,
@@ -209,7 +212,8 @@ def _test_ollama(model):
                "Ollama answered, but the model %s is not installed. Choose another model, or run: "
                "ollama pull %s" % (model, model))
     code = None if installed else "model_missing"
-    remember("ollama", settings, Contact(installed, message, code))
+    remember("ollama", settings, Contact(installed, message, code,
+                                           details={"only_listed": True}))
     return _result(installed, message, code, model=model, models=models)
 
 

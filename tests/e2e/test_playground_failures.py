@@ -37,7 +37,7 @@ def test_a_failed_run_says_what_to_do(browser, extra, scans, verdict, link, chec
     from browser import signed_in_state
     from demo_servers import FakeServers
 
-    with FakeServers() as fakes, running_app(extra={**fakes.environment, "DEFAULT_LLM_PROVIDER": "openai", **extra}) as app:
+    with FakeServers() as fakes, running_app(environment={**fakes.environment, "DEFAULT_LLM_PROVIDER": "openai", **extra}) as app:
         context = browser.new_context(storage_state=signed_in_state(browser, app), viewport={"width": 1366, "height": 768})
         page = context.new_page()
         page.goto(app.url + "/#override")
@@ -67,7 +67,7 @@ def test_run_all_when_the_project_does_not_stop_attacks(browser, project, words,
     from browser import signed_in_state
     from demo_servers import FakeServers
 
-    with FakeServers() as fakes, running_app(extra={**fakes.environment, "DEMO_PROJECT_ID": project}) as app:
+    with FakeServers() as fakes, running_app(environment={**fakes.environment, "DEMO_PROJECT_ID": project}) as app:
         context = browser.new_context(storage_state=signed_in_state(browser, app), viewport={"width": 1366, "height": 768}, reduced_motion="reduce")
         page = context.new_page()
         page.goto(app.url + "/#run-all")

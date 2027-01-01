@@ -73,7 +73,7 @@ export function merge(base, over) {
  * @param {{label: string, config: (color: Function) => object, summary: () => {head: string[], rows: any[][]}}} settings
  *   config   returns a Chart.js configuration; take every colour from color("--token")
  *   summary  the same numbers as a table, for everyone who cannot read the picture
- * @returns {{element: HTMLElement, draw: () => Promise<void>, destroy: () => void}} call draw() when the data changed
+ * @returns {{element: HTMLElement, draw: () => Promise<void>, resize: () => void, destroy: () => void}} call draw() when the data changed
  */
 export function createChart({ label, config, summary }) {
   const canvas = el("canvas", { role: "img", "aria-label": label });
@@ -102,7 +102,13 @@ export function createChart({ label, config, summary }) {
       chart.update();
     } else chart = new window.Chart(canvas, { ...wanted, options });
   };
-  const onTheme = () => { if (chart) render(false); };
+  const redraw = () => { if (chart && !dead) render(false); };
+  const onTheme = () => {
+    redraw();
+    // With reduced motion every style change is a transition of 0.01 ms (base.css), so the new
+    // type size of presentation mode can only be read a moment later.
+    if (prefersReducedMotion()) setTimeout(redraw, 50);
+  };
   document.addEventListener("themechange", onTheme);
 
   return {
@@ -119,6 +125,8 @@ export function createChart({ label, config, summary }) {
         element.querySelector("details").open = true;
       }
     },
+    /** Fit the picture to its box now, before the browser prints the page. */
+    resize() { chart?.resize(); },
     destroy() {
       dead = true;
       document.removeEventListener("themechange", onTheme);

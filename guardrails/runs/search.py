@@ -1,7 +1,7 @@
 """Finding saved runs: the filters and the order that Logs and the exports share."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from sqlalchemy import Text, cast, or_
@@ -9,6 +9,14 @@ from sqlalchemy import Text, cast, or_
 from guardrails.extensions import db, needs_app_context
 from guardrails.models import Log
 
+# The time menu of Logs and the ranges of the Dashboard, so a number there leads to as many
+# runs here.
+TIME_SPANS = {
+    "1h": timedelta(hours=1),
+    "24h": timedelta(hours=24),
+    "7d": timedelta(days=7),
+    "30d": timedelta(days=30),
+}
 UNKNOWN = "unknown"  # asks for runs without a verdict
 RUNS_IN_A_PART = 200
 SORT_COLUMNS = {
@@ -26,8 +34,8 @@ SORT_COLUMNS = {
 class RunFilter:
     """Which runs, and in which order. An empty field does not filter."""
 
-    start: datetime | None = None  # first day
-    end: datetime | None = None  # last day, included
+    start: datetime | None = None
+    end: datetime | None = None  # the first moment that is left out
     text: str = ""
     kinds: tuple[str, ...] = ()
     verdicts: tuple[str, ...] = ()
@@ -38,9 +46,14 @@ class RunFilter:
     descending: bool = True
 
 
+def matching_runs(wanted):
+    """Query for the runs of a RunFilter, in no order."""
+    return Log.query.filter(*_conditions(wanted))
+
+
 def find_runs(wanted):
     """Query for the runs of a RunFilter."""
-    query = Log.query.filter(*_conditions(wanted))
+    query = matching_runs(wanted)
     column = SORT_COLUMNS[wanted.sort]
     if wanted.descending:
         # The id decides between runs of the same second, so no page repeats a run.
@@ -70,7 +83,7 @@ def _conditions(wanted):
     if wanted.start:
         yield Log.timestamp >= wanted.start
     if wanted.end:
-        yield Log.timestamp < wanted.end + timedelta(days=1)
+        yield Log.timestamp < wanted.end
     if wanted.text:
         yield or_(
             Log.uuid == wanted.text,
@@ -90,6 +103,21 @@ def _conditions(wanted):
         # The column holds a JSON list of names. The quotes keep "hate" from finding "hated".
         quoted = json.dumps(wanted.attack_vector)
         yield cast(Log.attack_vectors, Text).contains(quoted, autoescape=True)
+
+
+def count_choices(wanted):
+    """How many runs each verdict and each kind would show. The filter of the same name is
+    left out, so the numbers say what another choice there would give."""
+    return {
+        "verdicts": _count_by(Log.verdict, replace(wanted, verdicts=())),
+        "kinds": _count_by(Log.kind, replace(wanted, kinds=())),
+    }
+
+
+def _count_by(column, wanted):
+    rows = db.session.execute(
+        db.select(column, db.func.count()).where(*_conditions(wanted)).group_by(column))
+    return {name or UNKNOWN: count for name, count in rows}
 
 
 def filter_choices():

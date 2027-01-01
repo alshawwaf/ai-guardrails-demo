@@ -8,16 +8,26 @@ from flask import Blueprint, Response, jsonify, request
 from guardrails.api.helpers import (
     ApiError,
     choice_list_arg,
-    date_arg,
     log_delete_errors,
     log_query_errors,
+    moment_arg,
     positive_int_arg,
     text_arg,
 )
 from guardrails.limits import EXPORTS, LOG_SEARCHES, limiter
 from guardrails.runs.export import logs_as_csv, logs_as_json
-from guardrails.runs.search import SORT_COLUMNS, UNKNOWN, RunFilter, filter_choices, find_runs, in_parts
-from guardrails.runs.store import delete_all_runs, delete_run
+from guardrails.runs.search import (
+    SORT_COLUMNS,
+    TIME_SPANS,
+    UNKNOWN,
+    RunFilter,
+    count_choices,
+    filter_choices,
+    find_runs,
+    in_parts,
+    matching_runs,
+)
+from guardrails.runs.store import delete_run, delete_runs
 from guardrails.security.audit import audit
 from guardrails.verdicts import KINDS, VERDICTS
 
@@ -25,17 +35,21 @@ LOGS_PER_PAGE_MAX = 200
 bp = Blueprint("api_logs", __name__)
 
 
-def _requested_logs():
-    """Query for the runs that the request asks for. The list and the exports read the
-    same arguments, so an export holds what the page shows."""
+FILTER_ARGS = frozenset({
+    "range", "start_date", "end_date", "q", "kind", "verdict", "provider", "model", "attack_vector"})
+
+
+def _requested_filter():
+    """Which runs the request asks for. The list, the exports and the deletion read the same
+    arguments, so an export holds and a deletion removes what the page shows."""
     sort = request.args.get("sort", "").strip() or "-time"
     column = sort.lstrip("-") if sort.count("-") <= 1 else ""
     if column not in SORT_COLUMNS:
         raise ApiError("sort must be one of: %s. A - in front turns the order around"
                        % ", ".join(SORT_COLUMNS))
-    return find_runs(RunFilter(
-        start=date_arg("start_date"),
-        end=date_arg("end_date"),
+    return RunFilter(
+        start=_requested_start(),
+        end=moment_arg("end_date", day_included=True),
         text=text_arg("q"),
         kinds=choice_list_arg("kind", KINDS),
         verdicts=choice_list_arg("verdict", (*VERDICTS, UNKNOWN)),
@@ -44,7 +58,20 @@ def _requested_logs():
         attack_vector=text_arg("attack_vector"),
         sort=column,
         descending=sort.startswith("-"),
-    ))
+    )
+
+
+def _requested_start():
+    span = text_arg("range")
+    if not span:
+        return moment_arg("start_date")
+    if span not in TIME_SPANS:
+        raise ApiError("range must be one of: %s" % ", ".join(TIME_SPANS))
+    return datetime.now() - TIME_SPANS[span]
+
+
+def _requested_logs():
+    return find_runs(_requested_filter())
 
 
 @bp.route("/api/logs", methods=["GET"])
@@ -57,16 +84,21 @@ def get_logs():
     tags:
       - Logs
     parameters:
+      - name: range
+        in: query
+        type: string
+        enum: ['1h', '24h', '7d', '30d']
+        description: The last hour, day, 7 or 30 days. Used instead of start_date
       - name: start_date
         in: query
         type: string
         format: date
-        description: Start date (YYYY-MM-DD)
+        description: Start date (YYYY-MM-DD), or a moment with its time zone
       - name: end_date
         in: query
         type: string
         format: date
-        description: End date (YYYY-MM-DD), included
+        description: End date (YYYY-MM-DD), included. A moment is the first one left out
       - name: q
         in: query
         type: string
@@ -108,19 +140,23 @@ def get_logs():
         description: Larger values than 200 are treated as 200
     responses:
       200:
-        description: List of logs and pagination info
+        description: >
+          List of logs and pagination info. counts has the number of runs per verdict and
+          per kind, each without the filter of its own name
       400:
         description: A parameter is not a valid number or date
     """
     page = positive_int_arg("page", 1)
     per_page = min(positive_int_arg("per_page", 20), LOGS_PER_PAGE_MAX)
-    query = _requested_logs()
+    wanted = _requested_filter()
+    query = find_runs(wanted)
     total_logs = query.count()
     total_pages = (total_logs + per_page - 1) // per_page  # Ceiling division
     logs = query.offset((page - 1) * per_page).limit(per_page).all()
     return jsonify(
         {
             "logs": [log.to_dict() for log in logs],
+            "counts": count_choices(wanted),
             "pagination": {
                 "current_page": page,
                 "per_page": per_page,
@@ -177,16 +213,37 @@ def delete_log(log_id):
 @log_delete_errors
 def clear_logs():
     """
-    Delete every run, the benchmark runs too.
+    Delete every run, the benchmark runs too. With the filters of /api/logs, only those runs.
     ---
     tags:
       - Logs
+    parameters:
+      - name: expected
+        in: query
+        type: integer
+        description: >
+          Delete only when this many runs match, for a caller that has shown the number
     responses:
       200:
-        description: All logs cleared successfully
+        description: The runs are deleted. deleted says how many
+      400:
+        description: A filter is unknown or has a wrong value. Nothing is deleted
+      409:
+        description: Another number of runs matches now. Nothing is deleted
     """
-    audit("All runs deleted", "%d run(s)" % delete_all_runs())
-    return jsonify({"success": True})
+    # A misspelled filter must not turn into "delete everything".
+    unknown = sorted(set(request.args) - FILTER_ARGS - {"expected"})
+    if unknown:
+        raise ApiError("Nothing was deleted. Unknown filter: %s" % ", ".join(unknown))
+    expected = positive_int_arg("expected", None)
+    found = delete_runs(matching_runs(_requested_filter()), expected)
+    if expected is not None and found != expected:
+        raise ApiError("Nothing was deleted, because the number of runs has changed to %d" % found,
+                       409, found=found)
+    filters = ", ".join("%s=%s" % pair for pair in request.args.items() if pair[0] != "expected")
+    audit("Runs deleted" if filters else "All runs deleted",
+          "%d run(s)%s" % (found, ", " + filters if filters else ""))
+    return jsonify({"success": True, "deleted": found})
 
 
 @bp.route("/api/logs/export/json", methods=["GET"])

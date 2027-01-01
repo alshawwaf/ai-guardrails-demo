@@ -37,6 +37,7 @@ class RunningApp:
     url: str
     email: str
     password: str
+    database: Path | None = None  # the SQLite file, for a test that needs runs of another age
 
 
 def free_port():
@@ -89,15 +90,17 @@ def _delete(folder):
 
 
 @contextlib.contextmanager
-def running_app(port=None, extra=None):
+def running_app(port=None, environment=None):
     """Yield a RunningApp, and stop the process and delete its data afterwards.
 
-    `extra` is added to the environment, for example FakeServers().environment."""
+    ``environment`` adds settings, such as FakeServers().environment of tests/fakes.
+    """
     folder = Path(tempfile.mkdtemp(prefix="guardrails-e2e-"))
-    app = RunningApp("http://127.0.0.1:%d" % (port or free_port()), "e2e@example.com", secrets.token_urlsafe(18))
+    app = RunningApp("http://127.0.0.1:%d" % (port or free_port()), "e2e@example.com", secrets.token_urlsafe(18),
+                     folder / "e2e.db")
     output = folder / "output.txt"
     env = app_environment(folder, app.url.rsplit(":", 1)[1], app.email, app.password)
-    env.update(extra or {})
+    env.update(environment or {})
     with output.open("wb") as stream:
         process = subprocess.Popen([sys.executable, "app.py"], cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)
     try:

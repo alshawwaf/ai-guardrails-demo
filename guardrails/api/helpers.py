@@ -4,7 +4,7 @@ import json
 import logging
 import traceback
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 
 from flask import jsonify, render_template, request
@@ -126,6 +126,22 @@ def date_arg(name):
     try:
         return datetime.strptime(raw, "%Y-%m-%d")
     except ValueError:
+        raise ApiError("%s must be a date like 2026-01-31" % name) from None
+
+
+def moment_arg(name, *, day_included=False):
+    """A day or a moment from the query string as local time of this server, or None.
+
+    A day means its start, or its end with ``day_included``. A moment with a time zone lets
+    a browser elsewhere ask for its own days.
+    """
+    raw = request.args.get(name, "").strip()
+    if "T" not in raw:
+        day = date_arg(name)
+        return day + timedelta(days=1) if day and day_included else day
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
+    except (ValueError, OverflowError, OSError):  # the last two: a year this computer cannot convert
         raise ApiError("%s must be a date like 2026-01-31" % name) from None
 
 

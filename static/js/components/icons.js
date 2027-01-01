@@ -10,6 +10,8 @@ const PATHS = Object.freeze({
   left: "M15 6l-6 6 6 6",
   right: "M9 6l6 6-6 6",
   up: "M12 19V5M6 11l6-6 6 6",
+  down: "M12 5v14M6 13l6 6 6-6",
+  panel: "M3.5 5h17v14h-17zM14 5v14",
   search: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M20 20l-4-4",
   play: "M7 4.5v15l12-7.5z",
   refresh: "M20 5v5h-5M4 19v-5h5M5.5 9.5A7.5 7.5 0 0 1 18.6 7L20 10M4 14l1.4 3a7.5 7.5 0 0 0 13.1-2.5",

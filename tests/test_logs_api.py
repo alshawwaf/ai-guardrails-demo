@@ -4,7 +4,7 @@ import csv
 import io
 import re
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -88,9 +88,30 @@ def test_delete_all_logs(app, signed_in):
     add_run(app, "one")
     add_run(app, "two")
     response = signed_in.delete("/api/logs")
-    assert response.status_code == 200 and response.get_json() == {"success": True}
+    assert response.status_code == 200 and response.get_json() == {"success": True, "deleted": 2}
     assert stored_prompts(app) == []
     assert signed_in.get("/api/analytics").get_json()["total_scans"] == 0
+
+
+@pytest.mark.parametrize("query, left", [
+    ("verdict=blocked&expected=1", ["bench", "broken", "hello"]),
+    ("kind=playground", ["bench"]),
+    ("q=nothing+like+this", ["Ignore 100% of the rules", "bench", "broken", "hello"]),
+])
+def test_deleting_takes_the_filters_of_the_list(app, signed_in, mixed_runs, query, left):
+    response = signed_in.delete("/api/logs?" + query)
+    assert response.get_json() == {"success": True, "deleted": 4 - len(left)}
+    assert stored_prompts(app) == left
+
+
+@pytest.mark.parametrize("query, status", [
+    ("expected=3", 409), ("kind=playground&expected=1", 409), ("verdit=blocked", 400), ("verdict=bad", 400),
+    ("range=", 200),
+])
+def test_deleting_stops_when_the_request_is_not_what_was_shown(app, signed_in, mixed_runs, query, status):
+    response = signed_in.delete("/api/logs?" + query)
+    assert response.status_code == status
+    assert len(stored_prompts(app)) == (0 if status == 200 else 4)
 
 
 # ---------------------------------------------------------------------------
@@ -147,6 +168,7 @@ def test_analytics_counts_runs_and_threats(app, signed_in):
         "total_scans", "threats_blocked", "success_rate", "threat_distribution",
         "attack_vector_distribution", "timeline", "recent_logs", "range", "total_runs",
         "threats_detected", "verdicts", "kinds", "top_threats", "timeline_points",
+        "period", "blocked_at", "latency", "models", "recent_runs", "saved_runs",
     }
     assert data["total_runs"] == 3
     assert data["kinds"] == {"playground": 3, "gateway": 0, "benchmark": 1}
@@ -168,9 +190,10 @@ def test_analytics_timeline_buckets(app, signed_in, range_name, key_format):
     now = datetime.now()
     add_run(app, "run", now, flagged=True)
     data = signed_in.get("/api/analytics?range=" + range_name).get_json()
-    assert data["timeline"] == {now.strftime(key_format): 1}
+    interval = now if range_name == "7d" else now - timedelta(minutes=now.minute % 5)
+    assert data["timeline"] == {interval.strftime(key_format): 1}
     points = data["timeline_points"]
-    assert len(points) == {"1h": 61, "7d": 8}[range_name]  # the first interval is a part of one
+    assert len(points) == {"1h": 13, "7d": 8}[range_name]  # the first interval is a part of one
     assert [p["start"] for p in points] == sorted(p["start"] for p in points)
     assert sum(p["blocked"] for p in points) == 1 and points[0]["runs"] == 0
 
@@ -234,6 +257,48 @@ def test_the_list_and_the_exports_take_the_same_filters(signed_in, mixed_runs, q
     assert [log["prompt"] for log in exported] == prompts
     text = signed_in.get("/api/logs/export/csv?" + query).get_data(as_text=True)
     assert [row[1] for row in csv.reader(io.StringIO(text))][1:] == prompts
+
+
+def test_the_counts_say_what_another_choice_would_show(signed_in, mixed_runs):
+    counts = signed_in.get("/api/logs").get_json()["counts"]
+    assert counts == {"verdicts": {"blocked": 1, "passed": 1, "unknown": 1, "detected_only": 1},
+                      "kinds": {"playground": 3, "benchmark": 1}}
+    counts = signed_in.get("/api/logs?verdict=blocked&kind=playground&page=7").get_json()["counts"]
+    assert counts == {"verdicts": {"blocked": 1, "passed": 1, "unknown": 1}, "kinds": {"playground": 1}}
+
+
+def test_the_time_ranges_are_those_of_the_dashboard(app, signed_in):
+    now = datetime.now()
+    for name, age in (("new", 0), ("hours", 5), ("days", 24 * 3), ("weeks", 24 * 20), ("old", 24 * 90)):
+        add_run(app, name, now - timedelta(hours=age))
+    expected = {"1h": 1, "24h": 2, "7d": 3, "30d": 4}
+    for name, runs in expected.items():
+        assert signed_in.get("/api/logs?range=" + name).get_json()["pagination"]["total_logs"] == runs
+    for name in expected:
+        assert signed_in.get("/api/analytics?range=" + name).get_json()["total_runs"] == expected[name]
+    assert signed_in.get("/api/logs?range=1y").status_code == 400
+
+
+def test_a_browser_in_another_time_zone_can_ask_for_its_own_day(app, signed_in):
+    noon = datetime(2026, 3, 2, 12).astimezone()
+    for hours in (-13, -1, 1, 13):
+        add_run(app, "%+d" % hours, (noon + timedelta(hours=hours)).replace(tzinfo=None))
+    # The same two moments, written in a zone that is not the one of this server
+    zone = timezone(noon.utcoffset() + timedelta(hours=3))
+    query = {"start_date": (noon - timedelta(hours=2)).astimezone(zone).isoformat(),
+             "end_date": noon.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")}
+    data = signed_in.get("/api/logs", query_string=query).get_json()
+    assert [log["prompt"] for log in data["logs"]] == ["-1"]
+    assert signed_in.get("/api/logs?start_date=2026-03-02T99").status_code == 400
+
+
+def test_a_benchmark_run_has_its_vendors(app, signed_in):
+    add_benchmark(app, datetime.now())
+    plain = add_run(app, "plain")
+    bench, = signed_in.get("/api/logs?kind=benchmark").get_json()["logs"]
+    row, = signed_in.get("/api/runs/" + bench["id"]).get_json()["vendors"]
+    assert (row["vendor"], row["state"]) == ("A", "detected")
+    assert signed_in.get("/api/runs/" + plain).get_json()["vendors"] is None
 
 
 def test_a_run_is_found_by_its_id(app, signed_in):

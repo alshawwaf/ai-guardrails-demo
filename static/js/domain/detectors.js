@@ -10,6 +10,9 @@ const PII = {
 const TOP_LEVEL = {
   prompt_attack: ["Prompt attack", "attack"],
   jailbreak: ["Jailbreak", "attack"],
+  prompt_injection: ["Prompt injection", "attack"], // the name of a gateway
+  promptinjection: ["Prompt injection", "attack"], // LLM Guard
+  toxicity: ["Toxicity", "content"], // LLM Guard
   unknown_links: ["Unknown links", "link"],
   pii: ["PII", "pii"],
   moderated_content: ["Moderated content", "content"],

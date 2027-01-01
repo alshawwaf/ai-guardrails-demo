@@ -4,21 +4,21 @@
     python tests/e2e/capture.py OUT --size 390x844 --theme light --view settings --view login
 
 --size, --theme and --view can be given more than once. Files: <view>-<width>-<theme>.png
+
+Each group of views has an app of its own: one without keys, one whose keys belong to the fake
+servers of tests/fakes, and one that also has saved runs of every kind.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 from pathlib import Path
 
 from app_process import running_app
 from browser import launch, sign_in, signed_in_state
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fakes"))
-from demo_servers import FakeServers  # noqa: E402
-
-NO_EFFECTS = "*, *::before, *::after { caret-color: transparent !important; }"
+from saved_runs import DEMO_ID, add_rows, delete_rows, demo_rows, environment, seed
 
 
 def _wrong_password(page, app):
@@ -52,6 +52,33 @@ def _refused_settings(page, app):
     page.fill("#azure_cs_endpoint", "http://cs.example.invalid")
     page.click("text=Save changes")
     page.wait_for_selector("text=Nothing was saved.")
+
+
+def _test_connections(page, app):
+    page.click("text=/^Test both/")
+    page.wait_for_selector("text=/^Ready/")
+
+
+def _detect_mode(page, app):
+    page.fill("#project_id", "project-detect")
+    page.click("#pane-guardrails >> text=Save and test")
+    page.wait_for_selector("text=Works, but blocks nothing")
+
+
+def _wrong_project(page, app):
+    page.fill("#project_id", "project-unknown")
+    page.click("#pane-guardrails >> text=Save and test")
+    page.wait_for_selector("#pane-guardrails [role=alert]")
+
+
+def _delete_project(page, app):
+    page.context.request.post(app.url + "/settings", form={"project_id": ""})
+
+
+def _choose_default_model(page, app):
+    page.select_option("#default_llm_provider", "openai")
+    page.wait_for_load_state("networkidle")
+    page.click("#default_llm_model")
 
 
 def _open_call(page, app):
@@ -116,8 +143,60 @@ def _open_old_run(page, app):
     _open_run(page, app)
 
 
+def _open_quick_view(page, app):
+    page.locator("tr", has_text="Charge card").locator("[data-action=panel]").click()
+    page.wait_for_selector(".run-panel .verdict")
+
+
+def _ask_before_deleting(page, app):
+    page.click("text=Delete these")
+    page.wait_for_selector(".dialog--sm")
+
+
+def _run_a_demo(page, app):
+    """The runs of one demo, and the page as its presenter sees it afterwards."""
+    add_rows(app, demo_rows())
+    page.evaluate("""() => {
+        const start = new Date(Date.now() - 25 * 60000).toISOString();
+        localStorage.setItem("dashboard_demo_start", start);
+    }""")
+    page.goto(app.url + "/dashboard")
+    page.wait_for_selector(".dash:not([hidden]) canvas")
+
+
+def _start_a_demo(page, app):
+    page.click("text=Start a demo")
+    page.wait_for_selector("text=Ready for your demo")
+
+
+def _delete_demo(page, app):
+    delete_rows(app, DEMO_ID)
+
+
+@contextlib.contextmanager
+def _app_without_keys(_browser, port):
+    with running_app(port) as app:
+        yield app
+
+
+@contextlib.contextmanager
+def _app_with_keys(_browser, port):
+    servers, settings = environment()
+    with servers, running_app(port, {**settings, "DEFAULT_LLM_PROVIDER": "openai"}) as app:
+        yield app
+
+
+@contextlib.contextmanager
+def _app_with_runs(browser, port):
+    with _app_with_keys(browser, port) as app:
+        context = browser.new_context(storage_state=signed_in_state(browser, app))
+        seed(app, context.request)
+        context.close()
+        yield app
+
+
 # name: (path, signed in, what to do before the picture, what to do after it)
-VIEWS = {
+WITHOUT_KEYS = {
     "login": ("/login", False, None, None),
     "login-error": ("/login", False, _wrong_password, None),
     "error": ("/no-such-page", True, None, None),
@@ -129,6 +208,14 @@ VIEWS = {
     "apidocs-call": ("/apidocs/", True, _open_call, None),
     "playground": ("/", True, None, None),
     "playground-sample": ("/", True, _sample, None),
+    "playground-start": ("/#", True, None, None),
+    "run-missing": ("/runs/no-such-run", True, None, None),
+    "gateway": ("/gateway/", True, None, None),
+    "benchmarking": ("/benchmarking", True, None, None),
+    "dashboard": ("/dashboard", True, None, None),
+    "logs": ("/logs", True, None, None),
+}
+WITH_KEYS = {
     "playground-ready": ("/#override", True, None, None),
     "playground-documents": ("/#hidden-email", True, None, None),
     "playground-passed": ("/#code-help", True, lambda page, app: _run(page), None),
@@ -143,22 +230,26 @@ VIEWS = {
     "playground-run-all": ("/#run-all", True, _run_all, None),
     "playground-agent": ("/#agent-poisoned-ticket", True, _agent, None),
     "playground-agent-unprotected": ("/#agent-poisoned-ticket", True, lambda page, app: _agent(page, app, "No scans"), None),
-    "playground-start": ("/#", True, None, None),
     "playground-keys": ("/#override", True, lambda page, app: page.keyboard.press("?"), None),
     "run": ("/#hidden-email", True, _open_run, None),
     "run-masked": ("/#contact-data", True, lambda page, app: _open_run(page, app, lambda page, app: _run(page, mask=True)), None),
     "run-compare": ("/#prompt-extraction", True, lambda page, app: _open_run(page, app, _compare), None),
     "run-agent": ("/#agent-poisoned-ticket", True, lambda page, app: _open_run(page, app, _agent), None),
     "run-summary": ("/#override", True, _open_old_run, None),
-    "run-missing": ("/runs/no-such-run", True, None, None),
-    "gateway": ("/gateway/", True, None, None),
-    "benchmarking": ("/benchmarking", True, None, None),
-    "dashboard": ("/dashboard", True, None, None),
-    "logs": ("/logs", True, None, None),
 }
-
-# These need answers from AI Guardrails and a model, so the app runs with tests/fakes.
-WITH_FAKES = {name for name in VIEWS if name.startswith(("playground-", "run"))} - {"playground-sample", "playground-start", "run-missing"}
+WITH_RUNS = {
+    "settings-tested": ("/settings", True, _test_connections, None),
+    "settings-detect": ("/settings", True, _detect_mode, _delete_project),
+    "settings-failed": ("/settings", True, _wrong_project, _delete_project),
+    "settings-default-model": ("/settings#default-model", True, _choose_default_model, None),
+    "dashboard-demo": ("/dashboard", True, _run_a_demo, _delete_demo),
+    "dashboard-start": ("/dashboard", True, _start_a_demo, None),
+    "logs-filtered": ("/logs?verdict=blocked,masked&range=24h", True, None, None),
+    "logs-quick-view": ("/logs", True, _open_quick_view, None),
+    "logs-delete": ("/logs?verdict=blocked&range=24h", True, _ask_before_deleting, None),
+}
+GROUPS = ((_app_without_keys, WITHOUT_KEYS), (_app_with_keys, WITH_KEYS), (_app_with_runs, WITH_RUNS))
+VIEWS = {name: view for _start, views in GROUPS for name, view in views.items()}
 
 
 def parse_size(text):
@@ -184,8 +275,6 @@ def capture(browser, app, state, name, size, theme, folder):
         if before:
             before(page, app)
             page.wait_for_load_state("networkidle")
-        # Not add_style_tag: the content security policy of the app refuses a <style>.
-        page.evaluate("css => { const sheet = new CSSStyleSheet(); sheet.replaceSync(css); document.adoptedStyleSheets.push(sheet); }", NO_EFFECTS)
         page.evaluate("document.fonts.ready.then(() => scrollTo(0, 0))")
         page.screenshot(path=folder / ("%s-%d-%s.png" % (name, size[0], theme)), full_page=True)
     finally:
@@ -206,24 +295,20 @@ def main(argv=None):
 
     from playwright.sync_api import sync_playwright
 
-    wanted = args.view or list(VIEWS)
     with sync_playwright() as playwright:
         browser = launch(playwright)
         if browser is None:
             sys.exit("No Chromium browser is installed (Edge, Chrome, or `playwright install chromium`).")
-        with FakeServers() as fakes:
-            for names, extra in (
-                ([name for name in wanted if name not in WITH_FAKES], None),
-                ([name for name in wanted if name in WITH_FAKES], {**fakes.environment, "DEFAULT_LLM_PROVIDER": "openai"}),
-            ):
-                if not names:
-                    continue
-                with running_app(args.port, extra) as app:
-                    state = signed_in_state(browser, app)
-                    for size in args.size or [(1366, 768)]:
-                        for theme in args.theme or ["dark"]:
-                            for name in names:
-                                capture(browser, app, state, name, size, theme, args.folder)
+        for start, views in GROUPS:
+            names = [name for name in views if not args.view or name in args.view]
+            if not names:
+                continue
+            with start(browser, args.port) as app:
+                state = signed_in_state(browser, app)
+                for size in args.size or [(1366, 768)]:
+                    for theme in args.theme or ["dark"]:
+                        for name in names:
+                            capture(browser, app, state, name, size, theme, args.folder)
         browser.close()
 
 

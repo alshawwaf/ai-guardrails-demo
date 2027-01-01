@@ -33,7 +33,7 @@
 {#- State of a service in Settings. "Key set" says that it is entered, not that it works. -#}
 {% macro state_pill(state, text="") -%}
 {%- set label, tone, name = {
-  "set": ("Key set", "ok", "check"),
+  "set": ("Key set", "neutral", "check"),
   "partial": ("Incomplete", "warn", "alert"),
   "address": ("Address set", "neutral", "info"),
   "none": ("Not set", "neutral", "off"),

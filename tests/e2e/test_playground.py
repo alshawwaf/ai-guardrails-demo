@@ -16,7 +16,7 @@ def app(browser):
     from app_process import running_app
     from demo_servers import FakeServers
 
-    with FakeServers() as fakes, running_app(extra={**fakes.environment, "DEFAULT_LLM_PROVIDER": "openai"}) as running:
+    with FakeServers() as fakes, running_app(environment={**fakes.environment, "DEFAULT_LLM_PROVIDER": "openai"}) as running:
         yield running
 
 
