@@ -6,7 +6,9 @@ import os
 
 from flask import Blueprint, jsonify
 
+from guardrails.api.helpers import ApiError
 from guardrails.config import basedir
+from guardrails.textsafe import clean_log_text
 
 bp = Blueprint("api_triggers", __name__)
 
@@ -26,8 +28,6 @@ def get_triggers():
         with open(os.path.join(basedir, "data", "triggers.json"), encoding="utf-8") as f:
             triggers = json.load(f)
         return jsonify(triggers)
-    except FileNotFoundError:
-        return jsonify([])
-    except Exception as e:
-        logging.error(f"Failed to load triggers: {e}")
-        return jsonify([])
+    except (OSError, ValueError) as exc:
+        logging.error("Could not read the example prompts: %s", clean_log_text(exc))
+        raise ApiError("The example prompts could not be read on the server", 500) from exc
