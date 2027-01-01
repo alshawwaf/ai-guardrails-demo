@@ -128,11 +128,14 @@ def test_signed_in_browsers_do_not_share_a_limit(app, signed_in, admin_credentia
 WITHOUT_REDIS = """
 import json, os, sys
 sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
-import conftest
+import conftest  # removes RATE_LIMIT_STORAGE, so it is set after this
+os.environ["RATE_LIMIT_STORAGE"] = "redis://127.0.0.1:9/0"
 import app
+from guardrails.limits import limiter
 client = app.app.test_client()
 wrong = {"email": conftest.ADMIN_EMAIL, "password": "nope"}
 print("RESULT " + json.dumps({
+    "storage": type(limiter._storage).__name__,
     "sign_ins": [client.post("/login", data=wrong).status_code for _ in range(11)],
     "signed_in": app.app.test_client().get("/login").status_code}))
 """
@@ -142,8 +145,8 @@ def test_the_app_keeps_counting_without_its_redis():
     pytest.importorskip("redis")
     from test_startup import run_python
 
-    assert run_python(WITHOUT_REDIS, RATE_LIMIT_STORAGE="redis://127.0.0.1:9/0") == {
-        "sign_ins": [401] * 10 + [429], "signed_in": 200}
+    assert run_python(WITHOUT_REDIS) == {
+        "storage": "RedisStorage", "sign_ins": [401] * 10 + [429], "signed_in": 200}
 
 
 # -- Turns for local models ----------------------------------------------------------
