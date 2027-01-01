@@ -67,14 +67,14 @@ class Watch:
 
 @pytest.fixture
 def open_page(browser, app, request):
-    """open_page(path, signed_in=True, csp=None, **context options) -> page.
+    """open_page(path, signed_in=True, **context options) -> page.
 
     At the end the test fails on any console error and on any request to another host.
     A test that causes an error on purpose names it in `page.watch.expected`.
     """
     contexts, watches = [], []
 
-    def _open(path, signed_in=True, csp=None, **options):
+    def _open(path, signed_in=True, **options):
         options.setdefault("viewport", {"width": 1366, "height": 768})
         if signed_in:
             options["storage_state"] = request.getfixturevalue("session_state")
@@ -85,8 +85,6 @@ def open_page(browser, app, request):
         page.watch = Watch(app.url)
         page.watch.attach(page)
         watches.append(page.watch)
-        if csp:
-            _serve_with_csp(page, csp)
         page.goto(app.url + path)
         page.wait_for_load_state("networkidle")
         return page
@@ -96,16 +94,6 @@ def open_page(browser, app, request):
         context.close()
     assert [watch.unexpected() for watch in watches if watch.unexpected()] == []
     assert [watch.elsewhere for watch in watches if watch.elsewhere] == []
-
-
-def _serve_with_csp(page, policy):
-    def handle(route):
-        if route.request.resource_type != "document":
-            return route.continue_()
-        response = route.fetch()
-        return route.fulfill(response=response, headers={**response.headers, "content-security-policy": policy})
-
-    page.route("**/*", handle)
 
 
 @pytest.fixture(scope="session")

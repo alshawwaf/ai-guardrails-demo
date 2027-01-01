@@ -1675,10 +1675,11 @@ def test_frontend_redirects_to_login_on_401():
 
 
 def test_frontend_never_shows_a_failed_scan_as_safe():
-    feed = _js_function(_js("pages/dashboard.js"), "function updateFeed")
-    assert "log.error" in feed and "guardrails_error" in feed and '"Scan failed"' in feed
-    stages = _js_function(_js("shared/pipeline.js"), "export function scanToStages")
-    assert "data.guardrails_outbound_error" in stages
+    # The lists show the verdict of the server; they work nothing out from the other fields.
+    for page, function in (("pages/dashboard.js", "function updateFeed"), ("pages/logs.js", "function updateLogsTable")):
+        source = _js_function(_js(page), function)
+        assert "verdictBadge(log.verdict)" in source and '"Safe"' not in source, page
+    assert "trace.verdict" in _js_function(_js("shared/pipeline.js"), "export function scanToStages")
     display = _js_function(_js("shared/traffic-flow.js"), "export function displayResults")
     assert "data.guardrails_outbound_error" in display and "scanToStages(" in display
     assert "data.request_failed" in display

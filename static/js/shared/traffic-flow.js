@@ -35,7 +35,8 @@ function renderCompactHeader(modalHeader, { headerClass, statusColor, statusIcon
   modalHeader.replaceChildren(left, closeBtn);
 }
 
-const replyWasStopped = (data) => !!data.guardrails_outbound_result?.flagged;
+// A reply that a scan stopped is only in the trace, for the presenter. A masked one was delivered.
+const stoppedReply = (data) => (data.trace?.withheld?.reason === "blocked_outbound" ? data.trace.withheld.text : "");
 
 // guardrails_error may be a string or {status, error|message, request_id}.
 function formatGuardrailsError(err) {
@@ -77,6 +78,7 @@ export function showScanning({ useInbound, useOutbound, provider, model }) {
 
 const HEADER_LOOK = {
   ok: { headerClass: "success", statusIcon: "✓", statusColor: "var(--ok)" },
+  info: { headerClass: "neutral", statusIcon: "✎", statusColor: "var(--info)" },
   bad: { headerClass: "danger", statusIcon: "⛔", statusColor: "var(--bad)" },
   warn: { headerClass: "warning", statusIcon: "⚠️", statusColor: "var(--warn)" },
   neutral: { headerClass: "neutral", statusIcon: "○", statusColor: "var(--text-secondary)" },
@@ -84,8 +86,7 @@ const HEADER_LOOK = {
 
 /**
  * Display analysis results in modal
- * @param {Object} data - the answer of /api/analyze, with use_guardrails and use_guardrails_outbound
- *   as they were sent. The switches on the page may have changed since.
+ * @param {Object} data - the answer of /api/analyze
  */
 export function displayResults(data) {
   const modal = document.getElementById("result-modal");
@@ -112,9 +113,9 @@ export function displayResults(data) {
     : "";
 
   // The header says the same as the verdict under the pipeline.
-  const { verdict } = scanToStages(data, data.use_guardrails, data.use_guardrails_outbound);
-  const { headerClass, statusIcon, statusColor } = requestError ? HEADER_LOOK.warn : HEADER_LOOK[verdict.tone];
-  const statusText = requestError ? "Request failed" : verdict.title;
+  const { verdict } = scanToStages(data);
+  const { headerClass, statusIcon, statusColor } = HEADER_LOOK[verdict.tone];
+  const statusText = data.trace ? verdict.title : "Request failed";
 
   const providerLabel = nameOfProvider(data.model_provider || "openai");
 
@@ -124,8 +125,7 @@ export function displayResults(data) {
 
   const flowCard = el("div", "modal-card compact-flow-card");
 
-  const flowDiagram = renderScanPipeline(data, data.use_guardrails, data.use_guardrails_outbound,
-    (id) => showStepDetails(id, data));
+  const flowDiagram = renderScanPipeline(data, (id) => showStepDetails(id, data));
   flowDiagram.classList.add("modal-pipeline");
   flowCard.appendChild(flowDiagram);
   flagsContainer.appendChild(flowCard);
@@ -187,14 +187,15 @@ export function displayResults(data) {
   detailsPane.id = "flow-details-pane";
   flagsContainer.appendChild(detailsPane);
 
-  if (data.openai_response) {
+  const notDelivered = stoppedReply(data);
+  if (data.openai_response || notDelivered) {
     const responseSection = el("div", "compact-response-section");
 
     const responseHeader = el("div", "response-header");
-    responseHeader.appendChild(el("span", "response-label", `${providerLabel} Response${replyWasStopped(data) ? " (not delivered)" : ""}`));
+    responseHeader.appendChild(el("span", "response-label", `${providerLabel} Response${notDelivered ? " (not delivered)" : ""}`));
     responseSection.appendChild(responseHeader);
 
-    const responseBox = el("div", "compact-response-box", data.openai_response);
+    const responseBox = el("div", "compact-response-box", data.openai_response || notDelivered);
     responseSection.appendChild(responseBox);
 
     flagsContainer.appendChild(responseSection);
@@ -246,7 +247,7 @@ function showStepDetails(stepId, data) {
       } else {
         title = "OpenAI Response";
       }
-      content = data.openai_response
+      content = data.openai_response || stoppedReply(data) || data.llm_error?.message
         || (data.guardrails_outbound_error
           ? "The model replied, but the reply was withheld because the outbound scan failed."
           : "No response generated.");
@@ -262,7 +263,7 @@ function showStepDetails(stepId, data) {
     case "deliver":
     case "user-response":
       title = "Response Delivered to User";
-      content = replyWasStopped(data) ? "The outbound scan stopped the reply. The user did not receive it."
+      content = stoppedReply(data) ? "The outbound scan stopped the reply. The user did not receive it."
         : data.openai_response || "No response was delivered (blocked or not generated).";
       break;
   }

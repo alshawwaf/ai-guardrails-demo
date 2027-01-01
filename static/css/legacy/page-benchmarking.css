@@ -2615,4 +2615,10 @@
   .benchmark-hero { flex-direction: column; align-items: stretch; }
   .benchmark-layout { grid-template-columns: minmax(0, 1fr); }
 }
+
+.navigation-hints { display: flex; justify-content: center; margin-top: 1.5rem; }
+.navigation-hints .secondary-btn { background: transparent; border: none; font-size: 0.85rem; text-decoration: underline; }
+#model-manager-modal .modal-footer { padding: 1rem; border-top: 1px solid var(--border); background: var(--surface-2); }
+#save-models-btn { width: auto; padding: 0.6rem 1.5rem; font-size: 0.85rem; }
+#save-models-btn svg { margin-right: 8px; vertical-align: middle; }
 }

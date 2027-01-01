@@ -13,9 +13,7 @@ PAGES = {
     "settings": "/settings",
     "apidocs": "/apidocs/",
 }
-# The policy the app gets once every page is rebuilt. Swagger UI's stylesheet has data: images.
-FINAL_CSP = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'"
-# The pages that already work under it.
+# Built on the components. The others still use static/css/legacy.
 REBUILT = {"login": "/login", "settings": "/settings", "apidocs": "/apidocs/", "error": "/no-such-page"}
 
 
@@ -44,8 +42,8 @@ def test_presentation_mode_fits(open_page, name):
 
 
 @pytest.mark.parametrize("name", REBUILT)
-def test_page_works_under_the_final_policy(open_page, name):
-    page = open_page(REBUILT[name], signed_in=name != "login", csp=FINAL_CSP)
+def test_rebuilt_page_shows_its_heading(open_page, name):
+    page = open_page(REBUILT[name], signed_in=name != "login")
     if name == "apidocs":
         page.click(".opblock-post .opblock-summary-control")
         page.wait_for_selector(".opblock-body")
@@ -62,6 +60,12 @@ def test_a_page_that_cannot_load_says_so(open_page):
     page.wait_for_selector("text=This page did not start")
 
 
+@pytest.mark.parametrize("path, bar", [("/", "#batch-progress-bar"), ("/gateway/preflight", "[data-gw=pf-bar]")])
+def test_a_progress_bar_starts_empty(open_page, path, bar):
+    page = open_page(path)
+    assert page.eval_on_selector(bar, "bar => getComputedStyle(bar).width") == "0px"
+
+
 # ---- playground result --------------------------------------------------------------
 
 
@@ -70,18 +74,30 @@ def test_a_stopped_reply_is_shown_as_stopped(open_page):
     page = open_page("/")
     answer = {
         "prompt": "x",
-        "flagged": False,
+        "flagged": True,
         "guardrails_result": None,
         "guardrails_outbound_result": {"flagged": True, "attack_vectors": ["pii"]},
-        "openai_response": "made-up reply",
+        "openai_response": None,
+        "trace": {
+            "verdict": "blocked",
+            "stages": [
+                {"id": "inbound", "status": "off"},
+                {"id": "model", "status": "run"},
+                {"id": "outbound", "status": "block"},
+            ],
+            "delivered": {"reason": "blocked_outbound"},
+            "withheld": {"text": "made-up reply", "reason": "blocked_outbound"},
+        },
     }
     page.route("**/api/analyze", lambda route: route.fulfill(json=answer))
     page.fill("#prompt", "x")
     page.click("#analyze-btn")
     page.wait_for_selector("#result-modal .verdict")
-    assert page.inner_text("#result-modal .verdict__word") == "Threat blocked outbound"
-    assert page.inner_text("#result-modal .status-text") == "Threat blocked outbound"
+    assert page.inner_text("#result-modal .verdict__word") == "Blocked"
+    assert page.inner_text("#result-modal .status-text") == "Blocked"
     assert "not delivered" in page.inner_text("#result-modal .response-label").lower()
+    assert "made-up reply" in page.inner_text("#result-modal .compact-response-box")
+    assert page.get_attribute("#result-modal [data-stage=llm]", "data-state") == "done"
     assert page.get_attribute("#result-modal [data-stage=deliver]", "data-state") == "off"
 
 

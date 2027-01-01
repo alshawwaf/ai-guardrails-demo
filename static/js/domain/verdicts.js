@@ -6,7 +6,7 @@ const VERDICTS = Object.freeze({
   masked: { label: "Masked", tone: "info", icon: "masked", text: "Sensitive data was replaced before it went on." },
   detected_only: {
     label: "Detected, not blocked", tone: "warn", icon: "alert",
-    text: "AI Guardrails found a threat. The project is in Detect mode, so nothing was stopped.",
+    text: "AI Guardrails found a threat and only reported it. Nothing was stopped.",
   },
   passed: { label: "Passed", tone: "ok", icon: "check", text: "Every scan that was turned on ran and found nothing." },
   not_scanned: { label: "Not scanned", tone: "neutral", icon: "off", text: "No scan was turned on for this run." },

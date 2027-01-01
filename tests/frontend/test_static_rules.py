@@ -16,8 +16,6 @@ VENDOR = STATIC / "vendor"
 JS = STATIC / "js"
 TEMPLATES = ROOT / "templates"
 
-# Not rebuilt yet. Remove a name here when its page moves to the components.
-LEGACY_TEMPLATES = {"playground.html", "dashboard.html", "logs.html", "benchmarking.html", "gateway"}
 LEGACY_CSS = {"legacy", "gateway.css"}
 
 NODE = shutil.which("node")
@@ -38,10 +36,6 @@ def without_comments(css):
 
 def new_css():
     return [p for p in own_files(STATIC / "css", "*.css") if not LEGACY_CSS & {p.name, p.parent.name}]
-
-
-def new_templates():
-    return [p for p in sorted(TEMPLATES.rglob("*.html")) if not LEGACY_TEMPLATES & {p.name, p.parent.name}]
 
 
 def ids(path):
@@ -136,13 +130,20 @@ def test_both_themes_define_the_same_colours():
 # ---- templates --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", new_templates(), ids=ids)
+@pytest.mark.parametrize("path", sorted(TEMPLATES.rglob("*.html")), ids=ids)
 def test_templates_have_no_inline_code(path):
+    """The content security policy makes the browser ignore it."""
     html = text(path)
     assert not re.search(r"\sstyle=", html)
     assert not re.search(r"\son(?:click|change|submit|load|input)=", html)
     assert "<style" not in html
-    assert not re.search(r"<script(?![^>]*\bsrc=)", html)
+    assert not re.search(r"<script(?![^>]*\b(?:src=|type=\"application/json\"))", html)
+
+
+@pytest.mark.parametrize("path", own_files(JS, "*.js"), ids=ids)
+def test_scripts_write_no_style_attribute(path):
+    """element.style works under the content security policy, style="" in HTML does not."""
+    assert not re.search(r"\bstyle=[\"'$]|setAttribute\([\"']style", text(path))
 
 
 def test_every_page_names_a_module_that_exists():

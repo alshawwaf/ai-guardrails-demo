@@ -3,27 +3,35 @@ import { test } from "node:test";
 
 import { scanToStages } from "../../static/js/shared/pipeline.js";
 
-const clean = { flagged: false };
-const reply = { openai_response: "Hello" };
-const tone = (data, inbound, outbound) => scanToStages(data, inbound, outbound).verdict.tone;
-
-test("only a run with a clean result for every scan that was on is green", () => {
-  assert.equal(tone({ ...reply, guardrails_result: clean, guardrails_outbound_result: clean }, true, true), "ok");
-  assert.equal(tone(reply, false, false), "neutral");
-  assert.equal(tone(reply, true, false), "warn");
-  assert.equal(tone({ ...reply, guardrails_result: clean }, true, true), "warn");
-  assert.equal(tone({ guardrails_result: clean }, true, false), "warn");
-  assert.equal(tone({ guardrails_error: "timeout" }, true, false), "warn");
+const answer = (verdict, reason, inbound, model, outbound) => ({
+  trace: {
+    verdict,
+    stages: [{ id: "inbound", status: inbound }, { id: "model", status: model }, { id: "outbound", status: outbound }],
+    delivered: { reason },
+  },
 });
+const statuses = (data) => scanToStages(data).stages.map((stage) => stage.status);
 
 test("a blocked prompt never reaches the model or the user", () => {
-  const { stages, verdict } = scanToStages({ guardrails_result: { flagged: true } }, true, true);
-  assert.equal(verdict.tone, "bad");
-  assert.deepEqual(stages.map((stage) => stage.status), ["prompt", "block", "skip", "skip", "skip"]);
+  const data = answer("blocked", "blocked_inbound", "block", "skip", "skip");
+  assert.equal(scanToStages(data).verdict.tone, "bad");
+  assert.deepEqual(statuses(data), ["prompt", "block", "skip", "skip", "skip"]);
 });
 
-test("a flagged result counts even when the switches are off now", () => {
-  const { stages, verdict } = scanToStages({ ...reply, guardrails_result: clean, guardrails_outbound_result: { flagged: true } }, false, false);
-  assert.equal(verdict.tone, "bad");
-  assert.deepEqual(stages.map((stage) => stage.status), ["prompt", "pass", "run", "block", "skip"]);
+test("a stopped reply shows that the model did answer", () => {
+  assert.deepEqual(statuses(answer("blocked", "blocked_outbound", "pass", "run", "block")), ["prompt", "pass", "run", "block", "skip"]);
+});
+
+test("the verdict is the one of the server", () => {
+  const detected = scanToStages(answer("detected_only", "delivered", "detect", "run", "pass"));
+  assert.equal(detected.verdict.title, "Detected, not blocked");
+  assert.equal(detected.stages.at(-1).status, "ok");
+  assert.equal(scanToStages(answer("model_error", "model_error", "pass", "error", "skip")).verdict.tone, "warn");
+  assert.equal(scanToStages(answer("something new", "delivered", "pass", "run", "pass")).verdict.tone, "warn");
+});
+
+test("an answer without a trace is never green", () => {
+  const { stages, verdict } = scanToStages({ error: "Prompt is required" });
+  assert.equal(verdict.tone, "warn");
+  assert.ok(stages.every((stage) => !["pass", "run", "ok"].includes(stage.status)));
 });

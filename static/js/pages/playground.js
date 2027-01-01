@@ -428,8 +428,6 @@ export function init() {
 
                 data.model_provider = modelProvider;
                 data.model_name = modelName;
-                data.use_guardrails = useGuardrails;
-                data.use_guardrails_outbound = useGuardrailsOutbound;
                 displayResults(data);
 
                 // The guard scan failed: say so instead of looking "safe".
@@ -437,12 +435,7 @@ export function init() {
                     showNotification(`AI Guardrails scan failed: ${guardErrorText(data.guardrails_error)}`, 'error');
                 }
 
-                if (data.openai_response && (
-                    data.openai_response.includes("not configured") ||
-                    data.openai_response.includes("API Key not configured")
-                )) {
-                    showNotification(data.openai_response, 'warning');
-                }
+                if (data.llm_error) showNotification(data.llm_error.message, 'warning');
             } catch (error) {
                 const m = document.getElementById("result-modal");
                 if (m) m.classList.add("hidden");
@@ -655,11 +648,11 @@ export function init() {
                     const logItem = el("div", "batch-log-item clickable");
 
                     // The same verdict as in the result view. A failed request is never green.
-                    const { verdict } = scanToStages(result, useGuardrails, useGuardrailsOutbound);
-                    const tone = !response.ok && verdict.tone === "ok" ? "warn" : verdict.tone;
-                    const statusIcon = { ok: "✅", neutral: "○" }[tone] || "⚠️";
+                    const { verdict } = scanToStages(result);
+                    const { tone } = verdict;
+                    const statusIcon = { ok: "✅", neutral: "○", info: "✎" }[tone] || "⚠️";
                     const statusClass = { ok: "status-safe", bad: "status-danger" }[tone] || "";
-                    const statusLabel = tone === verdict.tone ? verdict.title : "Request failed";
+                    const statusLabel = result.trace ? verdict.title : "Request failed";
 
                     const logContent = el("div", "batch-log-content");
                     logContent.append(
@@ -679,8 +672,6 @@ export function init() {
                         prompt: example.prompt,
                         model_provider: modelProvider,
                         model_name: modelName,
-                        use_guardrails: useGuardrails,
-                        use_guardrails_outbound: useGuardrailsOutbound,
                         request_failed: !response.ok,
                         http_status: response.status
                     };

@@ -4,7 +4,9 @@
 // textContent / DOM only; badge colours come from the fixed palette.
 // ============================================
 
+import { verdictBadge } from "../components/status.js";
 import { poll } from "../core/poll.js";
+import { verdictInfo } from "../domain/verdicts.js";
 import { apiFetch, createDetectorBadge, getAttackColor, getDetectorLabel } from "../shared/utils.js";
 
 const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -279,12 +281,9 @@ export function init() {
         window.location.href = "/logs";
       });
 
-      // A failed scan (fail-closed: the prompt never reached the model) is an
-      // error, never "Safe" (same rule as the Logs page).
-      const isError = !!(log.error || log.result?.guardrails_error);
-      const isFlagged = !isError && (log.result?.flagged || false);
-      const statusClass = isFlagged || isError ? "status-danger" : "status-safe";
-      const statusIcon = isFlagged || isError ? "⚠️" : "✅";
+      const { tone } = verdictInfo(log.verdict);
+      const statusClass = { ok: "status-safe", bad: "status-danger" }[tone] || "";
+      const statusIcon = { ok: "✅", neutral: "○", info: "✎" }[tone] || "⚠️";
 
       const prompt = log.prompt == null ? "" : String(log.prompt);
       const promptPreview =
@@ -307,11 +306,7 @@ export function init() {
 
       const meta = div("feed-meta");
       meta.appendChild(span("", log.timestamp == null ? "" : String(log.timestamp)));
-      meta.appendChild(isError
-        ? span("feed-badge", "Scan failed")
-        : isFlagged
-          ? span("feed-badge", "Threat Detected")
-          : span("feed-badge-safe", "Safe"));
+      meta.appendChild(verdictBadge(log.verdict));
       content.appendChild(meta);
 
       item.append(div(`feed-icon ${statusClass}`, statusIcon), content);

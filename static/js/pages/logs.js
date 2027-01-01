@@ -4,6 +4,7 @@
 // can be attacker-controlled: they are rendered with textContent / DOM only.
 // ============================================
 
+import { verdictBadge } from "../components/status.js";
 import { apiFetch, createDetectorBadge, createSvg, showNotification } from "../shared/utils.js";
 
 const TRASH_ICON = [
@@ -253,13 +254,6 @@ export function init() {
       if (lastPageBtn) lastPageBtn.disabled = !pagination.has_next;
     }
 
-    function statusCell(text, cls) {
-      const span = document.createElement("span");
-      span.className = cls;
-      span.textContent = text;
-      return span;
-    }
-
     function updateLogsTable(logs) {
       const tbody = document.querySelector("#logs-table tbody");
       if (!tbody) return;
@@ -268,19 +262,6 @@ export function init() {
       logs.forEach((log, index) => {
         const row = document.createElement("tr");
         row.onclick = () => window.openLogDetails(index);
-
-        let status = statusCell("Safe", "status-safe");
-
-        if (log.error) {
-          status = statusCell("Error", "status-flagged");
-        } else if (log.result) {
-          if (
-            log.result.flagged ||
-            (Array.isArray(log.result.results) && log.result.results.some((r) => r && r.flagged))
-          ) {
-            status = statusCell("Flagged", "status-flagged");
-          }
-        }
 
         const prompt = log.prompt == null ? "" : String(log.prompt);
         const promptText =
@@ -296,7 +277,7 @@ export function init() {
         tdPrompt.textContent = promptText;
 
         const tdStatus = document.createElement("td");
-        tdStatus.appendChild(status);
+        tdStatus.appendChild(verdictBadge(log.verdict));
 
         // Display attack vectors as colored badges (fixed palette, text labels)
         const tdVectors = document.createElement("td");

@@ -79,6 +79,7 @@
 }
 
 .compact-status-badge {
+  --status-color: var(--info); /* the page sets it for a result */
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
@@ -691,6 +692,7 @@ pre {
 }
 
 .batch-progress-fill {
+  width: 0; /* the page sets it while the run goes on */
   height: 100%;
   background: linear-gradient(90deg, var(--accent-text), var(--accent-text));
   border-radius: 100px;

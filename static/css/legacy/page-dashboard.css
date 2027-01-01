@@ -314,29 +314,6 @@
   gap: 0.25rem;
 }
 
-.feed-badge,
-.feed-badge-safe {
-  padding: 0.15rem 0.5rem;
-  border-radius: 4px;
-  font-size: 0.7rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  border: 1px solid;
-}
-
-.feed-badge {
-  background: color-mix(in srgb, var(--bad) 15%, transparent);
-  color: var(--bad);
-  border-color: color-mix(in srgb, var(--bad) 30%, transparent);
-}
-
-.feed-badge-safe {
-  background: color-mix(in srgb, var(--ok) 15%, transparent);
-  color: var(--ok);
-  border-color: color-mix(in srgb, var(--ok) 30%, transparent);
-}
-
 .feed-status {
   font-weight: 600;
 }
@@ -545,3 +522,7 @@
     color: var(--text);
   }
 }
+
+.actions-card { justify-content: center; gap: 1rem; }
+#export-pdf svg { margin-right: 0.5rem; }
+#timeline-range { width: auto; }
