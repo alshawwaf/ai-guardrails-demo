@@ -577,6 +577,11 @@ def test_full_flow_against_fake_servers(logged_in_client, clean_store, engine_fa
 
     resp = c.post("/gateway/api/correlate")
     assert resp.status_code == 200 and len(resp.get_json()["results"]) == 4
+    assert resp.get_json()["closing_line"] == ""
+    run = {"scene_id": "everyday", "result_ids": [r["id"] for r in job["result"]["results"]]}
+    resp = c.post("/gateway/api/correlate", run)
+    assert resp.get_json()["closing_line"] == job["result"]["closing_line"]
+    assert job["target"] == {"scene_id": "everyday", "provider": "openai"}
 
     scenes = c.get("/gateway/api/scenes").get_json()
     assert [s["id"] for s in scenes["scenes"]][:2] == ["everyday", "injection"]

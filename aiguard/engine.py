@@ -1178,7 +1178,18 @@ class Session(object):
             return Step(text, web="The connection ended. Nothing proves a block yet")
         word = {"BLOCKED": "Blocked", "ALLOWED": "Allowed", "UNKNOWN": "Not clear"}.get(
             r.verdict, "No result")
-        return Step(text, web="%s, %s" % (word, "as expected" if r.matched else "not as expected"))
+        ending = {"expected": "as expected", "unexpected": "not as expected",
+                  "unproven": "but nothing shows that the gateway read it"}[self.assess(r)]
+        return Step(text, web="%s, %s" % (word, ending))
+
+    def assess(self, r: ProbeResult) -> str:
+        """``unexpected``, ``expected``, or ``unproven``: the expected verdict, without anything
+        that shows the gateway's part in it. A prompt that went through undecrypted was never
+        checked, and a connection that only ended may not have been the gateway."""
+        if not r.matched:
+            return "unexpected"
+        proven = self.proves_enforcement(r) if r.verdict == "BLOCKED" else r.inspected is True
+        return "expected" if proven else "unproven"
 
     def closing_line(self, scene_id: str, results: Sequence[ProbeResult]) -> str:
         """What the presenter can say after a scene. The scene's own sentence claims that the
@@ -1187,9 +1198,7 @@ class Session(object):
         scene = _scenes.get_scene(scene_id)
         if not scene.after:
             return ""
-        proven = bool(results) and all(
-            r.matched and (self.proves_enforcement(r) if r.verdict == "BLOCKED"
-                           else r.inspected is True) for r in results)
+        proven = bool(results) and all(self.assess(r) == "expected" for r in results)
         return scene.after if proven else _scenes.NOT_PROVEN
 
     def _emit(self, cb: Optional[ProgressCb], step: str, status: str, pct: Optional[int],

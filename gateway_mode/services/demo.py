@@ -36,9 +36,10 @@ def _not_read(failure: str) -> str:
 
 def result_view(sess: Any, result: Any) -> Dict[str, Any]:
     """One result for the page. ``proven``: something shows that the gateway stopped this
-    prompt. A BLOCKED result without proof is a connection that only ended."""
+    prompt. A BLOCKED result without proof is a connection that only ended. ``assessment``:
+    expected, unexpected or unproven (see ``Session.assess``)."""
     return dict(result.to_dict(), diagnosis=sess.diagnose(result),
-                proven=sess.proves_enforcement(result))
+                proven=sess.proves_enforcement(result), assessment=sess.assess(result))
 
 
 def result_views(sess: Any, results: Sequence[Any]) -> List[Dict[str, Any]]:

@@ -1257,7 +1257,6 @@ def test_closing_line_claims_a_block_only_with_proof(make_session):
     session = make_session()
     after = engine_mod._scenes.get_scene("injection").after
 
-
     def result(verdict, expect, **kw):
         values = {f.name: None for f in dataclasses.fields(ProbeResult)
                   if f.default is dataclasses.MISSING}
@@ -1276,6 +1275,9 @@ def test_closing_line_claims_a_block_only_with_proof(make_session):
     everyday = engine_mod._scenes.get_scene("everyday").after
     assert session.closing_line("everyday", [fine]) == everyday
     assert session.closing_line("everyday", [dataclasses.replace(fine, inspected=None)]) != everyday
+    assert [session.assess(r) for r in (block, unsure, missed, fine)] == [
+        "expected", "unproven", "unexpected", "expected"]
+    assert session.assess(dataclasses.replace(fine, inspected=False)) == "unproven"
 
 
 def test_report_redacts_a_prompt_before_it_shortens_it():
