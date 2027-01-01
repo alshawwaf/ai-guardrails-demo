@@ -30,6 +30,7 @@ services:
       HF_HOME: /app/models_cache
       AIGUARD_HOME: /app/logs/aiguard
       OLLAMA_API_URL: ${OLLAMA_API_URL:-http://host.docker.internal:11434}
+      OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT:-300}
     volumes:
       - .:/src:ro
       - instance:/app/instance

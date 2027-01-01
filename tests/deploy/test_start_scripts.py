@@ -136,8 +136,10 @@ def test_the_lab_container_runs_as_the_user_with_gateway_mode(shell, kit):
     command = started_with(shell)
     assert re.search(r"--user \d+:\d+ ", command)
     for part in ("--init", "--stop-timeout 30", "GATEWAY_MODE_ENABLED=true", "APP_PORT=9100", "--network host",
-                 "INSTANCE_DIR=/app/instance", "AIGUARD_HOME=/app/logs/aiguard", "/models_cache:/app/models_cache"):
+                 "INSTANCE_DIR=/app/instance", "AIGUARD_HOME=/app/logs/aiguard", "/models_cache:/app/models_cache",
+                 "BACKUP_DIR=/app/backups", "/backups:/app/backups"):
         assert part in command
+    assert (kit / "backups").is_dir()
     # The image brings the app's data files; a mount would hide them.
     assert ":/app/data" not in command
 
@@ -176,6 +178,16 @@ def test_no_lab_script_kills_the_container(name):
     code = [line for line in (ROOT / "scripts" / name).read_text(encoding="utf-8").splitlines()
             if not line.lstrip().startswith("#")]
     assert not [line for line in code if "docker rm -f" in line]
+
+
+def test_an_update_of_the_lab_kit_keeps_all_data():
+    """The update replaces the folder, so a folder that is not copied over is lost."""
+    installer = (ROOT / "scripts" / "lab_install.sh").read_text(encoding="utf-8")
+    mounted = set(re.findall(r'-v "\$PWD/(\w+):', (ROOT / "scripts" / "lab_run_web.sh").read_text(encoding="utf-8")))
+    assert {"instance", "logs", "backups", "models_cache"} == mounted
+    copied = set(re.search(r"for keep in ([^;]+);", installer).group(1).split())
+    assert mounted - {"models_cache"} <= copied
+    assert 'mv "$BAK/models_cache" "$DIR/models_cache"' in installer
 
 
 def test_the_installer_finds_the_base_image(shell):
@@ -218,3 +230,28 @@ def test_destroy_data_needs_a_confirmation(shell, make):
     assert result.returncode != 0
     assert "CONFIRM=yes" in result.stderr
     assert shell.recorded() == []
+
+
+HEALTH_CURL = """
+echo "curl $*" >> "$CALLS"
+case "$*" in
+  *":$UP_ON/health"*) echo '{"status":"healthy","version":"dev"}' ;;
+  *":80/health"*) echo "another web server" ;;
+  *) exit 7 ;;
+esac
+"""
+
+
+@pytest.mark.parametrize("up_on, port", [("9000", "9000"), ("80", "80"), ("9100", "9100")])
+def test_health_finds_the_app_on_its_port_and_behind_nginx(shell, make, up_on, port):
+    shell.program("curl", HEALTH_CURL)
+    result = shell.run("make", "--no-print-directory", "health", "APP_PORT=" + ("9000" if port == "80" else port), UP_ON=up_on)
+    assert result.returncode == 0, result.stderr
+    assert "up on port %s:" % port in result.stdout
+
+
+def test_health_is_not_fooled_by_another_web_server(shell, make):
+    shell.program("curl", HEALTH_CURL)
+    result = shell.run("make", "--no-print-directory", "health", "APP_PORT=9000", UP_ON="none")
+    assert result.returncode != 0
+    assert "does not answer on port 9000 or 80" in result.stderr
