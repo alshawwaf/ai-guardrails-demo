@@ -1,0 +1,17 @@
+# Documents
+
+For anyone who looks for the right page. To start the app, read the [README](../README.md) of the repository.
+
+| Document | For |
+|---|---|
+| [CONFIGURATION.md](CONFIGURATION.md) | Whoever runs the app: every setting with its default. |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Whoever puts it on a server: HTTPS, updates, backup and restore. |
+| [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Anyone who sees an error: what it means and what to do. |
+| [GATEWAY_MODE.md](GATEWAY_MODE.md) | Whoever shows AI Agent Security on a Check Point gateway. |
+| [GATEWAY_CLI.md](GATEWAY_CLI.md) | Whoever runs Gateway Mode from a terminal: all commands and options. |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Developers: how the code is built, and why. |
+| [CONTRIBUTING.md](../CONTRIBUTING.md) | Developers: set up, test, add a scenario or a model provider. |
+| [SECURITY.md](../SECURITY.md) | Whoever reports a weakness or opens the app to others. |
+| [CHANGELOG.md](../CHANGELOG.md) | Whoever updates: what is new, and what to do first. |
+
+The API is described in the app itself, at `/apidocs/`.

@@ -1,0 +1,77 @@
+# Changelog
+
+For the person who updates an installation. Read "Before you update" first. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Before you update
+
+1. **Move your data first, if the app runs in Docker.** Database and keys now live in Docker volumes, not in the code folder. Follow
+   [One-time move of existing data](docs/DEPLOYMENT.md#one-time-move-of-existing-data) **before** the first deploy. Afterwards it can be too
+   late: on Dokploy the old data is deleted together with the old folder.
+2. **Remove the line `RATE_LIMIT_STORAGE=redis...`** from `.env`. Redis is optional now and not started.
+3. **Set a real password.** The example `change_me_please` no longer signs in.
+4. **If you open the app through a proxy or a tunnel**, set `APP_ORIGIN` to the address you open.
+5. **If pages of another site call the API**, name that site in `CORS_ORIGINS`. Before, every site was allowed.
+6. **If you run it without Docker**, use Python 3.10, 3.11 or 3.12, and install with `make install`.
+7. **If you used a preview of Gateway Mode**, add `GATEWAY_MODE_ENABLED=true`. It is off by default now. To use the Guard key saved on the
+   Settings page there, also set `AIGUARD_MGMT_SERVER`.
+
+Everybody has to sign in once after the update. Saved keys, settings and logs are kept.
+
+### Added
+
+- Gateway Mode, off by default: show on a Check Point gateway how AI Agent Security stops a prompt. It works in the browser and, as `aiguard`,
+  in a terminal. It asks before it changes anything, and can undo it. See [docs/GATEWAY_MODE.md](docs/GATEWAY_MODE.md).
+- API keys saved on the Settings page are encrypted, also those you saved before.
+- A library of 27 scenarios, with words for the presenter and the expected result of each. All of them can run as one job.
+- New ways to run a prompt: mask personal data instead of blocking it, scan without a model, compare with and without protection, and use
+  a conversation, documents or a system prompt.
+- A scripted walk-through of an agent that uses tools.
+- A record of every step for each run: what was sent, what came back, how long it took. Also at `/api/runs/<id>`.
+- Checks that show what is set up and what is missing, and a test for each key.
+- Recorded examples that work without a key. They are marked "Sample: not a live scan".
+- Benchmarks that run in the background, and say what each product does not cover.
+- Filters and search for Logs.
+- A reference of the whole API at `/apidocs/`.
+- A light and a dark theme. The pages load nothing from other sites.
+- Daily backups, a restore script, and a script that moves existing data.
+- A log of security events, `security.log`.
+- New settings, all described in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+
+### Changed
+
+For everybody:
+
+- A scan that fails stops the run. Nothing goes to the model, and no reply is shown without its scan.
+- The Dashboard no longer counts benchmark runs. "Clear" on the Benchmarking page deletes only benchmark runs.
+- A sign-in ends after 8 hours without use, and after 3 days at the latest.
+- Changing the address of an Azure service on the Settings page asks for its key again.
+- Keys are sent only to `https://` addresses, except on your own computer.
+
+For whoever runs the app:
+
+- The image runs as a normal user, with one process and several threads. `GUNICORN_WORKERS` and `GUNICORN_BIND` do nothing now.
+- Redis and Redis Commander no longer open a port.
+- `CORS_ORIGINS` is empty by default, counts only for `/api/`, and ignores `*`.
+- The log file holds the length of a prompt and not its text. It is split at 5 MB, and five older files are kept.
+
+For programs that use the API:
+
+- `flagged` in the answer of `/api/analyze` now means that a scan stopped the run. A run with masked data has `flagged` false and `detected` true.
+- After a block, the reply is no longer in `openai_response`, only in `withheld`. If the model fails, `openai_response` is null and
+  `llm_error` holds the reason.
+- A failed scan answers with HTTP 502. An unknown `model_provider` answers with 400. Errors are JSON with the field `error`.
+- Starting the download of a model answers with 202.
+- `/logout` needs POST.
+- A call of `/api/analyze` without `model_provider` uses `DEFAULT_LLM_PROVIDER`, which is Ollama if nothing is set. Before, it was Azure OpenAI.
+- The `score` of a benchmark entry is always null. Each product has its own scale.
+
+### Removed
+
+- The files `data/triggers.json` (now `guardrails/scenarios/`), `docker-compose-dev.yml` (now `docker-compose.dev.yml`), `scripts/backup_db.py`
+  (now `scripts/backup.py`), `scripts/start_production.sh` and `scripts/warmup_models.py`. `/api/triggers` still answers.
+- The pages for monitoring and for tests.
+- The documents `docs/PRODUCTION.md`, `docs/PRODUCTION_GUIDE.md` and `docs/DEVELOPER_GUIDE.md`. See [docs/README.md](docs/README.md).
+- The Python packages `google-genai`, `azure-ai-contentsafety` and `azure-core`. The app calls these services directly.
