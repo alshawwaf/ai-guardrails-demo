@@ -142,7 +142,8 @@ With `GATEWAY_MODE_ENABLED` off, its routes are not registered and no thread run
   keeps one management session for each signed-in browser.
 - Results go to the same Logs as Playground runs, through `record_gateway_log()`.
 
-Everything else, from the concept to the command line, is in [GATEWAY_MODE.md](GATEWAY_MODE.md).
+What it is for and what it changes is in [GATEWAY_MODE.md](GATEWAY_MODE.md). The commands, the exit codes and the plan templates are in
+[GATEWAY_CLI.md](GATEWAY_CLI.md).
 
 ## Tests and CI
 
