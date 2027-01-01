@@ -104,8 +104,8 @@ def test_the_name_of_a_model_stays_in_one_line(laptop):
 
     page.route("**/api/readiness", answer)
     page.locator("[data-check=guard] button").click()
-    page.wait_for_selector(".ready__whole")
-    assert page.evaluate("document.querySelector('.ready__whole').getClientRects().length") == 1
+    page.wait_for_selector(".ready .whole")
+    assert page.evaluate("document.querySelector('.ready .whole').getClientRects().length") == 1
 
 
 def test_a_batch_with_failed_scans_fits_its_table(laptop):

@@ -4,16 +4,13 @@ import { ApiError, isAbort, isSignedOut, messageOf } from "../../core/api.js";
 import { announce, el, setBusy } from "../../core/dom.js";
 import { latestOnly } from "../../core/poll.js";
 import { icon } from "../../components/icons.js";
-import { pill } from "../../components/status.js";
+import { pill, wholeNames } from "../../components/status.js";
 import { toast } from "../../components/toast.js";
 import { splitDetail } from "../../domain/messages.js";
 import { lookOf } from "../../domain/readiness.js";
 import { loadReadiness, testService } from "./calls.js";
 
 const NAME = { guard: "AI Guardrails", project_mode: "Policy", model: "Model" };
-
-/** A line must not break inside the name of a model: "gpt-" at its end reads like another one. */
-const wholeNames = (text) => text.split(/(\S+-\S+)/).map((part, index) => (index % 2 && part.length < 30 ? el("span", { class: "ready__whole" }, part) : part));
 
 /**
  * @param {HTMLElement} root

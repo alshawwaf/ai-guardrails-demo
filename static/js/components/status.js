@@ -44,6 +44,9 @@ export function detectorTag(type) {
   return el("span", { class: "tag", title: info.label === info.type ? null : info.type, dataset: { family: info.family } }, info.label);
 }
 
+/** A line must not break inside the name of a model: "gpt-" at its end reads like another one. */
+export const wholeNames = (text) => text.split(/(\S+-\S+)/).map((part, index) => (index % 2 && part.length < 30 ? el("span", { class: "whole" }, part) : part));
+
 /** The reason of a failure for everybody, with the text of a library behind a click. */
 export function failureText(message, props = {}) {
   const { reason, detail } = splitDetail(message);

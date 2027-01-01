@@ -1,6 +1,8 @@
 /* Status: pills, verdicts, detector tags, callouts, toasts.
    A status is always an icon and a word as well as a colour. */
 @layer components {
+  .whole { white-space: nowrap; }
+
   /* A tone sets three variables. The parts below only use those. */
   .tone-ok { --tone: var(--ok); --tone-bg: var(--ok-bg); --tone-fill: var(--ok-fill); }
   .tone-bad { --tone: var(--bad); --tone-bg: var(--bad-bg); --tone-fill: var(--bad-fill); }

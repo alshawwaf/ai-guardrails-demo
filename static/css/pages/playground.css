@@ -34,7 +34,6 @@
   .ready__item + .ready__item { border-left: 1px solid var(--border); }
   .ready__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
   .ready__name { font-size: var(--fs-sm); font-weight: 600; }
-  .ready__whole { white-space: nowrap; }
   .ready__text { grid-column: 1 / -1; color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.4; overflow-wrap: anywhere; }
   .ready__actions { display: flex; flex-wrap: wrap; grid-area: 1 / 2; align-self: start; gap: var(--sp-2); }
   .ready__actions:empty { display: none; }

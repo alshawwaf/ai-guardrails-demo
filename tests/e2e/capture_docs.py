@@ -148,6 +148,12 @@ def detect_mode(page, app):
     capture._test_connections(page, app)
 
 
+def reveal(page, app):
+    """In a window in which the whole prompt fits, so that Send does not lie over the document."""
+    page.set_viewport_size({"width": WIDE, "height": 1000})
+    capture._reveal(page, app)
+
+
 def run_all(page, _app):
     """The second theme finds the results of the first."""
     done = page.get_by_role("button", name="Run again", exact=True)
@@ -212,7 +218,7 @@ WITH_KEYS = {
     "blocked": Shot("/#override", run, area="#result", until=".outcome"),
     "compare": Shot("/#prompt-extraction", capture._compare, area="#result", until="[data-part=delivered]", height=1000),
     "masked": Shot("/#contact-data", run_masked, area="#result", until=".flow"),
-    "hidden-text": Shot("/#hidden-email", capture._reveal, area="#composer", height=900),
+    "hidden-text": Shot("/#hidden-email", reveal, area="#composer", height=900),
     "run-all": Shot("/#run-all", run_all, height=900),
     "agent": Shot("/#agent-poisoned-ticket", agent_step_by_step, area="#agent", height=1300),
     "settings": Shot("/settings", capture._test_connections, height=835),

@@ -1,9 +1,10 @@
 // The box "Connection" of a service: the test of what is saved, and its answer.
 
 import { icon } from "../../components/icons.js";
-import { callout, detectorTag } from "../../components/status.js";
+import { callout, detectorTag, wholeNames } from "../../components/status.js";
 import { el, setBusy } from "../../core/dom.js";
 import { formatMs, formatWhen } from "../../core/format.js";
+import { lookOf } from "../../domain/readiness.js";
 import { nextStep, splitMessage, testText } from "./words.js";
 
 /**
@@ -58,18 +59,18 @@ function answerOf({ service, check, result, problem, busy, configured }, name) {
   if (!configured) return null;
   if (result) {
     return result.ok
-      ? worked(splitMessage(result.message).reason, { at: result.tested_at, ms: result.ms, mode: result.mode, detectors: result.detectors })
+      ? worked(splitMessage(result.message).reason, { at: result.tested_at, ms: result.ms, mode: result.mode, detectors: result.detectors, check })
       : failed(result.message, nextStep(service, result.code), result.tested_at);
   }
-  if (check?.state === "ready") return worked(check.message, { at: check.tested_at, mode: check.mode, detectors: check.detectors });
+  if (check?.state === "ready") return worked(check.message, { at: check.tested_at, mode: check.mode, detectors: check.detectors, check });
   if (check?.state === "failed") return failed(check.message, nextStep(service, check.code), check.tested_at);
   return null;
 }
 
-function worked(message, { at, ms, mode, detectors }) {
+function worked(message, { at, ms, mode, detectors, check }) {
   const detect = mode === "detect";
   return [
-    callout(detect ? "warn" : "ok", detect ? "Works, but blocks nothing" : "Works", el("p", {}, message),
+    callout(detect ? "warn" : "ok", detect ? "Works, but blocks nothing" : lookOf({ ...check, state: "ready" }).text, el("p", {}, wholeNames(message)),
       detect && el("p", {}, "To block attacks, set the project to Enforce in the AI Guardrails portal."), stamp(at, ms)),
     detectors?.length ? el("div", { class: "stack stack--tight" },
       el("p", { class: "small muted" }, "This policy looks for:"),

@@ -74,6 +74,7 @@ def test_one_button_tests_what_a_demo_needs(untested_page):
     expect(box(page, "guardrails")).to_contain_text("The key works.")
     expect(box(page, "guardrails").locator(".tag", has_text="Prompt attack")).to_be_visible()
     expect(page.locator("#tab-guardrails .settings-tabs__state")).to_have_attribute("data-state", "ready")
+    expect(box(page, "ollama").locator(".callout__title")).to_have_text("Installed")
     page.reload()  # the server remembers, and the page does not ask again
     expect(page.locator("#needs-title")).to_have_text("Ready for a demo")
 
