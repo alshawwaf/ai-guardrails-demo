@@ -1,101 +1,49 @@
-import unittest
-import os
-import sys
-import json
-from datetime import datetime
+"""The one-time import of runs that very old versions kept in application.log."""
 
-import logging
+import pytest
 
-# Use the same directory and file name the app reads (LOGS_DIR / LOG_FILENAME;
-# tests/conftest.py points LOGS_DIR at a temp dir, standalone runs use ./logs).
-logs_dir = os.environ.get('LOGS_DIR', 'logs')
-log_file = os.path.join(logs_dir, os.environ.get('LOG_FILENAME', 'application.log'))
-
-# Set test DB URL
-db_file = os.path.join(os.path.abspath(logs_dir), 'test_logs.db')
-db_path = db_file.replace('\\', '/')
-os.environ['DATABASE_URL'] = f'sqlite:///{db_path}'
-
-# Add parent dir to path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+LEGACY_LINES = (
+    '2023-10-27 10:00:00\tTest Prompt 1\tSuccess\t'
+    '{"breakdown": [{"detected": true, "detector_type": "moderated_content/crime"}]}\n'
+    "2023-10-27 10:05:00\tTest Prompt 2\tError\tSome error message\n"
+    "2023-10-27 10:06:00\tAdmin signed in from 192.0.2.1\n"
+)
 
 
-def write_fixture_log():
-    os.makedirs(logs_dir, exist_ok=True)
-    with open(log_file, 'w') as f:
-        f.write('2023-10-27 10:00:00\tTest Prompt 1\tSuccess\t{"breakdown": [{"detected": true, "detector_type": "moderated_content/crime"}]}\n')
-        f.write('2023-10-27 10:05:00\tTest Prompt 2\tError\tSome error message\n')
+@pytest.fixture
+def legacy_log(app_module, no_runs, monkeypatch, tmp_path):
+    """An application.log of an old install that was never imported."""
+    monkeypatch.setenv("LOGS_DIR", str(tmp_path))
+    monkeypatch.delenv("LOG_FILENAME", raising=False)
+    monkeypatch.setattr(app_module, "LOG_IMPORT_MARKER_PATH", str(tmp_path / ".logs_imported"))
+    path = tmp_path / "application.log"
+    path.write_text(LEGACY_LINES, encoding="utf-8")
+    return path
 
 
-# Create dummy log file
-write_fixture_log()
-
-# Under pytest another test module may have imported the app first; its
-# import-time migration then ran before this fixture file existed.
-APP_ALREADY_IMPORTED = 'app' in sys.modules
-
-# Import app after setting env var and creating log file
-from app import app, db, Log, migrate_logs_from_file
-
-if not APP_ALREADY_IMPORTED:
-    with app.app_context():
-        IMPORT_TIME_ROWS = Log.query.count()
+def import_logs(app_module):
+    with app_module.app.app_context():
+        app_module.migrate_logs_from_file()
+        return app_module.Log.query.order_by(app_module.Log.timestamp).all()
 
 
-class TestMigration(unittest.TestCase):
-    def setUp(self):
-        self.app_context = app.app_context()
-        self.app_context.push()
-        if not APP_ALREADY_IMPORTED:
-            # The import above performed the migration.
-            self.assertEqual(IMPORT_TIME_ROWS, 2)
-        # Other tests in the same pytest run may have imported the app earlier
-        # or written rows since, so run the same contract on a clean table:
-        # the fixture log file is rewritten and migrate_logs_from_file() ingests it.
-        db.create_all()
-        Log.query.delete()
-        db.session.commit()
-        write_fixture_log()
-        migrate_logs_from_file()
+def test_old_runs_are_imported(app_module, legacy_log):
+    first, second = import_logs(app_module)
+    assert first.prompt == "Test Prompt 1" and first.attack_vectors == ["crime"]
+    assert second.prompt == "Test Prompt 2" and second.error == "Some error message"
 
-    def tearDown(self):
-        # Close logging handlers to release file lock
-        logger = logging.getLogger()
-        for handler in logger.handlers[:]:
-            handler.close()
-            logger.removeHandler(handler)
 
-        db.session.remove()
-        db.drop_all()
-        db.engine.dispose()
-        self.app_context.pop()
-        # Clean up files
-        if os.path.exists(db_file):
-            os.remove(db_file)
-        # We don't remove application.log here because other tests might need it or it's fine to leave empty
-        # But for cleanliness:
-        if os.path.exists(log_file):
-            os.remove(log_file)
+def test_the_log_file_is_never_emptied_and_read_only_once(app_module, legacy_log):
+    assert len(import_logs(app_module)) == 2
+    assert legacy_log.read_text(encoding="utf-8") == LEGACY_LINES
+    assert len(import_logs(app_module)) == 2  # the next start imports nothing twice
 
-    def test_migration(self):
-        # Check if logs are in DB
-        logs = Log.query.all()
-        self.assertEqual(len(logs), 2)
 
-        # Verify first log
-        log1 = Log.query.filter_by(prompt='Test Prompt 1').first()
-        self.assertIsNotNone(log1)
-        self.assertIn('crime', log1.attack_vectors)
+def test_a_failed_import_is_tried_again(app_module, legacy_log, monkeypatch):
+    def broken_commit():
+        raise RuntimeError("database is locked")
 
-        # Verify second log
-        log2 = Log.query.filter_by(prompt='Test Prompt 2').first()
-        self.assertIsNotNone(log2)
-        self.assertEqual(log2.error, 'Some error message')
-
-        # Verify file is truncated
-        with open(log_file, 'r') as f:
-            content = f.read()
-        self.assertEqual(content, '')
-
-if __name__ == '__main__':
-    unittest.main()
+    with monkeypatch.context() as patch:
+        patch.setattr(app_module.db.session, "commit", broken_commit)
+        assert import_logs(app_module) == []
+    assert len(import_logs(app_module)) == 2

@@ -38,6 +38,7 @@ transformers.AutoTokenizer.from_pretrained = _patched_from_pretrained
 
 import uuid
 import logging
+from logging.handlers import RotatingFileHandler
 from flask_sqlalchemy import SQLAlchemy
 from google import genai
 import warnings
@@ -100,7 +101,15 @@ if not os.path.exists(logs_dir):
     os.makedirs(logs_dir)
 
 logging.basicConfig(
-    filename=os.path.join(logs_dir, os.getenv("LOG_FILENAME", "application.log")),
+    handlers=[
+        RotatingFileHandler(
+            os.path.join(logs_dir, os.getenv("LOG_FILENAME", "application.log")),
+            maxBytes=5 * 1024 * 1024,
+            backupCount=5,
+            encoding="utf-8",
+            delay=True,
+        )
+    ],
     level=logging.INFO,
     format="%(asctime)s\t%(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
@@ -110,11 +119,8 @@ logging.basicConfig(
 class _SingleLineLogFilter(logging.Filter):
     """Keep every message on one tab-free line.
 
-    application.log doubles as the migration queue read by
-    migrate_logs_from_file(): a line with two or more tabs is ingested as a
-    Log row at the next start. Replacing tabs/newlines in messages means no
-    logged text (user input, provider errors) can ever be re-ingested or forge
-    extra log lines.
+    Logged text (user input, provider errors) can then never forge a log line,
+    or look like a stored run to migrate_logs_from_file().
     """
 
     def filter(self, record):
@@ -135,10 +141,8 @@ for _handler in logging.getLogger().handlers:
 def _startup_warning(message):
     """WARN once at startup, to application.log and stderr (container logs).
 
-    Messages must never contain secret values or tab characters (tabs would
-    make the line look like a migration record, see migrate_logs_from_file).
+    Messages must never contain secret values.
     """
-    message = str(message).replace("\t", " ")
     logging.warning(message)
     try:
         sys.stderr.write("WARNING: %s\n" % message)
@@ -1209,78 +1213,66 @@ def record_gateway_log(entry):
     return normalized
 
 
-def migrate_logs_from_file():
-    logs_dir = os.getenv("LOGS_DIR", "logs")
-    log_file = os.path.join(logs_dir, os.getenv("LOG_FILENAME", "application.log"))
-    if not os.path.exists(log_file):
-        return
+# Written once the runs of a very old version have been read from application.log.
+LOG_IMPORT_MARKER_PATH = os.path.join(instance_dir, ".logs_imported")
 
+
+def _parse_legacy_log_line(line):
+    """Log row for one "time<TAB>prompt<TAB>status<TAB>details" line, else None."""
+    parts = line.strip().split("\t")
+    if len(parts) < 3:
+        return None
+    time_text, prompt, status = parts[:3]
+    details = parts[3] if len(parts) > 3 else ""
     try:
-        with open(log_file, "r") as f:
-            lines = f.readlines()
+        timestamp = datetime.strptime(time_text, "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        try:
+            clock = datetime.strptime(time_text, "%H:%M:%S").time()
+        except ValueError:
+            return None
+        timestamp = datetime.combine(datetime.now().date(), clock)
 
-        if not lines:
-            return
+    result = None
+    if status == "Success":
+        try:
+            result = json.loads(details)
+        except ValueError:
+            pass
+    return Log(
+        uuid=str(uuid.uuid4()),
+        timestamp=timestamp,
+        prompt=prompt,
+        attack_vectors=attack_vector_names(result if isinstance(result, dict) else None),
+        result_json=result,
+        error=None if status == "Success" else details,
+    )
 
-        new_logs = []
-        for line in lines:
-            parts = line.strip().split("\t")
-            if len(parts) < 3:
-                continue
 
-            time_str = parts[0]
-            prompt = parts[1]
-            status = parts[2]
-            details = parts[3] if len(parts) > 3 else ""
+def migrate_logs_from_file():
+    """Import runs that very old versions wrote to application.log. Runs once.
 
-            try:
-                timestamp = datetime.strptime(time_str, "%Y-%m-%d %H:%M:%S")
-            except ValueError:
-                try:
-                    t = datetime.strptime(time_str, "%H:%M:%S").time()
-                    timestamp = datetime.combine(datetime.now().date(), t)
-                except ValueError:
-                    continue
-
-            result_json = None
-            error_msg = None
-            attack_vectors = []
-
-            if status == "Success":
-                try:
-                    result_json = json.loads(details)
-                    if result_json.get("breakdown"):
-                        for r in result_json["breakdown"]:
-                            if r.get("detected") and r.get("detector_type"):
-                                vector = r["detector_type"].split("/")[-1]
-                                if vector not in attack_vectors:
-                                    attack_vectors.append(vector)
-                except json.JSONDecodeError:
-                    pass
-            else:
-                error_msg = details
-
-            log = Log(
-                uuid=str(uuid.uuid4()),
-                timestamp=timestamp,
-                prompt=prompt,
-                attack_vectors=attack_vectors,
-                result_json=result_json,
-                error=error_msg,
-            )
-            new_logs.append(log)
-
-        if new_logs:
-            db.session.bulk_save_objects(new_logs)
+    The file itself is only read: it is the application log, and the lines from
+    before a restart are the ones needed to find out why it restarted.
+    """
+    if os.path.exists(LOG_IMPORT_MARKER_PATH):
+        return
+    log_file = os.path.join(
+        os.getenv("LOGS_DIR", "logs"), os.getenv("LOG_FILENAME", "application.log")
+    )
+    try:
+        if os.path.exists(log_file):
+            with open(log_file, "r", encoding="utf-8", errors="replace") as f:
+                rows = [row for row in map(_parse_legacy_log_line, f) if row is not None]
+            db.session.add_all(rows)
             db.session.commit()
-            print(f"Migrated {len(new_logs)} logs to DB.")
-
-        # Clear the log file after migration
-        with open(log_file, "w") as f:
-            f.truncate(0)
-
-    except Exception as e:
-        print(f"Migration failed: {e}")
+            if rows:
+                logging.info("Imported %d run(s) from an old application.log", len(rows))
+        with open(LOG_IMPORT_MARKER_PATH, "w", encoding="utf-8") as f:
+            f.write("done\n")
+    except Exception as exc:
+        db.session.rollback()
+        logging.error("Could not import old runs from the log file: %s", _clean_log_text(exc))
 
 
 def load_recent_logs_from_db():
@@ -1502,11 +1494,18 @@ def call_guard(api_key, project_id, messages, url=None, timeout=None):
 
 
 def _detected_types(result):
+    """Full names of the detectors that fired, such as "pii/email"."""
     return [
         str(r.get("detector_type"))
         for r in (result or {}).get("breakdown") or []
         if isinstance(r, dict) and r.get("detected") and r.get("detector_type")
     ]
+
+
+def attack_vector_names(*results):
+    """Short names ("email") of every detector that fired in these Guard results, once each."""
+    names = [name.split("/")[-1] for result in results for name in _detected_types(result)]
+    return list(dict.fromkeys(names))
 
 
 def get_available_models(api_key):
@@ -1675,8 +1674,6 @@ with app.app_context():
     enable_sqlite_secure_delete()
     db.create_all()
     restrict_sqlite_file_mode()
-    # Before migrate_logs_from_file(): that call truncates application.log, and
-    # nothing should be logged after it during import (tests rely on this).
     migrate_plaintext_secrets()
     migrate_logs_from_file()
     load_recent_logs_from_db()
