@@ -6,6 +6,7 @@ For anyone who looks for the right page. To start the app, read the [README](../
 |---|---|
 | [CONFIGURATION.md](CONFIGURATION.md) | Whoever runs the app: every setting with its default. |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Whoever puts it on a server: HTTPS, updates, backup and restore. |
+| [MOVE_DATA.md](MOVE_DATA.md) | Whoever updates an installation that keeps its data next to the code: the one-time move. |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Anyone who sees an error: what it means and what to do. |
 | [GATEWAY_MODE.md](GATEWAY_MODE.md) | Whoever shows AI Agent Security on a Check Point gateway. |
 | [GATEWAY_CLI.md](GATEWAY_CLI.md) | Whoever runs Gateway Mode from a terminal: all commands and options. |

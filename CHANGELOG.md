@@ -8,7 +8,7 @@ For the person who updates an installation. Read "Before you update" first. The 
 ### Before you update
 
 1. **Move your data first, if the app runs in Docker.** Database and keys now live in Docker volumes, not in the code folder. Follow
-   [One-time move of existing data](docs/DEPLOYMENT.md#one-time-move-of-existing-data) **before** the first deploy. Afterwards it can be too
+   [Move existing data into volumes](docs/MOVE_DATA.md) **before** the first deploy. Afterwards it can be too
    late: on Dokploy the old data is deleted together with the old folder.
 2. **Remove the line `RATE_LIMIT_STORAGE=redis...`** from `.env`. Redis is optional now and not started.
 3. **Set a real password.** The example `change_me_please` no longer signs in.

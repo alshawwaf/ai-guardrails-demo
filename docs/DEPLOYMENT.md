@@ -4,7 +4,7 @@ For the person who runs the app on a server: start it, put it behind HTTPS, keep
 
 > [!CAUTION]
 > Does this app already run on your server, with its data in the folder `instance` next to the code? Then do
-> [the one-time move](#one-time-move-of-existing-data) **before** you update. Updating first can delete the database and the saved keys.
+> [the one-time move](MOVE_DATA.md) **before** you update. Updating first can delete the database and the saved keys.
 
 ![Browsers reach a proxy, which forwards to the web container. The data is in four Docker volumes.](images/deployment.svg)
 
@@ -190,59 +190,8 @@ go back.
 
 ## One-time move of existing data
 
-**Only for an installation that keeps its data in the code folder.** To find out, run this on the Docker host:
-
-```bash
-docker inspect -f '{{range .Mounts}}{{.Type}} {{.Destination}}{{println}}{{end}}' \
-  $(docker ps -q --filter label=com.aiguardrails.service=web)
-```
-
-If it prints `volume /app/instance`, there is nothing to do. Otherwise follow all steps, **in this order**. The script copies the
-data out of the running old container. Once a deploy has replaced that container, there is nothing left to copy.
-
-1. **Stop automatic deploys.** In Dokploy, switch off Auto Deploy for this service. Do not press Deploy yet. The old container must
-   keep running.
-
-2. **Get the script**, on the Docker host. It is one file and needs only Docker.
-
-   ```bash
-   curl -fsSLO https://raw.githubusercontent.com/alshawwaf/ai-guardrails-demo/main/scripts/migrate_to_volumes.sh
-   ```
-
-3. **Try it.** This changes nothing.
-
-   ```bash
-   bash migrate_to_volumes.sh --dry-run
-   ```
-
-   Go on only when the last line is `Dry run: everything is ready, nothing was changed.`
-
-4. **Copy the data.** The script checks the copy against the original.
-
-   ```bash
-   bash migrate_to_volumes.sh
-   ```
-
-   Go on only when it says `Done. The data is in the volumes ...`. What is logged after this moment is not copied, so do the
-   next steps soon.
-
-5. **Check the settings.** If `.env` has a line `RATE_LIMIT_STORAGE=redis...`, remove it. If you use Gateway Mode, add
-   `GATEWAY_MODE_ENABLED=true`. If you gave the script `--prefix`, set `VOLUME_PREFIX` to the same value.
-
-6. **Check that the new image is published.** On GitHub, under Actions, the latest run for `main` must be green.
-
-7. **Deploy once.** Press Deploy in Dokploy, or run `git pull` and `docker compose up -d`.
-
-8. **Check.** Sign in, compare the number of entries in Logs, and run one scan to see that the saved keys work.
-
-9. **Tidy up.** Switch automatic deploys on again. Remove the old Redis containers; the script printed how to find them.
-
-| If this happens | Do this |
-|---|---|
-| The script says `STOPPED` | It did not change the old container. Read the lines below the word, fix that, and start again at step 3. |
-| More than one container is found | Name the right one: `--container NAME`. |
-| You deployed before step 4 | If the old container still runs, go to step 3 now. If not: on Dokploy the data is gone with the folder. On a host that you update yourself the folder `instance` is still there. Keep it, start the old version again, and go to step 3. The script refuses volumes that already hold data and names the command that removes them. |
-| You go back to the old version | It starts with an empty database, because it does not read the volumes. The data stays in them for the new version. |
+**Only for an installation that keeps its data in the code folder.** Do it before you deploy this version for the first time:
+see [MOVE_DATA.md](MOVE_DATA.md).
 
 ## Redis (optional)
 

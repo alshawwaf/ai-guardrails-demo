@@ -260,6 +260,26 @@ def test_the_configuration_shows_the_real_defaults():
 
 
 # ---------------------------------------------------------------------------
+# docs/MOVE_DATA.md: a reader who misreads it can lose the data
+# ---------------------------------------------------------------------------
+
+
+def test_the_data_move_quotes_the_script():
+    document, script = read("docs/MOVE_DATA.md"), read("scripts/migrate_to_volumes.sh")
+    for text in ("Dry run: everything is ready, nothing was changed.", "Done. The data is in the volumes ", "STOPPED"):
+        assert text in document and text in script
+    volumes = set(re.findall(r"-([a-z]+)$", read("docker-compose.yml"), re.M))
+    removed = re.search(r"docker volume rm (.+)", document).group(1).split()
+    assert removed == ["ai-guardrails-demo-%s" % name for name in ("instance", "logs", "backups", "models")]
+    assert {name.rpartition("-")[2] for name in removed} <= volumes
+
+
+@pytest.mark.parametrize("name", ["CHANGELOG.md", "docs/DEPLOYMENT.md", "docs/README.md"])
+def test_who_updates_is_sent_to_the_data_move(name):
+    assert any(target.endswith("MOVE_DATA.md") for target in links(read(name)))
+
+
+# ---------------------------------------------------------------------------
 # CHANGELOG.md, docs/GATEWAY_CLI.md and docs/TROUBLESHOOTING.md
 # ---------------------------------------------------------------------------
 
