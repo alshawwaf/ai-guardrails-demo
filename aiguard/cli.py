@@ -1,4 +1,4 @@
-"""``aiguard`` command line (spec 9.1): ``python -m aiguard`` or the ``aiguard`` script.
+"""``aiguard`` command line: ``python -m aiguard`` or the ``aiguard`` script.
 
 Every command works through :class:`aiguard.engine.Session` (the same orchestration
 the web console uses). The CLI adds prompts, approval, rendering and exit codes:
@@ -58,7 +58,6 @@ import time
 import traceback
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
-from urllib.parse import urlsplit
 
 from . import __version__
 from . import envdefaults as _envdefaults
@@ -70,9 +69,9 @@ from . import scenes as _scenes
 from . import tlsutil as _tlsutil
 from .engine import Session
 from .errors import AiguardError, ApprovalError, LakeraError, PlanError, TlsTrustError
-from .plan import PlanOptions
+from .plan import PlanOptions, undo_preview
 from .runlog import RunLog
-from .state import State
+from .state import DONE_STATUSES, State, moderation_in_place
 
 __all__ = [
     "main",
@@ -180,7 +179,7 @@ def _color_capable(stream: Any) -> bool:
 
 
 def _reconfigure_stdio() -> None:
-    """``errors="replace"`` so a cp1252 console never crashes on a glyph (spec 2.4)."""
+    """``errors="replace"`` so a cp1252 console never crashes on a glyph."""
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is None:
@@ -512,7 +511,7 @@ def _unique(items: Iterable[str]) -> List[str]:
 
 
 def _preview(text: str, limit: int = 58) -> str:
-    one = " ".join(str(text or "").split())
+    one = " ".join(_redact.redact(str(text or "")).split())    # before a secret is cut in half
     return one if len(one) <= limit else one[: limit - 3].rstrip() + "..."
 
 
@@ -536,46 +535,38 @@ def _os_name() -> str:
     return "linux"
 
 
-def _provider_target(session: Any, provider: str) -> Tuple[Optional[str], Optional[str], int]:
-    """``(provider host, address actually connected to, port)`` for the TLS check."""
-    info = _probe.PROVIDERS.get(provider) or {}
-    host = info.get("host")
-    target, port = host, 443
-    base = (getattr(session, "provider_base_urls", None) or {}).get(provider)
-    if base:
-        try:
-            parts = urlsplit(base)
-            if parts.hostname:
-                target, port = parts.hostname, int(parts.port or 443)
-                host = host or parts.hostname
-        except ValueError:
-            pass
-    endpoint = (getattr(session, "probe_endpoints", None) or {}).get(host) if host else None
-    if isinstance(endpoint, (tuple, list)) and len(endpoint) == 2:
-        target, port = str(endpoint[0]), int(endpoint[1])
-    elif isinstance(endpoint, str) and endpoint:
-        try:
-            parts = urlsplit(endpoint if "://" in endpoint else "https://" + endpoint)
-            if parts.hostname:
-                target, port = parts.hostname, int(parts.port or 443)
-        except ValueError:
-            pass
-    return host, target, port
+def _decode_base64(text: str) -> Optional[bytes]:
+    try:
+        return base64.b64decode("".join(text.split()), validate=True)
+    except (binascii.Error, ValueError):
+        return None
+
+
+def _is_pkcs12(der: bytes) -> bool:
+    """A PKCS#12 file is a DER sequence that starts with the version number 3 (a certificate
+    starts with another sequence)."""
+    if len(der) < 2 or der[0] != 0x30:
+        return False
+    header = 2 + (der[1] & 0x7F if der[1] & 0x80 else 0)
+    return der[header:header + 3] == b"\x02\x01\x03"
+
+
+def _certificate_pem(der: bytes) -> Optional[str]:
+    """PEM text when ``der`` is a certificate that the TLS library can read, else None."""
+    pem = ssl.DER_cert_to_PEM_cert(der)     # this only wraps the bytes, it checks nothing
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    try:
+        context.load_verify_locations(cadata=pem)
+    except (ssl.SSLError, ValueError):
+        return None
+    return pem if context.cert_store_stats().get("x509") else None
 
 
 def _normalize_pem(data: Any, *, what: str = "certificate") -> str:
     """PEM text (one or more certificates, LF line ends) from PEM text, base64 DER or
-    DER bytes. Refuses files with private keys."""
-    if isinstance(data, bytes):
-        raw = data
-        if b"-----BEGIN" not in raw:
-            try:
-                return ssl.DER_cert_to_PEM_cert(raw)
-            except (ValueError, TypeError):
-                raw = raw.strip()
-        text = raw.decode("ascii", "replace")
-    else:
-        text = str(data or "")
+    DER bytes. Refuses files with private keys, PKCS#12 files and anything that is not a
+    certificate."""
+    text = data.decode("latin-1") if isinstance(data, bytes) else str(data or "")
     if "PRIVATE KEY" in text:
         raise AiguardError(
             "This file contains a private key", code="cli.private_key",
@@ -586,16 +577,22 @@ def _normalize_pem(data: Any, *, what: str = "certificate") -> str:
                  "Or let aiguard read it from the management server: aiguard trust-ca"],
             state="Nothing was written.")
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    blocks = re.findall(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", text, re.S)
-    if not blocks and "-----BEGIN" not in text and text.strip():
-        blocks = [text]
-    pems: List[str] = []
-    for body in blocks:
-        try:
-            der = base64.b64decode("".join(body.split()), validate=True)
-            pems.append(ssl.DER_cert_to_PEM_cert(der))
-        except (binascii.Error, ValueError, TypeError):
-            continue
+    if "-----BEGIN" in text:
+        ders = [_decode_base64(body) for body in re.findall(
+            r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", text, re.S)]
+    else:
+        ders = [_decode_base64(text) or (data if isinstance(data, bytes) else None)]
+    if any(_is_pkcs12(der) for der in ders if der):
+        raise AiguardError(
+            "The %s is a PKCS#12 file, not a certificate" % what, code="cli.pkcs12",
+            why="A PKCS#12 file (.p12, .pfx) usually holds the CA's private key. Only the CA "
+                "certificate is needed, and the private key must never be copied to the demo "
+                "computers.",
+            fix=["SmartConsole > Gateway > HTTPS Inspection > Step 2: Export certificate "
+                 "(certificate only, no private key)",
+                 "Or let aiguard read it from the management server: aiguard trust-ca"],
+            state="Nothing was written.")
+    pems = [pem for pem in (_certificate_pem(der) for der in ders if der) if pem]
     if not pems:
         raise AiguardError(
             "No certificate found in the %s" % what, code="cli.no_certificate",
@@ -760,6 +757,8 @@ class _Run(object):
                 self.log.close()
             except Exception:  # noqa: BLE001
                 pass
+            if self.log.problem:
+                self.p("  %s %s" % (self.st(self.c.g("warn"), "amber"), self.log.problem))
 
     # ------------------------------------------------------------------ output
 
@@ -1027,14 +1026,8 @@ class _Run(object):
         if client is None or not getattr(client, "logged_in", False):
             return ""
         try:
-            fn = getattr(s, "discard", None)
-            if callable(fn):
-                done = fn()          # Session.discard: best effort, never raises
-            else:
-                client.discard()     # MgmtClient.discard is best effort and never raises
-                done = True
             return ("The unpublished changes of this management session were discarded."
-                    if done is not False else "")
+                    if s.discard() else "")
         except Exception:  # noqa: BLE001 - best effort
             return ""
 
@@ -1285,12 +1278,8 @@ class _Run(object):
             self.p("    %s" % self.dim("Domains: %s" % ", ".join(
                 "%d %s" % (i, d) for i, d in enumerate(domains, 1))))
         choice = self.ask_choice("Domain", domains, default=domains[0])
-        switch = getattr(self.open(), "select_domain", None)
-        if not callable(switch):
-            self.line("warn", "Domain", "System Data", "pass --domain %s to work in it" % choice)
-            return info
         self.stage = "switch to domain %s" % choice
-        new = switch(choice)
+        new = self.open().select_domain(choice)
         self.conn_info = new
         self.line("ok", "Domain", choice)
         return new
@@ -1660,6 +1649,9 @@ class _Run(object):
             if stp.action == "manual":
                 for i, m in enumerate(stp.manual_steps or [], 1):
                     self.p("  %s%d. %s" % (" " * 24, i, m))
+            elif stp.kind in ("set", "script") and stp.rollback and stp.action != "none":
+                # A new object is simply deleted again; a changed setting needs saying.
+                self.p("  %s%s" % (" " * 24, self.dim("Rollback: %s" % stp.rollback["describe"])))
             if self.verbose and stp.display_payload:
                 for ln in json.dumps(stp.display_payload, indent=2, ensure_ascii=False).splitlines():
                     self.p("  %s%s" % (" " * 24, self.dim(ln)))
@@ -1793,8 +1785,7 @@ class _Run(object):
         if s is not None and getattr(s, "moderation_enabled", None) is not None:
             return bool(s.moderation_enabled)
         client = getattr(s, "client", None) if s is not None else None
-        if client is not None and getattr(client, "logged_in", False) and callable(
-                getattr(s, "moderation_on", None)):
+        if client is not None and getattr(client, "logged_in", False):
             return bool(s.moderation_on())
         last = self.state.last()
         server = self.arg("server") or last.get("server")
@@ -1808,9 +1799,7 @@ class _Run(object):
                 continue
             if gateway and point.get("gateway") not in (None, gateway):
                 continue
-            if point.get("status") in ("rolled-back", "discarded"):
-                continue
-            if any((o or {}).get("step") == "moderation" for o in point.get("objects") or []):
+            if moderation_in_place(point):
                 return True
         return False
 
@@ -1821,7 +1810,7 @@ class _Run(object):
         except Exception:  # noqa: BLE001
             points = []
         for point in reversed(points):
-            if point.get("status") in ("rolled-back", "discarded"):
+            if point.get("status") in DONE_STATUSES:
                 continue
             for obj in point.get("objects") or []:
                 if (obj or {}).get("step") == "profile" and obj.get("name"):
@@ -1830,17 +1819,14 @@ class _Run(object):
 
     def tls_check(self, provider: str) -> None:
         s = self.open()
-        host, target, port = _provider_target(s, provider)
-        if not target:
-            return
-        self.stage = "TLS check to %s" % host
-        if callable(getattr(s, "tls_check", None)):
+        self.stage = "TLS check to %s" % provider
+        try:
             res = s.tls_check(provider)
-            host = res.get("host") or host
-            port = int(res.get("port") or port)
-        else:
-            res = _probe.tls_probe(target, port, ca_file=getattr(s, "provider_ca_file", None),
-                                   timeout=float(getattr(s, "tls_timeout", 10) or 10))
+        except AiguardError as err:
+            if err.code == "probe.no_endpoint":     # sending a prompt will explain it
+                return
+            raise
+        host, port = res["host"], int(res["port"])
         status = res.get("status")
         issuer = res.get("issuer") or res.get("issuer_org") or "unknown issuer"
         self.log.info("cli", "TLS check before the demo", host=host, status=status, issuer=issuer)
@@ -1919,9 +1905,6 @@ class _Run(object):
         for both Access Control and Threat Prevention? (A partial install leaves the
         gateway on an older policy, and every result after that is misleading.)"""
         s = self.open()
-        check = getattr(s, "check_last_install", None)
-        if not callable(check):
-            return
         self.stage = "check the last policy install"
         try:
             if getattr(s, "gateway", None) is None:
@@ -1932,7 +1915,7 @@ class _Run(object):
                               "no gateway known (pass --gateway NAME)")
                     return
                 s.select_gateway(str(name))
-            res = check()
+            res = s.check_last_install()
         except AiguardError as err:
             self.line("warn", "Last policy install", "not checked: %s" % err.what,
                       ("log line %s" % err.log_line) if err.log_line else "")
@@ -2042,8 +2025,9 @@ class _Run(object):
             self.correlate()
         for r in results:
             self.show_result(r)
-        if guided and scene.after:
-            self.p('    %s "%s"' % (self.st("say:", "blue"), scene.after))
+        closing = s.closing_line(scene.id, results)
+        if guided and closing:
+            self.p('    %s "%s"' % (self.st("say:", "blue"), closing))
         self.pause("Enter for the next scene")
 
     def custom_prompts(self, provider: str, connected: bool) -> None:
@@ -2388,7 +2372,10 @@ def cmd_rollback(run: _Run) -> int:
     info = run.connect() or {}
     rid = run.arg("rollback_id")
     server = info.get("server") or run.arg("server") or run.state.last().get("server")
-    point = run.state.get_rollback(rid) if rid else run.state.latest_rollback(server=server)
+    install = not run.arg("no_install")
+    domain = s.client.domain if s.client is not None else info.get("domain")
+    point = (run.state.get_rollback(rid) if rid else
+             run.state.latest_rollback(server=server, domain=domain, install=install))
     if point is None:
         raise PlanError(
             ("Rollback point %s was not found" % rid) if rid else
@@ -2403,13 +2390,15 @@ def cmd_rollback(run: _Run) -> int:
     run.p()
     run.p("  %s %s  %s" % (run.bold("Rollback"), run.bold(str(point.get("id"))), dot.join(
         str(x) for x in (point.get("summary"), point.get("created_at"), point.get("status")) if x)))
-    for obj in reversed(point.get("objects") or []):
-        rb = (obj or {}).get("rollback") or {}
-        target = obj.get("name") or obj.get("describe") or obj.get("step") or ""
-        run.p("    %s %s %s" % (run.st("-", "red"), str(rb.get("command") or "undo").ljust(22), target))
-    install = not run.arg("no_install")
+    for undo in undo_preview(point):
+        run.p("    %s %s %s" % (run.st("-", "red"), str(undo["command"] or "undo").ljust(22),
+                                undo["describe"]))
+        if undo["note"]:
+            run.p("    %s %s" % (run.st(run.c.g("warn"), "amber"), undo["note"]))
     run.p("    %s %s" % (run.st(run.c.g("to"), "blue"),
-                         "publish" + (" and install-policy" if install else "")))
+                         "publish and install-policy" if install else
+                         "publish (the policy is not installed, so the gateway keeps enforcing "
+                         "the demo policy until you install it)"))
     if not run.arg("yes"):
         if not run.ask_yes_no("Undo these changes now?", default=False):
             return run.cancelled()
@@ -2424,7 +2413,8 @@ def cmd_rollback(run: _Run) -> int:
                          header="rollback %s" % point.get("id"))
         return EXIT_ERROR
     run.p()
-    run.line("ok", "Rolled back", str(point.get("id")), res.message or "")
+    run.line("ok" if res.complete else "warn", "Rolled back" if res.complete else
+             "Partly rolled back", str(point.get("id")), res.message or "")
     return EXIT_OK
 
 
@@ -2551,14 +2541,18 @@ def cmd_trust_ca(run: _Run) -> int:
                                server_said=str(exc), fix=["Check the path and the permissions"],
                                state="Nothing was written.")
         pem = _normalize_pem(raw, what=str(src))
-        dest = Path(str(run.arg("export"))).expanduser() if run.arg("export") else src
+        # Programs need PEM text. Without --export a PEM file is used where it is; any other
+        # file is converted, as the commands below would fail with the original.
+        keep = b"-----BEGIN CERTIFICATE-----" in raw and not run.arg("export")
+        dest = src if keep else Path(str(run.arg("export") or
+                                         (run.home / "outbound-ca.pem"))).expanduser()
         run.banner()
     else:
         s = run.open()
         run.banner()
         run.connect()
         run.stage = "read the outbound inspection certificate"
-        meta = _outbound_ca(run, s)
+        meta = s.outbound_ca()
         value = (meta.get("pem") or meta.get("base64-public-certificate")
                  or meta.get("public_certificate"))
         if not value:
@@ -2577,8 +2571,9 @@ def cmd_trust_ca(run: _Run) -> int:
                                     "import the outbound CA, publish, then run aiguard trust-ca"],
                                state="Nothing was written.")
         pem = _normalize_pem(value, what="management server reply")
+        keep = False
         dest = Path(str(run.arg("export") or (run.home / "outbound-ca.pem"))).expanduser()
-    if source is None or run.arg("export"):
+    if not keep:
         if dest.exists() and not run.arg("force"):
             try:
                 same = _normalize_pem(dest.read_bytes()) == pem
@@ -2605,7 +2600,7 @@ def cmd_trust_ca(run: _Run) -> int:
     if facts:
         run.line("info", "Certificate", dot.join(str(f) for f in facts))
     run.line("info", "SHA-256", _pem_sha256(pem))
-    run.line("ok", "Saved" if (source is None or run.arg("export")) else "File", str(dest))
+    run.line("ok", "File" if keep else "Saved", str(dest))
     run.p()
     run.p("  aiguard never changes the trust store. Run these yourself:")
     for title, cmds in _trust_sections(dest, target):
@@ -2631,35 +2626,6 @@ def cmd_trust_ca(run: _Run) -> int:
     run.p("  This kit only:  aiguard demo --outbound-ca %s" % (
         '"%s"' % dest if target == "windows" else shlex.quote(str(dest))))
     return EXIT_OK
-
-
-def _outbound_ca(run: _Run, session: Any) -> dict:
-    """The outbound inspection certificate through the engine (``Session.outbound_ca()``
-    when the engine has it; else the preflight helper, read-only)."""
-    for name in ("outbound_ca", "outbound_certificate", "get_outbound_ca"):
-        fn = getattr(session, name, None)
-        if callable(fn):
-            data = fn()
-            break
-    else:
-        from . import mgmt as _mgmt
-        client = getattr(session, "client", None)
-        if client is None or not getattr(client, "logged_in", False):
-            raise AiguardError("Not connected to a management server", code="engine.not_connected",
-                               fix=["Connect first: pass --server and --api-key-env VAR"],
-                               state="Nothing was changed.")
-        raw = _mgmt.show_outbound_certificate(client)  # read-only show-* calls
-        data = _mgmt.outbound_certificate_info(raw) if raw is not None else None
-    if not data:
-        gw = run.arg("gateway") or run.state.last().get("gateway") or "Gateway"
-        raise PlanError(
-            "No outbound inspection certificate", code="plan.no_outbound_ca",
-            why="HTTPS Inspection re-signs the traffic with the gateway's outbound CA, and none "
-                "exists yet.",
-            fix=["SmartConsole > %s > HTTPS Inspection > Step 1: create or import the outbound CA"
-                 % gw, "Publish, then run aiguard trust-ca again"],
-            state="Nothing was changed.")
-    return dict(data) if isinstance(data, dict) else {"pem": str(data)}
 
 
 def _status_env(run: _Run, dot: str) -> None:
@@ -2737,6 +2703,9 @@ def cmd_status(run: _Run) -> int:
                                           str(point.get("created_at") or "")[:19],
                                           str(point.get("status") or "").ljust(12),
                                           point.get("summary") or ""))
+    for path in run.state.damaged_files():
+        run.line("warn", "Damaged state file", str(path),
+                 "its rollback points are not listed; delete the file when you no longer need it")
     log = _runlog.latest_log(run.home)
     report = _latest_report(run.home)
     run.p()
