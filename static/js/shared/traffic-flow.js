@@ -89,7 +89,7 @@ export function displayResults(data) {
 
   const guardrailsResult = data.guardrails_result;
   const guardrailsOutboundResult = data.guardrails_outbound_result;
-  const isFlagged = data.flagged;
+  const isFlagged = data.flagged || guardrailsResult?.flagged;
   const isOutboundFlagged =
     guardrailsOutboundResult && guardrailsOutboundResult.flagged;
   const inboundError = formatGuardrailsError(data.guardrails_error);

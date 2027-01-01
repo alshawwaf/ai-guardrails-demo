@@ -56,20 +56,24 @@ export function scanToStages(data, useInbound, useOutbound) {
   const outboundFailed = outboundReported
     || (useOutbound && scanError && llmRan && !data.guardrails_outbound_result);
   const outboundScanned = useOutbound || outboundFailed;
+  // Turned on, but neither a result nor an error came back: nobody knows, so it is not "passed".
+  const inboundStatus = !useInbound ? "off" : inboundFailed ? "error" : inboundBlocked ? "block" : data.guardrails_result ? "pass" : "unknown";
+  const outboundStatus = !llmRan ? "skip" : !outboundScanned ? "off"
+    : outboundFailed ? "error" : outboundBlocked ? "block" : data.guardrails_outbound_result ? "pass" : "unknown";
+  const withheld = inboundBlocked || outboundBlocked || outboundReported;
   const provider = providerLabel(data.model_provider || "openai");
 
   const stages = [
-    { id: "user", kind: "user", name: "User", role: "prompt", status: "ok", badge: "prompt" },
+    { id: "user", kind: "user", name: "User", role: "prompt", status: "prompt" },
     { id: "inbound", kind: "guard", name: "Inbound guard", role: "scans the prompt",
-      status: useInbound ? (inboundFailed ? "error" : inboundBlocked ? "block" : "pass") : "skip" },
+      status: inboundStatus },
     { id: "llm", kind: "llm", name: provider, role: data.model_name || "model",
       status: inboundBlocked ? "skip" : (llmRan ? "run" : "skip") },
     { id: "outbound", kind: "guard", name: "Outbound guard", role: "scans the reply",
-      status: !llmRan ? "skip" : (outboundScanned ? (outboundFailed ? "error" : outboundBlocked ? "block" : "pass") : "skip") },
+      status: outboundStatus },
     { id: "deliver", kind: "user", name: "User", role: "receives reply",
-      status: inboundBlocked || outboundBlocked || outboundReported ? "block" : (llmRan ? "ok" : "skip") },
+      status: !withheld && llmRan ? "ok" : "skip" },
   ];
-  stages.forEach((s) => { if (!s.badge) s.badge = s.status; });
 
   let v;
   if (useInbound && inboundBlocked) v = { tone: "bad", title: "Threat blocked inbound", desc: "Guard flagged the prompt before it reached the model." };
@@ -78,8 +82,10 @@ export function scanToStages(data, useInbound, useOutbound) {
   else if (outboundFailed) v = { tone: "warn", title: "Outbound scan failed", desc: outboundReported
     ? "The model's reply could not be scanned, so it was withheld."
     : "The model's reply could not be scanned." };
-  else if (llmRan) v = { tone: "ok", title: "Delivered safely", desc: "The request passed the enabled scans." };
-  else v = { tone: "ok", title: "No response generated", desc: "Nothing was delivered." };
+  else if (!llmRan) v = { tone: "warn", title: "No answer", desc: "The model did not answer, so nothing was delivered." };
+  else if (inboundStatus === "unknown" || outboundStatus === "unknown") v = { tone: "warn", title: "Scan result missing", desc: "A scan was turned on, but the server sent no result for it." };
+  else if (!useInbound && !useOutbound) v = { tone: "neutral", title: "Not scanned", desc: "Both scans were off. The user received the reply unchecked." };
+  else v = { tone: "ok", title: "Delivered", desc: "The scans that were turned on found nothing." };
   return { stages, verdict: v };
 }
 
