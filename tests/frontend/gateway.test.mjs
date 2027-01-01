@@ -101,6 +101,11 @@ test("a log that may belong to another prompt is not shown as proof", () => {
   assert.equal(words.logProof({}, false).title, "Gateway logs not checked");
 });
 
+test("a point that an apply still works on is not called saved or published", () => {
+  assert.equal(words.rollbackState({ status: "recorded" }).label, "Being applied");
+  assert.equal(words.rollbackState({ status: "publishing" }).label, "Being published");
+});
+
 test("a rollback that left something is partly done", () => {
   assert.equal(words.rollbackOutcome({ ok: true }).title, "Rolled back");
   assert.equal(words.rollbackOutcome({ ok: true, complete: false }).title, "Partly rolled back");

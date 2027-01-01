@@ -281,6 +281,25 @@ def test_a_partial_rollback_says_what_is_left_and_can_be_finished(gateway_page, 
     assert lab.mgmt.find("threat-profile", "AIGuard-Demo") is None
 
 
+def test_a_point_somebody_works_on_has_no_button(gateway_page, lab):
+    from aiguard.state import State
+
+    page = gateway_page()
+    gateway_lab.install(page, lab)
+    path = max(lab.folder.rglob("state.json"), key=lambda p: p.stat().st_mtime)
+    state = State(path)
+    point = state.list_rollbacks()[0]["id"]
+    assert state.hold(point, {"doing": "rollback", "by": "the command line"})
+    try:
+        go(page, lab, "install")
+        see(page, re.compile("started by the command line"), "[data-gw=rb-list]")
+        assert page.locator("[data-gw=rb-list] button").count() == 0
+    finally:
+        state.release(point)
+    go(page, lab, "install")
+    page.locator("[data-gw=rb-list] button").wait_for()
+
+
 def test_a_rollback_without_installation_names_what_it_does(gateway_page, lab):
     page = gateway_page()
     gateway_lab.install(page, lab)
