@@ -780,7 +780,8 @@ class Session(object):
                     self.log.warn("engine", "direct Lakera check failed (not blocking)",
                                   error=exc.what, code=exc.code)
             self._lakera_key = key
-            self._lakera_server = _address(client) if client is not None else None
+            # also when the session has expired: the key is for the server it was entered for
+            self._lakera_server = _address(self.client) if self.client is not None else None
             self._drop_outdated_plan(key, pid)
             if direct_ok:
                 # ca_file None: use the session's CA at call time (it can be set later)

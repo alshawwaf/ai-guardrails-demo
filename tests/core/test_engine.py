@@ -1416,3 +1416,18 @@ def test_close_forgets_the_ai_key_of_an_earlier_apply(make_session, mgmt, pki):
     assert key in repr([s.payload for s in applied.steps])
     session.close()
     assert key not in repr([s.payload for s in applied.steps])
+
+
+def test_a_key_set_after_the_session_expired_stays_with_its_server(make_session, mgmt, pki,
+                                                                   lakera_srv):
+    first, second = mgmt(), mgmt()
+    session = make_session()
+    ready(session, first, pki)
+    session.client._creds = {}          # cannot log in again
+    first.state.sessions.clear()
+    with pytest.raises(AiguardError):
+        session.client.call("show-session", {})
+    assert session.status()["session_expired"] is True
+    session.set_lakera(lakera_srv.valid_key, lakera_srv.project_id)
+    assert connect(session, second, pki)["lakera_cleared"] is True
+    assert session.lakera["masked_key"] == ""
