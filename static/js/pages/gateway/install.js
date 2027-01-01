@@ -134,7 +134,6 @@ export function startInstall() {
     drawLastResult(latest, plan, job);
     show(hook("inst-main"), canApprove);
     if (!plan) {
-      if (!hook("inst-progress").hidden) return;
       notice.append(needCard("No plan to approve", "Build the plan on Configure. It lists every change before anything is written.", pageUrl("configure"), "Go to Configure"));
       return;
     }

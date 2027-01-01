@@ -59,7 +59,7 @@ function logLine(record) {
   const level = String(record.level || "").toUpperCase();
   const fields = logFields(record);
   const parts = [
-    el("span", { class: "gw-log__time" }, String(record.ts || "").slice(11, 19)), el("span", { class: "gw-log__level" }, level),
+    el("span", { class: "gw-log__time" }, record.ts ? clockTime(record.ts, new Date(record.ts)) : ""), el("span", { class: "gw-log__level" }, level),
     el("span", { class: "gw-log__part" }, PARTS[record.component] || record.component || ""),
     el("span", { class: "gw-log__text" }, el("span", {}, record.msg), fields.length > 0 && el("span", { class: "gw-log__fields" }, fields.map(([name, value]) => `${name}=${value}`).join("  "))),
   ];

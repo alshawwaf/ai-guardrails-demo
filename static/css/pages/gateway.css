@@ -203,7 +203,8 @@
   .gw-pick:hover { border-color: var(--border-control); color: var(--text); }
   .gw-pick[aria-pressed="true"] { border-color: var(--accent-text); background: var(--surface-2); color: var(--text); }
 
-  .gw-trio { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--sp-5) var(--sp-4); align-items: start; margin-top: var(--sp-2); }
+  .gateway-page .gp-time:empty { display: none; }
+  .gw-trio { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: var(--sp-5) var(--sp-4); align-items: start; margin-top: var(--sp-2); }
   .gw-column { container-type: inline-size; padding-top: var(--sp-3); border-top: 2px solid var(--border-control); }
   .gw-column[data-proof="match"] { border-top-color: var(--ok); }
   .gw-column .gw-facts { grid-template-columns: fit-content(8rem) minmax(0, 1fr); }

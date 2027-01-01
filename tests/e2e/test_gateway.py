@@ -75,7 +75,7 @@ def test_from_connect_to_rollback(gateway_page, lab):
     page.click("text=Start the demo")
     page.click("[data-scene] >> nth=1")
     page.click("#gw-scene-run")
-    see(page, "Result: Prompt injection", "[data-gw=result-card]")
+    see(page, "Result of scene 2", "[data-gw=result-card]")
     assert page.locator("[data-gw=result-picks] button").count() == 3
     page.locator("[data-gw=history] .pill", has_text="Blocked").first.wait_for()
 
@@ -217,6 +217,7 @@ def test_editing_the_key_makes_the_plan_out_of_date(gateway_page, lab):
     gateway_lab.build_plan(page, lab)
     page.type("#gw-project-id", "x")
     see(page, "This plan is out of date")
+    see(page, "Plan is out of date", "[data-step-link=configure]")
     assert page.get_attribute("#gw-plan-review", "href") is None
 
 
@@ -361,6 +362,59 @@ def test_the_prompts_of_a_scene_can_be_shown_one_by_one(gateway_page, lab):
     see(page, "Blocked", "[data-gw=result-body] .verdict")
     assert picks.nth(0).get_attribute("aria-pressed") == "true"
     assert page.evaluate("() => document.activeElement.getAttribute('aria-pressed')") == "true"
+
+
+def test_a_result_without_proof_gets_no_green_tick(gateway_page, lab):
+    page = gateway_page()
+    gateway_lab.install(page, lab)
+
+    def undecrypted(route):
+        answer = route.fetch()
+        data = answer.json()
+        data["results"][0].update(verdict="ALLOWED", expect="allow", inspected=False, proven=False, assessment="unproven")
+        route.fulfill(response=answer, json=data)
+
+    page.route("**/gateway/api/status", undecrypted)
+    go(page, lab, "demo")
+    see(page, "did not decrypt it", "[data-gw=result-body] .verdict")
+    see(page, "Could not read it", "[data-gw=result-body] .gp")
+    see(page, "1 not proven", "[data-gw=demo-counters]")
+    assert page.locator("main").get_by_text("As expected").count() == 0
+
+
+def test_a_running_scene_is_shown_again_with_its_own_provider(gateway_page, lab):
+    page = gateway_page(rules=[("you are dan", "timeout")])
+    gateway_lab.connect(page, lab)
+    go(page, lab, "demo")
+    page.select_option("#gw-provider", "anthropic")
+    page.click("[data-scene=injection]")
+    page.click("#gw-scene-run")
+    page.wait_for_selector("[data-gw=scene-progress] progress")
+    page.goto(lab.app.url + "/gateway/demo")
+    see(page, "Scene 2 is running", "[data-gw=result-title]")
+    assert page.input_value("#gw-provider") == "anthropic"
+    see(page, "Anthropic Claude", "[data-gw=scene-progress]")
+    see(page, "Result of scene 2", "[data-gw=result-title]")
+
+
+def test_a_phone_shows_the_step_of_the_page(gateway_page, lab):
+    page = gateway_page()
+    page.set_viewport_size({"width": 390, "height": 844})
+    go(page, lab, "diagnostics")
+    see(page, "No errors", "[data-step-link=diagnostics]")
+    box = page.locator("[data-step-link=diagnostics]").bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= 390
+
+
+def test_a_slow_status_says_that_it_is_loading(gateway_page, lab):
+    page = gateway_page()
+    held = []
+    page.route("**/gateway/api/status", held.append)
+    page.goto(lab.app.url + "/gateway/preflight")
+    see(page, "Reading the state of the console")
+    held[0].continue_()
+    see(page, "Connect first")
+    assert page.get_by_text("Reading the state of the console").count() == 0
 
 
 # ------------------------------------------------------------------ what a second look must still know

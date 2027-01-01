@@ -38,7 +38,7 @@ export function sessionFacts(status) {
     ["Gateway", gateway.name && [gateway.name, gateway.ipv4, gateway.release || gateway.version].filter(Boolean).join(", ")],
     ["Policy package", gateway.policy_package],
     ["Address of this server", status.local_ip],
-    ["Preflight", status.preflight ? `${preflightVerdict(status.preflight).title}, checked at ${clockTime(status.preflight.created_at)}` : status.connected && "Not run"],
+    ["Preflight", status.preflight ? `${preflightVerdict(status.preflight).title}, checked at ${clockTime(status.preflight.created_at)}${(status.web || {}).preflight_outdated ? ", before the last change" : ""}` : status.connected && "Not run"],
     ["Demo policy", (status.demo_policy || {}).text],
     ["Open rollback points", status.connected && (open.map((point) => `${point.id} (${planName(point.template)}: ${rollbackState(point).label})`).join(", ") || "None")],
     ["AI Guard version", status.version],

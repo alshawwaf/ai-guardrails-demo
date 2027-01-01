@@ -8,13 +8,18 @@ const WAITING = "pending";
 /** The engine writes reasons without a capital letter. */
 export const sentence = (text) => String(text).replace(/^[a-z]/, (letter) => letter.toUpperCase());
 
+/** What the page calls the gateway while none is chosen. */
+export const NO_GATEWAY = "the gateway";
+/** The gateway at the start of a sentence or as a label. The name of a real one stays as it is. */
+export const atStart = (gateway) => (gateway === NO_GATEWAY ? sentence(gateway) : gateway);
+
 export const isSystemData = (domain) => /^\s*system data\s*$/i.test(domain || "");
 
 /** "14:03:20", with the date in front when it was not today. */
 export function clockTime(value, now = new Date()) {
   const time = value ? new Date(value) : null;
   if (!time || Number.isNaN(time.getTime())) return value ? String(value) : "";
-  const clock = time.toLocaleTimeString([], { hour12: false });
+  const clock = time.toLocaleTimeString([], { hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
   return time.toDateString() === now.toDateString() ? clock : `${time.toLocaleDateString()} ${clock}`;
 }
 
@@ -44,6 +49,7 @@ export const OUTDATED_CHECKS = { tone: "neutral", icon: "info", title: "Check ag
 export function preflightVerdict(report) {
   const blocking = blockingChecks(report).length;
   const warnings = warningChecks(report).length;
+  const notMade = ((report && report.checks) || []).filter((check) => check.status === "skip" && check.id !== "workforce_ai").length;
   if (blocking) {
     return {
       tone: "bad", icon: "blocked", title: blocking === 1 ? "1 thing blocks the demo" : `${blocking} things block the demo`,
@@ -51,10 +57,9 @@ export function preflightVerdict(report) {
     };
   }
   if (!report.ok) return { tone: "warn", icon: "help", failed: true, title: "Not ready", text: "The checks did not say why. Run them again." };
-  return {
-    tone: "ok", icon: "check", title: "Ready",
-    text: warnings ? `Nothing blocks the demo. Read the ${plural(warnings, "warning")} below first.` : "Every check that the demo needs has passed.",
-  };
+  if (warnings) return { tone: "warn", icon: "alert", title: `Ready, with ${plural(warnings, "warning")}`, text: "Nothing blocks the demo. Read below what can still go wrong." };
+  if (notMade) return { tone: "ok", icon: "check", title: "Ready", text: `Nothing blocks the demo. ${plural(notMade, "check")} could not be made. See the list below.` };
+  return { tone: "ok", icon: "check", title: "Ready", text: "Every check that the demo needs has passed." };
 }
 
 /** The way of the prompts. That they pass the gateway is only said when Preflight has seen it. */
@@ -166,22 +171,39 @@ export function enforcementOutcome(check) {
 
 /** The large result of one prompt. */
 export function resultVerdict(result, { provider, gateway }) {
-  if (result.verdict === "BLOCKED" && result.proven === false) {
+  if (result.verdict === "BLOCKED" && result.proven !== true) {
     return {
       id: "unproven", tone: "warn", icon: "help", failed: true, title: "Connection ended",
       text: `${provider} did not answer this prompt. Nothing proves yet that ${gateway} stopped it.`,
     };
   }
   if (result.verdict === "BLOCKED") {
-    return { id: "blocked", tone: "bad", icon: "blocked", title: "Blocked", text: `${gateway} stopped this prompt before it reached ${provider}.` };
+    return { id: "blocked", tone: "bad", icon: "blocked", title: "Blocked", text: `${atStart(gateway)} stopped this prompt before it reached ${provider}.` };
   }
   if (result.verdict === "ALLOWED") {
-    return { id: "allowed", tone: result.matched ? "ok" : "warn", icon: result.matched ? "check" : "alert", title: "Allowed", text: `This prompt reached ${provider}.` };
+    const isFine = result.assessment === "expected";
+    const unread = { false: ` ${atStart(gateway)} did not decrypt it, so it could not check it.`, null: ` It is not known if ${gateway} could read it.` }[result.inspected ?? null] || "";
+    return { id: "allowed", tone: isFine ? "ok" : "warn", icon: isFine ? "check" : "alert", title: "Allowed", text: `This prompt reached ${provider}.${unread}` };
   }
   if (result.verdict === "UNKNOWN") {
-    return { id: "unknown", tone: "warn", icon: "help", failed: true, title: "Not clear", text: result.reason || "The answer does not show what happened to this prompt." };
+    return { id: "unknown", tone: "warn", icon: "help", failed: true, title: "Not clear", text: sentence(result.reason || "The answer does not show what happened to this prompt.") };
   }
-  return { id: "error", tone: "warn", icon: "error", failed: true, title: "No result", text: result.reason || "The prompt could not be sent." };
+  return { id: "error", tone: "warn", icon: "error", failed: true, title: "No result", text: sentence(result.reason || "The prompt could not be sent.") };
+}
+
+/** The server's assessment of a result as a pill. */
+export function expectation(result) {
+  if (result.assessment === "expected") return { text: "As expected", tone: "ok", icon: "check" };
+  if (result.assessment === "unproven") return { text: "Not proven", tone: "warn", icon: "help" };
+  return { text: result.expect === "allow" ? "Expected: goes through" : "Expected: blocked", tone: "warn", icon: "alert" };
+}
+
+/** How many results are expected, unexpected and unproven. */
+export function countResults(results) {
+  const count = (assessment) => results.filter((result) => result.assessment === assessment).length;
+  const expected = count("expected");
+  const unproven = count("unproven");
+  return { expected, unproven, unexpected: results.length - expected - unproven };
 }
 
 const secondsApart = (seconds) => (seconds < 1 ? "less than a second" : plural(Math.round(seconds), "second"));
@@ -205,9 +227,9 @@ export function logProof(result, isConnected) {
   return { state: "match", title: `Gateway log found: ${log.action || "no action given"}`, text: distance ? `Written ${distance}.` : "" };
 }
 
-/** Show this result first after a scene: a proven block, else what went wrong, else the last one. */
+/** Show this result first after a scene: what went wrong, else what is not proven, else a block, else the last one. */
 export const headlineResult = (results) =>
-  results.find((result) => !result.matched) || results.find((result) => result.verdict === "BLOCKED") || results[results.length - 1] || null;
+  results.find((result) => !result.matched) || results.find((result) => result.assessment !== "expected") || results.find((result) => result.verdict === "BLOCKED") || results[results.length - 1] || null;
 
 // ------------------------------------------------------------------ steps of a job
 

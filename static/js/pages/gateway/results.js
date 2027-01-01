@@ -6,23 +6,28 @@ import { el } from "../../core/dom.js";
 import { formatMs, shorten } from "../../core/format.js";
 import { providerLabel } from "../../domain/providers.js";
 import { errorBlock, factList } from "./blocks.js";
-import { clockTime, logProof, resultVerdict, sentence } from "./words.js";
+import { atStart, clockTime, expectation, logProof, resultVerdict, sentence } from "./words.js";
 
-const matchPill = (result) => (result.matched
-  ? pill("As expected", { tone: "ok", icon: "check" })
-  : pill(result.expect === "allow" ? "Expected: goes through" : "Expected: blocked", { tone: "warn", icon: "alert" }));
+const matchPill = (result) => {
+  const words = expectation(result);
+  return pill(words.text, words);
+};
 
 const GATEWAY_STAGE = { blocked: "block", unproven: "unknown", unknown: "unknown", error: "error" };
 const MODEL_STAGE = { allowed: "run", unproven: "unknown", unknown: "unknown" };
 
-/** The gateway let it through: good for an everyday prompt, a warning for an attack. */
-const gatewayLook = (result, verdict) =>
-  (verdict.id === "allowed" ? (result.matched ? { status: "pass" } : { status: "detect", badge: "Not stopped" }) : { status: GATEWAY_STAGE[verdict.id] });
+/** The gateway let it through: good for an everyday prompt that it could read, else a warning. */
+function gatewayLook(result, verdict) {
+  if (verdict.id !== "allowed") return { status: GATEWAY_STAGE[verdict.id] };
+  if (result.inspected === false) return { status: "detect", badge: "Could not read it" };
+  if (!result.matched) return { status: "detect", badge: "Not stopped" };
+  return { status: result.inspected ? "pass" : "unknown" };
+}
 
 function stages(result, verdict, { provider, gateway }) {
   return [
     { id: "client", kind: "user", name: "This server", role: result.local_ip || "sends the prompt", status: "prompt" },
-    { id: "gateway", kind: "gateway", name: gateway, role: "AI Agent Security", ...gatewayLook(result, verdict) },
+    { id: "gateway", kind: "gateway", name: atStart(gateway), role: "AI Agent Security", ...gatewayLook(result, verdict) },
     { id: "llm", kind: "llm", name: provider, role: result.model || result.host || "", status: MODEL_STAGE[verdict.id] || "skip", badge: verdict.id === "blocked" ? "Not reached" : undefined },
   ];
 }
@@ -31,7 +36,7 @@ function stages(result, verdict, { provider, gateway }) {
 export function livePath({ provider, gateway }) {
   return createPipeline([
     { id: "client", kind: "user", name: "This server", role: "sends the prompt", status: "prompt" },
-    { id: "gateway", kind: "gateway", name: gateway, role: "AI Agent Security", status: "running", badge: "On its way" },
+    { id: "gateway", kind: "gateway", name: atStart(gateway), role: "AI Agent Security", status: "running", badge: "On its way" },
     { id: "llm", kind: "llm", name: provider, role: "", status: "waiting" },
   ], { label: "Path of the prompts" }).element;
 }
@@ -69,8 +74,8 @@ function logPanel(result, { isConnected, lookAgain }) {
 
 const categorySource = (source) => (source === "lakera" ? "AI Guardrails" : `the ${source}`);
 
-/** As expected or not, and what kind of prompt it was. */
-function expectation(result) {
+/** As expected, not proven or not expected, and what kind of prompt it was. */
+function resultTags(result) {
   const category = result.category && detectorTag(result.category);
   return el("div", { class: "cluster" }, matchPill(result), category,
     category && result.category_source && el("span", { class: "small muted" }, `Category from ${categorySource(result.category_source)}`),
@@ -89,9 +94,9 @@ export function resultView(result, context) {
   return [
     path,
     messagePanel(verdict),
-    expectation(result),
+    resultTags(result),
     context.closingLine && el("p", { class: "gw-say gw-say--after" }, el("span", { class: "gw-say__label" }, "After"), context.closingLine),
-    (result.diagnosis || []).length > 0 && callout("warn", result.matched ? "Good to know" : "Why this is not the expected result", el("ul", {}, result.diagnosis.map((line) => el("li", {}, sentence(line))))),
+    (result.diagnosis || []).length > 0 && callout("warn", result.assessment === "expected" ? "Good to know" : result.matched ? "Why this is not proven" : "Why this is not the expected result", el("ul", {}, result.diagnosis.map((line) => el("li", {}, sentence(line))))),
     result.error && errorBlock(result.error, { tone: "warn" }),
     el("div", { class: "gw-trio" }, sentPanel(result), answerPanel(result), logPanel(result, context)),
   ].filter(Boolean);

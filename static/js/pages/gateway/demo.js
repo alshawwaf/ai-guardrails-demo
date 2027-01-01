@@ -15,7 +15,7 @@ import { createProgress } from "./progress.js";
 import { providerLabel } from "../../domain/providers.js";
 import { historyTable, livePath, resultPicks, resultView } from "./results.js";
 import { currentStatus, hook, pageUrl, refreshStatus, setStatus, show } from "./state.js";
-import { findCheck, headlineResult, pathText } from "./words.js";
+import { NO_GATEWAY, countResults, findCheck, headlineResult, pathText } from "./words.js";
 
 const input = (id) => document.getElementById(id);
 const link = (step, text) => el("a", { href: pageUrl(step) }, text);
@@ -44,13 +44,13 @@ function installNote(status) {
 // ------------------------------------------------------------------ the page
 
 export function startDemo() {
-  const gateway = (currentStatus().gateway || {}).name || "the gateway";
+  const gateway = (currentStatus().gateway || {}).name || NO_GATEWAY;
   const results = new Map();
   let providers = [];
   let scenes = [];
   let scene = null;
   let shown = null;
-  let run = { title: "", results: [], closingLine: "" }; // the prompts that were sent together
+  let run = { scene: null, results: [], closingLine: "", steps: null }; // the prompts that were sent together
   let promptId = "custom";
 
   const provider = () => input("gw-provider").value;
@@ -61,9 +61,10 @@ export function startDemo() {
 
   const drawHistory = () => {
     const list = [...results.values()];
-    const unexpected = list.filter((result) => !result.matched).length;
+    const { expected, unproven, unexpected } = countResults(list);
     hook("demo-counters").replaceChildren(...(list.length ? [
-      pill(`${list.length - unexpected} as expected`, { tone: "ok", icon: "check" }),
+      expected && pill(`${expected} as expected`, { tone: "ok", icon: "check" }),
+      unproven && pill(`${unproven} not proven`, { tone: "warn", icon: "help" }),
       unexpected && pill(`${unexpected} not as expected`, { tone: "warn", icon: "alert" }),
     ].filter(Boolean) : []));
     show(input("gw-new-demo"), list.length > 0);
@@ -79,12 +80,13 @@ export function startDemo() {
     hook("result-body").replaceChildren();
     show(hook("result-picks"), run.results.length > 1);
     if (!result) return;
-    hook("result-title").textContent = run.title ? `Result: ${run.title}` : "Result";
+    hook("result-title").textContent = run.scene ? `Result of scene ${run.scene.number}` : "Result";
     hook("result-picks").replaceChildren(...resultPicks(run.results, result, gateway, (picked) => {
       showResult(picked);
       hook("result-picks").querySelector("[aria-pressed=true]").focus();
     }));
-    hook("result-body").replaceChildren(...resultView(result, { gateway, isConnected: Boolean(currentStatus().connected), lookAgain, closingLine: run.closingLine }));
+    hook("result-body").replaceChildren(...resultView(result, { gateway, isConnected: Boolean(currentStatus().connected), lookAgain, closingLine: run.closingLine }),
+      run.steps ? el("details", { class: "gw-more" }, el("summary", {}, "Show the steps of this run"), run.steps) : "");
     if (focus) showCard(card);
   }
 
@@ -95,7 +97,7 @@ export function startDemo() {
 
   /** One prompt by itself: from the table, or sent by hand. */
   function openResult(result) {
-    run = { title: "", results: [result], closingLine: "" };
+    run = { scene: null, results: [result], closingLine: "", steps: null };
     hook("scene-progress").replaceChildren();
     showResult(result, { focus: true });
   }
@@ -145,16 +147,20 @@ export function startDemo() {
       el("span", { class: "gw-scene__no" }, item.number),
       el("span", {}, item.title, el("small", {}, item.prompts.length ? plural(item.prompts.length, "prompt") : "Type a prompt"))))));
 
-  const followScene = async (jobId) => {
+  /** Follow a scene that the server runs. `target` names it: after a reload it need not be the one on the page. */
+  const followScene = async ({ id: jobId, target }) => {
+    input("gw-provider").value = target.provider;
+    drawKeyHint();
+    if (scene.id !== target.scene_id) selectScene(scenes.find((item) => item.id === target.scene_id));
     const button = input("gw-scene-run");
     const progress = createProgress("Scene");
     const card = hook("result-card");
-    const title = scene.title;
+    const running = scene;
     setBusy(button, true);
-    run = { title, results: [], closingLine: "" };
+    run = { scene: running, results: [], closingLine: "", steps: null };
     showResult(null);
     hook("scene-error").replaceChildren();
-    hook("result-title").textContent = `Running: ${title}`;
+    hook("result-title").textContent = `Scene ${running.number} is running`;
     hook("scene-progress").replaceChildren(livePath({ provider: providerLabel(provider()), gateway }), progress.element);
     show(card);
     showCard(card);
@@ -163,12 +169,11 @@ export function startDemo() {
       if (job.status !== "done") throw new GatewayError(job.error || { what: "The scene did not finish" }, 500);
       const list = job.result.results || [];
       hook("scene-progress").replaceChildren();
-      run = { title, results: list, closingLine: job.result.closing_line };
+      run = { scene: running, results: list, closingLine: job.result.closing_line, steps: progress.element };
       keep(list);
       showResult(headlineResult(list));
-      hook("result-body").append(el("details", { class: "gw-more" }, el("summary", {}, "Show the steps of this run"), progress.element));
     } catch (error) {
-      hook("result-title").textContent = `Stopped: ${title}`;
+      hook("result-title").textContent = `Scene ${running.number} stopped`;
       hook("scene-progress").replaceChildren(errorBlock(error), progress.element);
     } finally {
       setBusy(button, false);
@@ -179,11 +184,11 @@ export function startDemo() {
     if (!setBusy(input("gw-scene-run"), true)) return;
     try {
       const { job } = await post("scene", { scene_id: scene.id, provider: provider() });
-      await followScene(job.id);
+      await followScene(job);
     } catch (error) {
       setBusy(input("gw-scene-run"), false);
       const running = jobInTheWay(error);
-      if (running && running.kind === "scene") await followScene(running.id);
+      if (running && running.kind === "scene") await followScene(running);
       else showError(hook("scene-error"), error);
     }
   };
@@ -243,7 +248,8 @@ export function startDemo() {
   lookAgain.addEventListener("click", async () => {
     if (!setBusy(lookAgain, true)) return;
     try {
-      const data = await post("correlate");
+      const data = await post("correlate", run.scene ? { scene_id: run.scene.id, result_ids: run.results.map((result) => result.id) } : {});
+      run.closingLine = data.closing_line;
       keep(data.results);
       showResult(results.get(shown.id) || shown);
       announce((results.get(shown.id) || shown).log_match ? "Gateway log found" : "No gateway log found yet");
@@ -303,9 +309,9 @@ export function startDemo() {
     input("gw-provider").replaceChildren(...providers.map((item) => el("option", { value: item.name }, `${item.label}, ${item.model}`)));
     drawKeyHint();
     drawScenes();
-    const wanted = isRunning ? String(job.label).replace(/^scene /, "") : window.location.hash.slice(1);
+    const wanted = isRunning ? job.target.scene_id : window.location.hash.slice(1);
     selectScene(scenes.find((item) => item.id === wanted) || scenes[0]);
-    if (isRunning) followScene(job.id);
+    if (isRunning) followScene(job);
     input("gw-send").disabled = false;
     input("gw-tls-check").disabled = false;
   }).catch((error) => showError(hook("scene-list"), error));

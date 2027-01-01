@@ -7,6 +7,7 @@ import { GatewayError, get, post } from "../../static/js/pages/gateway/api.js";
 import { followJob, jobInTheWay } from "../../static/js/pages/gateway/jobs.js";
 import { errorText, logText, sessionFacts } from "../../static/js/pages/gateway/logwords.js";
 import { approveLabel, planGroups, settingRows, stepSubject } from "../../static/js/pages/gateway/planwords.js";
+import { openPage, currentStatus, refreshStatus } from "../../static/js/pages/gateway/state.js";
 import { railSteps } from "../../static/js/pages/gateway/rail.js";
 import * as words from "../../static/js/pages/gateway/words.js";
 
@@ -118,7 +119,10 @@ test("published is not the same as installed", () => {
 test("the verdict of preflight counts what blocks", () => {
   const check = (id, status, blocking = true) => ({ id, status, blocking });
   assert.equal(words.preflightVerdict({ ok: false, checks: [check("a", "fail"), check("b", "fail")] }).title, "2 things block the demo");
-  assert.match(words.preflightVerdict({ ok: true, checks: [check("a", "warn")] }).text, /1 warning/);
+  const warned = words.preflightVerdict({ ok: true, checks: [check("a", "warn")] });
+  assert.deepEqual([warned.tone, warned.title], ["warn", "Ready, with 1 warning"]);
+  assert.match(words.preflightVerdict({ ok: true, checks: [check("a", "skip"), check("b", "pass")] }).text, /1 check could not be made/);
+  assert.match(words.preflightVerdict({ ok: true, checks: [check("workforce_ai", "skip")] }).text, /has passed/);
   assert.equal(words.preflightVerdict({ ok: false, checks: [check("a", "pass")] }).title, "Not ready");
 });
 
@@ -127,6 +131,66 @@ test("the policy is described with the options of the form", () => {
   const text = words.policySummary(options, { address: "192.0.2.5", gatewayPackage: "Standard" });
   assert.match(text, /this server \(192\.0\.2\.5\) to the policy package Standard/);
   assert.match(text, /does not install the policy/);
+});
+
+test("a published plan whose installation has an unknown end is not called not installed", () => {
+  const label = (install_status) => words.rollbackState({ status: "published", install_status }).label;
+  assert.equal(label(null), "Published, not installed");
+  assert.equal(label({ threat_prevention: "not installed" }), "Published, not installed");
+  assert.equal(label({ threat_prevention: "unknown" }), "Not known if it was installed");
+  assert.equal(label({ access: "not installed", threat_prevention: "installed" }), "Partly installed");
+});
+
+test("only what the server calls expected gets the green tick", () => {
+  const names = { provider: "OpenAI", gateway: "HQ-GW" };
+  const unread = { verdict: "ALLOWED", matched: true, assessment: "unproven", inspected: false, expect: "allow" };
+  assert.equal(words.expectation(unread).text, "Not proven");
+  assert.equal(words.expectation({ matched: true }).tone, "warn");
+  assert.equal(words.resultVerdict(unread, names).tone, "warn");
+  assert.match(words.resultVerdict(unread, names).text, /did not decrypt it/);
+  const read = { ...unread, assessment: "expected", inspected: true };
+  assert.equal(words.resultVerdict(read, names).text, "This prompt reached OpenAI.");
+  assert.deepEqual(words.countResults([read, unread, { assessment: "unexpected" }]), { expected: 1, unproven: 1, unexpected: 1 });
+  assert.equal(words.headlineResult([read, unread]), unread);
+  assert.equal(words.resultVerdict({ verdict: "BLOCKED" }, names).title, "Connection ended");
+  const stopped = (gateway) => words.resultVerdict({ verdict: "BLOCKED", proven: true }, { ...names, gateway }).text;
+  assert.match(stopped(words.NO_GATEWAY), /^The gateway stopped/);
+  assert.match(stopped("gw-1"), /^gw-1 stopped/);
+});
+
+test("midnight is 00, not 24", () => {
+  const midnight = new Date(2026, 0, 2, 0, 5, 9);
+  assert.match(words.clockTime(midnight.toISOString(), midnight), /^00.05.09$/);
+});
+
+test("a change that never answers ends as not known, not as a button that spins for ever", async () => {
+  const limit = AbortSignal.timeout;
+  AbortSignal.timeout = () => limit.call(AbortSignal, 5);
+  globalThis.fetch = (_url, { signal }) => new Promise((_resolve, reject) => {
+    const open = setTimeout(() => reject(new Error("no time limit")), 500);
+    signal?.addEventListener("abort", () => { clearTimeout(open); reject(signal.reason); });
+  });
+  const started = performance.now();
+  const error = await post("connect", {}).catch((thrown) => thrown);
+  AbortSignal.timeout = limit;
+  assert.ok(performance.now() - started < 400);
+  assert.match(error.detail.state, /not known if anything was changed/);
+});
+
+// ------------------------------------------------------------------ the status
+
+test("the newer of two answers is kept, in whatever order they arrive", async () => {
+  openPage({ dataset: { api: "/gateway/api/" } });
+  for (const order of [[0, 1], [1, 0]]) {
+    const waiting = [];
+    globalThis.fetch = () => new Promise((resolve) => waiting.push(resolve));
+    const both = [refreshStatus(), refreshStatus()];
+    for (const index of order) {
+      waiting[index](new Response(JSON.stringify({ number: index })));
+      await both[index];
+    }
+    assert.equal(currentStatus().number, 1, `order ${order}`);
+  }
 });
 
 // ------------------------------------------------------------------ the line of steps
@@ -146,6 +210,22 @@ test("installed is only said when the server says it", () => {
   assert.deepEqual(railSteps(failed).install, { state: "attention", note: "Published, not installed" });
   const running = { ...CONNECTED, job: { kind: "rollback", status: "running", may_change: true } };
   assert.deepEqual(railSteps(running).install, { state: "running", note: "Rolling back" });
+});
+
+test("a warning of the preflight is not called ready without a word", () => {
+  const preflight = { ok: true, checks: [{ id: "a", status: "warn", blocking: false }] };
+  assert.deepEqual(railSteps({ ...CONNECTED, preflight }).preflight, { state: "attention", note: "Ready, with 1 warning" });
+});
+
+test("a plan that no longer fits the form is not called done", () => {
+  const status = { ...CONNECTED, plan: { template: "ai-agent-security", steps: [{}] } };
+  assert.equal(railSteps(status).configure.note, "Plan with 1 step");
+  assert.deepEqual(railSteps(status, true).configure, { state: "attention", note: "Plan is out of date" });
+  assert.equal(railSteps(status, true).install.note, "Build the plan again first");
+});
+
+test("results without proof need attention", () => {
+  assert.deepEqual(railSteps({ ...CONNECTED, results: [{ assessment: "unproven" }] }).demo, { state: "attention", note: "1 of 1 not proven" });
 });
 
 test("checks from before a change are not shown as ready", () => {

@@ -3,7 +3,8 @@
 import { icon } from "../../components/icons.js";
 import { qs, qsa } from "../../core/dom.js";
 import { plural } from "../../core/format.js";
-import { blockingChecks, isDemoPlan, rollbackState } from "./words.js";
+import { isPlanOutdated } from "./state.js";
+import { blockingChecks, countResults, isDemoPlan, rollbackState, warningChecks } from "./words.js";
 
 const WAY = { done: "done", attention: "needs attention", blocked: "not possible yet", running: "running", "": "" };
 const ICONS = { done: "check", attention: "alert", blocked: "off" };
@@ -29,17 +30,21 @@ function preflightStep(status) {
   const blocking = blockingChecks(report).length;
   if (blocking) return { state: "attention", note: `${plural(blocking, "thing")} ${blocking === 1 ? "blocks" : "block"} the demo` };
   if (!report.ok) return { state: "attention", note: "Not ready" };
-  return status.web.preflight_outdated ? { state: "", note: "Older than the last change" } : { state: "done", note: `${status.gateway.name} is ready` };
+  if (status.web.preflight_outdated) return { state: "", note: "Older than the last change" };
+  const warnings = warningChecks(report).length;
+  if (warnings) return { state: "attention", note: `Ready, with ${plural(warnings, "warning")}` };
+  return { state: "done", note: `${status.gateway.name} is ready` };
 }
 
-function configureStep(status) {
+function configureStep(status, planOutdated) {
+  if (planOutdated) return { state: "attention", note: "Plan is out of date" };
   if (isDemoPlan(status.plan)) return { state: "done", note: `Plan with ${plural(status.plan.steps.length, "step")}` };
   return { state: "", note: "No plan yet" };
 }
 
 const UNFINISHED = ["published", "publish-unknown", "rollback-published", "rollback-partial", "rollback-incomplete"];
 
-function installStep(status) {
+function installStep(status, planOutdated) {
   const job = runningJob(status);
   if (job && job.may_change) return { state: "running", note: job.kind === "rollback" ? "Rolling back" : "Installing" };
   const points = (status.rollbacks || []).filter((point) => point.gateway === status.gateway.name);
@@ -54,9 +59,10 @@ function installStep(status) {
 
 function demoStep(status) {
   const results = status.results || [];
-  const unexpected = results.filter((result) => !result.matched).length;
+  const { unexpected, unproven } = countResults(results);
   if ((runningJob(status) || {}).kind === "scene") return { state: "running", note: "A scene is running" };
   if (unexpected) return { state: "attention", note: `${unexpected} of ${results.length} not as expected` };
+  if (unproven) return { state: "attention", note: `${unproven} of ${results.length} not proven` };
   if (results.length) return { state: "", note: `${plural(results.length, "prompt")}, as expected` };
   if (!status.connected) return { state: "", note: "Without gateway logs" };
   return { state: "", note: { installed: "Ready to run", not_installed: "Policy not installed" }[(status.demo_policy || {}).state] || "Policy not known" };
@@ -64,21 +70,28 @@ function demoStep(status) {
 
 const logsStep = (status) => (status.web.last_error ? { state: "attention", note: "1 error to read" } : { state: "", note: "No errors" });
 
-/** What each step says: {connect: {state, note}, ...}. Only from the status of the server. */
-export function railSteps(status) {
+/** What each step says: {connect: {state, note}, ...}. `planOutdated`: the form on Configure was edited. */
+export function railSteps(status, planOutdated = false) {
   const missed = missing(status);
   return {
     connect: connectStep(status),
     preflight: missed || preflightStep(status),
-    configure: missed || configureStep(status),
-    install: missed || installStep(status),
+    configure: missed || configureStep(status, planOutdated),
+    install: missed || installStep(status, planOutdated),
     demo: demoStep(status),
     diagnostics: logsStep(status),
   };
 }
 
+/** On a narrow screen the line is wider than the page: bring the step of this page into view. */
+function showCurrentStep() {
+  const link = qs("[data-step-link][aria-current]");
+  const list = link.closest(".gw-rail__list");
+  list.scrollLeft += link.getBoundingClientRect().left - list.getBoundingClientRect().left;
+}
+
 export function drawRail(status) {
-  const steps = railSteps(status);
+  const steps = railSteps(status, isPlanOutdated());
   qsa("[data-step-link]").forEach((link) => {
     const { state, note } = steps[link.dataset.stepLink];
     link.dataset.state = state;
@@ -89,4 +102,5 @@ export function drawRail(status) {
     qs("[data-step-note]", link).textContent = note;
     qs("[data-step-state]", link).textContent = WAY[state] ? ` (${WAY[state]})` : "";
   });
+  showCurrentStep();
 }
