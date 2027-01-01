@@ -44,9 +44,24 @@ def need(page, name):
     return page.locator("[data-need=%s]" % name)
 
 
-# The first test: nobody has asked a server yet.
-def test_one_button_tests_what_a_demo_needs(open_page):
-    page = open_page("/settings")
+@pytest.fixture
+def untested_page(browser):
+    """The page of an app that has not asked any server yet, whatever ran before."""
+    from app_process import running_app
+    from browser import signed_in_state, static_from_disk
+    from saved_runs import environment
+
+    servers, settings = environment()
+    with servers, running_app(environment=settings) as fresh:
+        context = static_from_disk(browser.new_context(storage_state=signed_in_state(browser, fresh), viewport={"width": 1366, "height": 768}))
+        page = context.new_page()
+        page.goto(fresh.url + "/settings")
+        yield page
+        context.close()
+
+
+def test_one_button_tests_what_a_demo_needs(untested_page):
+    page = untested_page
     expect(page.locator("#needs-title")).to_have_text("Not tested yet")
     expect(need(page, "project_mode")).to_contain_text("Not known yet")
     assert page.locator("[data-entered=set] .icon").count() == 2  # entered, and nothing claims more
@@ -65,6 +80,8 @@ def test_one_button_tests_what_a_demo_needs(open_page):
 
 def test_save_and_test_finds_a_project_in_detect_mode(open_page):
     page = open_page("/settings")
+    page.click("text=/^Test both/")  # the headline also depends on the model
+    expect(page.locator("#needs-title")).to_have_text("Ready for a demo")
     page.fill("#project_id", "project-detect")
     expect(box(page, "guardrails")).to_contain_text("The test uses what is saved, not your changes.")
     page.click("#pane-guardrails >> text=Save and test")

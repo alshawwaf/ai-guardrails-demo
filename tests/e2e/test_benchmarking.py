@@ -348,7 +348,7 @@ def test_clear_when_another_tab_has_cleared_already(open_bench):
     page.click("#clear")
     page.click("dialog .btn--danger-solid")
     page.wait_for_selector("text=There were no benchmark runs to delete.")
-    assert page.is_hidden("#clear")
+    page.wait_for_selector("#clear", state="hidden")  # once the list is loaded again
 
 
 def test_a_download_that_fails_can_be_tried_again(open_bench):

@@ -2086,7 +2086,8 @@ def test_the_console_knows_the_demo_policy_after_a_reconnect(logged_in_client, c
     srv = mgmt()
     c = Recorder(logged_in_client)
     plan = _ready_plan(c, srv, pki, lakera_srv)
-    c.wait_job(_approve(c, plan["plan_id"]).get_json()["job"]["id"])
+    job = c.wait_job(_approve(c, plan["plan_id"]).get_json()["job"]["id"])
+    assert job["status"] == "done", job["error"]
     assert c.post("/gateway/api/disconnect").status_code == 200
     assert c.get("/gateway/api/status").get_json()["demo_policy"] is None
     _connect(c, srv, pki)
