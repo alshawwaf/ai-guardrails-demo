@@ -85,7 +85,7 @@ def test_every_call_has_both_timeouts(fake_http):
 
 def test_a_slow_answer_ends_at_the_timeout(monkeypatch):
     clock = iter(range(0, 1000, 20))
-    monkeypatch.setattr(outbound.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(outbound.time, "perf_counter", lambda: next(clock))
     monkeypatch.setattr(requests, "get", lambda url, **kwargs: make_response(200, {"a": "b"}))
     with pytest.raises(OutboundError) as failed:
         send("GET", URL, timeout=15)
