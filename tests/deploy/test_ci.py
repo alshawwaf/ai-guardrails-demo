@@ -98,6 +98,13 @@ def test_expressions_are_well_formed(workflow):
     assert not [step["run"] for job in workflow["jobs"].values() for step in job["steps"] if "${{" in step.get("run", "")]
 
 
+def test_the_browser_tests_run_and_the_whole_app_is_measured(workflow):
+    step = next(step for step in workflow["jobs"]["app"]["steps"] if "--cov-fail-under" in step.get("run", ""))
+    assert step["env"]["RUN_E2E"] == "1"
+    for part in ("app", "guardrails", "secure_settings", "gateway_mode", "aiguard"):
+        assert "--cov=%s " % part in step["run"]
+
+
 def test_make_targets_and_scripts_of_the_workflow_exist(workflow):
     targets = set(re.findall(r"^([a-z-]+):", read("Makefile"), re.M))
     for job in workflow["jobs"].values():

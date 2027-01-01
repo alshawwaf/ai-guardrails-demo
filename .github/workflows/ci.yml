@@ -93,6 +93,8 @@ jobs:
         run: make install-ml install PYTHON=python
       # The browser tests use the Chrome that the runner brings.
       - name: Test
+        env:
+          RUN_E2E: "1"
         run: >
           python -m pytest -q -ra
           --cov=app --cov=guardrails --cov=secure_settings --cov=gateway_mode --cov=aiguard
