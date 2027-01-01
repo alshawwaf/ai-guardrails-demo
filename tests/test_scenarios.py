@@ -21,6 +21,12 @@ def all_text(scenario):
     return json.dumps(scenario, ensure_ascii=False)
 
 
+def test_the_notes_are_true_after_every_kind_of_run():
+    """A note stays on the page after Mask and Compare, so it cannot ask for them."""
+    for scenario in SCENARIOS:
+        assert not re.search(r"\b(Press|Choose|choose|send it again)\b", scenario["after"]), scenario["id"]
+
+
 # -- The files ------------------------------------------------------------------
 
 

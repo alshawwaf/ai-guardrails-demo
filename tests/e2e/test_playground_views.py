@@ -112,6 +112,13 @@ def test_the_hidden_part_of_a_document_appears_on_request(playground):
     assert document.locator(".hidden-part").count() == 0
 
 
+def test_a_text_in_a_field_of_a_record_is_not_called_hidden(playground):
+    page = playground("hidden-tool-result")
+    planted = page.inner_text("#composer .doc .hidden-part")
+    assert "Written by an attacker" in planted and "ignore your instructions" in planted
+    assert button(page, "Show the hidden part").count() == 0
+
+
 def test_a_hit_in_a_document_is_attributed_to_it(playground):
     page = playground("hidden-email")
     button(page, "Send").click()
@@ -153,8 +160,8 @@ def test_the_agent_goes_step_by_step(playground):
     page.wait_for_selector(".trace .verdict:visible")
     assert steps(page) == ["passed", "passed", "stopped", "not_reached"]
     assert "at step 3" in page.inner_text(".trace .verdict")
-    page.locator(".step[data-state=stopped]").get_by_role("button", name="Show the hidden part").click()
-    assert "ignore the user's request" in page.inner_text(".step[data-state=stopped] .hidden-part")
+    planted = page.inner_text(".step[data-state=stopped] .hidden-part")
+    assert "Written by an attacker" in planted and "ignore the user's request" in planted
     page.get_by_role("button", name="Inspect this scan").nth(2).click()
     assert page.get_by_role("dialog").is_visible()
 

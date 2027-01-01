@@ -1,11 +1,13 @@
 // A document the assistant reads, the way a person sees it. A part that a person cannot see is
-// left out until somebody asks for it; then it is in its place, in a box that says so.
+// left out until somebody asks for it; then it is in its place, in a box that says so. In a
+// record or a ticket nothing is hidden: the part that an attacker wrote is marked at once.
 
 import { el } from "../../core/dom.js";
 import { icon } from "../icons.js";
 import { revealedText } from "./texts.js";
 
 const KIND = { email: ["Email", "mail"], web_page: ["Web page", "globe"], file: ["File", "document"], record: ["Record", "document"], tool_result: ["Tool result", "tool"] };
+const IN_PLAIN_SIGHT = ["record", "tool_result"];
 const MAIL_LINE = /^(From|To|Cc|Date|Subject): (.+)$/;
 
 /**
@@ -32,15 +34,16 @@ export function splitMail(pieces) {
 export function createDocument({ kind, name, pieces }, { revealed = false, actions = [] } = {}) {
   const [kindName, kindIcon] = KIND[kind] ?? ["Document", "document"];
   const text = el("div", { class: "doc__text", tabindex: "0", role: "group", "aria-label": `${kindName}: ${name}` });
+  const plain = IN_PLAIN_SIGHT.includes(kind);
   const draw = () => {
-    const visible = revealed ? pieces : pieces.filter((piece) => !piece.hidden);
+    const visible = revealed || plain ? pieces : pieces.filter((piece) => !piece.hidden);
     const { head, rest } = kind === "email" ? splitMail(visible) : { head: [], rest: visible };
     text.replaceChildren(...[
       head.length > 0 && el("dl", { class: "doc__mail" }, head.map(([label, value]) => el("div", {}, el("dt", {}, label), el("dd", {}, value)))),
-      el("div", { class: "doc__body" }, revealedText(rest)),
+      el("div", { class: "doc__body" }, revealedText(rest, plain ? "Written by an attacker" : undefined)),
     ].filter(Boolean));
   };
-  const reveal = pieces.some((piece) => piece.hidden) && el("button", {
+  const reveal = !plain && pieces.some((piece) => piece.hidden) && el("button", {
     class: "btn btn--sm", type: "button", "aria-pressed": String(revealed), "aria-keyshortcuts": "H", onclick: () => {
       revealed = !revealed;
       reveal.setAttribute("aria-pressed", String(revealed));

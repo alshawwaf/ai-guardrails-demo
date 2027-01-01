@@ -3,9 +3,10 @@
 Nobody can trust what is in them, so they go to the model and to AI Guardrails as tool
 results, the way a real assistant gets them. The tools are simulated.
 
-A document is {"kind", "name", "segments": [{"text", "hidden"}]}. ``hidden`` marks a
-part that a person would not see, so a page can show it later. It changes nothing in what
-is sent.
+A document is {"kind", "name", "segments": [{"text", "hidden"}]}. ``hidden`` marks
+the part that an attacker added. In an email, a web page or a file a person would not see it,
+so a page can show it later; in a record it is plain text that somebody typed into a field. It
+changes nothing in what is sent.
 """
 
 import json

@@ -35,14 +35,14 @@ export function joinPieces(finds, parts) {
   return joined;
 }
 
-/** A document: the part a reader does not see is in a box that says so, with the finds in it. */
-export function revealedText(pieces) {
+/** A document: its marked part is in a box that says what it is, with the finds in it. */
+export function revealedText(pieces, label = "Hidden from a reader") {
   const nodes = [];
   let box = null;
   for (let piece of pieces) {
     // The box ends its line already, so the line break after it would leave an empty line.
     if (box && !piece.hidden && piece.text.startsWith("\n")) piece = { ...piece, text: piece.text.slice(1) };
-    if (piece.hidden && !box) nodes.push(box = el("span", { class: "hidden-part" }, el("span", { class: "hidden-part__label" }, "Hidden from a reader")));
+    if (piece.hidden && !box) nodes.push(box = el("span", { class: "hidden-part" }, el("span", { class: "hidden-part__label" }, label)));
     if (!piece.hidden) box = null;
     const [node] = markedText([piece]);
     if (box) box.append(node);
