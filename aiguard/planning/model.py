@@ -227,11 +227,12 @@ def _canonical(obj: Any) -> str:
 
 
 def compute_plan_id(plan: Plan) -> str:
-    """sha256 of the canonical JSON of what the plan will do, first 12 hex characters."""
+    """sha256 of the canonical JSON of what the plan will do, first 12 hex characters. The values
+    a change replaces belong to it: they are part of what the user reads and approves."""
     data = {
         "server": plan.server, "domain": plan.domain, "gateway": plan.gateway,
         "package": plan.package, "template": plan.template,
         "steps": [{"id": s.id, "kind": s.kind, "action": s.action, "command": s.command,
-                   "payload": s.display_payload} for s in plan.steps],
+                   "payload": s.display_payload, "changes": s.changes} for s in plan.steps],
     }
     return hashlib.sha256(_canonical(data).encode("utf-8")).hexdigest()[:12]

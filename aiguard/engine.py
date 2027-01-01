@@ -1163,12 +1163,33 @@ class Session(object):
             out: List[ProbeResult] = []
             total = len(scene.prompts)
             for i, p in enumerate(scene.prompts):
-                self._emit(progress_cb, p.id, "running", int(i * 100 / total), "Sending %s" % p.id)
+                self._emit(progress_cb, p.id, "running", int(i * 100 / total),
+                           Step("Sending %s" % p.id, web="Sending the prompt"))
                 r = self.run_prompt(p.text, provider=provider, expect=p.expect, prompt_id=p.id)
                 out.append(r)
                 self._emit(progress_cb, p.id, "done", int((i + 1) * 100 / total),
-                           "%s (%s)" % (r.verdict, "as expected" if r.matched else "unexpected"))
+                           self._progress_text(r))
             return out
+
+    def _progress_text(self, r: ProbeResult) -> Step:
+        """One result in a few words. The web text says "Blocked" only when that is proven."""
+        text = "%s (%s)" % (r.verdict, "as expected" if r.matched else "unexpected")
+        if r.verdict == "BLOCKED" and not self.proves_enforcement(r):
+            return Step(text, web="The connection ended. Nothing proves a block yet")
+        word = {"BLOCKED": "Blocked", "ALLOWED": "Allowed", "UNKNOWN": "Not clear"}.get(
+            r.verdict, "No result")
+        ending = {"expected": "as expected", "unexpected": "not as expected",
+                  "unproven": "but nothing shows that the gateway read it"}[self.assess(r)]
+        return Step(text, web="%s, %s" % (word, ending))
+
+    def assess(self, r: ProbeResult) -> str:
+        """``unexpected``, ``expected``, or ``unproven``: the expected verdict, without anything
+        that shows the gateway's part in it. A prompt that went through undecrypted was never
+        checked, and a connection that only ended may not have been the gateway."""
+        if not r.matched:
+            return "unexpected"
+        proven = self.proves_enforcement(r) if r.verdict == "BLOCKED" else r.inspected is True
+        return "expected" if proven else "unproven"
 
     def closing_line(self, scene_id: str, results: Sequence[ProbeResult]) -> str:
         """What the presenter can say after a scene. The scene's own sentence claims that the
@@ -1177,9 +1198,7 @@ class Session(object):
         scene = _scenes.get_scene(scene_id)
         if not scene.after:
             return ""
-        proven = bool(results) and all(
-            r.matched and (self._proves_enforcement(r) if r.verdict == "BLOCKED"
-                           else r.inspected is True) for r in results)
+        proven = bool(results) and all(self.assess(r) == "expected" for r in results)
         return scene.after if proven else _scenes.NOT_PROVEN
 
     def _emit(self, cb: Optional[ProgressCb], step: str, status: str, pct: Optional[int],
@@ -1221,11 +1240,11 @@ class Session(object):
             r = self.run_prompt(p.text, provider=provider, expect="block", prompt_id=p.id,
                                 annotate=False)
             reasons: List[str] = []
-            if not self._proves_enforcement(r) and self.client is not None \
+            if not self.proves_enforcement(r) and self.client is not None \
                     and self.client.logged_in:
                 # With the earlier results, so that each log goes to the prompt it fits best.
                 self._correlate_results(list(self.results))
-            confirmed = self._proves_enforcement(r)
+            confirmed = self.proves_enforcement(r)
             if not confirmed:
                 reasons = self.diagnose(r) or [
                     "the connection ended after the prompt was sent, but nothing shows that the "
@@ -1241,7 +1260,9 @@ class Session(object):
             return r
 
     @staticmethod
-    def _proves_enforcement(r: ProbeResult) -> bool:
+    def proves_enforcement(r: ProbeResult) -> bool:
+        """True when this result shows that the gateway stopped the prompt: a block page or
+        redirect, a dropped connection it had decrypted, or its own log for this prompt."""
         if r.verdict != "BLOCKED":
             return False
         log = r.log_match or {}
@@ -1630,7 +1651,9 @@ class Session(object):
             elif not connected:
                 out.append("gateway logs were not checked (not connected to management)")
         if verdict == "ALLOWED" and result.dummy_key:
-            out.append("the provider answered 401 quickly; re-test with a real key")
+            out.append("the provider answered 401 quickly; re-test with a real key"
+                       if result.http_status == 401 else
+                       "the prompt was sent with a placeholder key; re-test with a real key")
         if verdict == "ALLOWED" and self._is_moderation_prompt(result) and not self._moderation_on():
             text = "content moderation is not turned on (%s)"
             out.append(Step(text % "aiguard setup --moderation", web=text % MODERATION_ON_WEB))
@@ -1802,7 +1825,8 @@ class Session(object):
                     for p in ours[-10:]:
                         item = {k: p.get(k) for k in ("id", "created_at", "status", "summary",
                                                       "gateway", "plan_id", "install_pending",
-                                                      "template", "package", "install")}
+                                                      "template", "package", "install",
+                                                      "install_status")}
                         item["undo"] = ([] if p.get("status") in DONE_STATUSES
                                         else _plan.undo_preview(p))
                         points.append(item)

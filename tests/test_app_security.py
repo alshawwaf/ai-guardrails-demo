@@ -1657,8 +1657,7 @@ def test_frontend_redirects_to_login_on_401():
     assert 'window.location.assign("/login")' in _js("core/api.js")
     # Every call of a page goes through core/, which goes to the sign-in page on a 401.
     for page in sorted((JS / "pages").rglob("*.js")):
-        if page.name != "gateway.js":
-            assert not re.search(r"(?<![\w.])fetch\(", page.read_text(encoding="utf-8")), page
+        assert not re.search(r"(?<![\w.])fetch\(", page.read_text(encoding="utf-8")), page
 
 
 def test_frontend_never_shows_a_failed_scan_as_safe():

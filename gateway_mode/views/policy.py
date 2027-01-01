@@ -157,7 +157,7 @@ def api_rollback():
     rid = text_field(data, "rollback_id", label="The rollback id", required=True, max_len=64,
                      pattern=ID_RE) or ""
     install = bool_field(data, "install", default=True)
-    if data.get("acknowledge", True) is not True:
+    if data.get("acknowledge") is not True:
         raise BadInput("Tick the box to confirm you understand what will change",
                        code="web.not_acknowledged", field="acknowledge")
     approver = text_field(data, "approver", label="Your name", max_len=100)

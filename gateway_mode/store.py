@@ -69,6 +69,12 @@ RESOLVES: Dict[str, Tuple[str, ...]] = {
     "rollback": ("rollback", "apply", "https-fix"),
 }
 
+
+def settles(operation: Optional[str], error: Dict[str, Any]) -> bool:
+    """Does the success of ``operation`` mean that ``error`` is no longer a problem?"""
+    return bool(operation) and error.get("operation") in RESOLVES.get(operation, (operation,))
+
+
 Key = Tuple[str, str]
 
 _CERT_BLOCK_RE = re.compile(
@@ -222,6 +228,16 @@ class Entry(object):
         self.outbound_ca: Optional[Path] = None   # gateway outbound (HTTPS Inspection) CA
         self.retired: List[Path] = []             # replaced CA files, deleted on close
         self.closed = False
+        self._outdated_preflight: Any = None
+
+    def change_starts(self) -> None:
+        """Call before a change of the policy: the preflight report no longer says what is there."""
+        self._outdated_preflight = getattr(self.session, "preflight", None)
+
+    @property
+    def preflight_outdated(self) -> bool:
+        report = getattr(self.session, "preflight", None)
+        return report is not None and report is self._outdated_preflight
 
     def log_paths(self) -> Dict[str, Optional[str]]:
         log = getattr(self.session, "log", None)
@@ -375,10 +391,9 @@ class SessionStore(object):
 
     def resolve_error(self, key: Optional[Key], operation: str) -> None:
         """``operation`` worked: forget the last error when it is the one this settles."""
-        settled = RESOLVES.get(operation, (operation,))
         with self._lock:
             record = self._history.get(key) if key is not None else None
-            if record and (record.get("last_error") or {}).get("operation") in settled:
+            if record and settles(operation, record.get("last_error") or {}):
                 del record["last_error"]
 
     def history(self, key: Optional[Key]) -> Dict[str, Any]:

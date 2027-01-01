@@ -84,6 +84,14 @@ class ApplyRun(object):
                                                     "expect a block"})
         return steps
 
+    @staticmethod
+    def _why_not_confirmed(res: Any) -> str:
+        if not res.published:
+            return "Not run: nothing was published"
+        if "unknown" in (res.install_status or {}).values():
+            return "Not run: it is not known if the policy was installed"
+        return "Not run: the policy was not installed"
+
     def run(self, job: Job) -> Dict[str, Any]:
         approved_at = now_iso()
         self.sess.log.info("approval", "plan approved in the web console", plan_id=self.plan_id,
@@ -91,6 +99,7 @@ class ApplyRun(object):
                            consent=self.consent["text"], checkbox=self.consent["checkbox"],
                            **self.who)
         self._verify(job)
+        self.entry.change_starts()
         res = self.sess.apply(self.plan_id, progress_cb=job.progress_cb)
         out = dict(res.to_dict(), approved_by=self.who.get("approved_by"),
                    approver=self.who.get("approver"), approved_at=approved_at)
@@ -99,9 +108,7 @@ class ApplyRun(object):
         partial = (not res.ok) and bool(res.installed)
         if not res.ok and not partial:
             if self.confirm:
-                job.update("confirm", "skipped", None,
-                           "Not run: the policy was not installed" if res.published else
-                           "Not run: nothing was published")
+                job.update("confirm", "skipped", None, self._why_not_confirmed(res))
             raise JobFailure(result_error(res, "The change did not complete"), {"apply": out})
         if partial:
             out["partial"] = True

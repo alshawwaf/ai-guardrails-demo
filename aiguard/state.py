@@ -216,6 +216,11 @@ def moderation_in_place(point: dict) -> bool:
         or any((o or {}).get("step") == "moderation" for o in point.get("objects") or []))
 
 
+def _may_be_installed(rec: dict) -> bool:
+    """An installation was started, and the gateway has a part of it or did not say how it ended."""
+    return any(part != "not installed" for part in (rec.get("install_status") or {}).values())
+
+
 def demo_policy_state(points: Iterable[dict]) -> Dict[str, Any]:
     """What the rollback points of one gateway (oldest first) say about the demo policy:
     ``{"state": "installed" | "not_installed" | "unknown", "text", "installed_at",
@@ -224,7 +229,7 @@ def demo_policy_state(points: Iterable[dict]) -> Dict[str, Any]:
     published = rolled_back = False
     for rec in reversed([p for p in points if p.get("template", DEMO_TEMPLATE) == DEMO_TEMPLATE
                          and p.get("status") != "discarded"]):
-        if rec.get("status") == "published":
+        if rec.get("status") == "published" and not _may_be_installed(rec):
             published = True        # an earlier version may still be the installed one
         elif rec.get("status") == "rolled-back":
             rolled_back = True

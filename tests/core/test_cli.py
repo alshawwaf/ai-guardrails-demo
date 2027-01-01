@@ -404,7 +404,7 @@ def test_demo_guided_presenter_mode_and_mismatch(factory, keys, aiguard_home):
     assert "Scene 4  Content moderation" in out and "skipped: content moderation" in out
     assert "Scene 5  Your own prompt" in out and "Your prompt (Enter to finish)" in out
     assert "unexpected: we expected BLOCKED" in out
-    assert "the provider answered 401 quickly; re-test with a real key" in out
+    assert "the prompt was sent with a placeholder key; re-test with a real key" in out
     assert "In SmartConsole   Logs & Events" in out
 
 

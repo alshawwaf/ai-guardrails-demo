@@ -18,7 +18,7 @@ from ..guards import (
 )
 from ..inputs import ID_RE, choice_field, request_body, text_field
 from ..limits import rate_limit
-from ..services.demo import SceneRun, match_logs, result_views, send_prompt
+from ..services.demo import SceneRun, match_logs, result_views, send_prompt, tls_text
 from ..status import status_payload
 from . import bp
 
@@ -66,17 +66,27 @@ def api_scene():
     rate_limit("scene", "scene")
     run = SceneRun(gateway_context(), sess, scene, provider=provider, user=user_id())
     return start_job(owner, entry, "scene", run.run, steps=run.steps(),
-                     label="scene %s" % scene.id)
+                     label="scene %s" % scene.id,
+                     target={"scene_id": scene.id, "provider": provider})
 
 
 @bp.route("/api/correlate", methods=["POST"])
 @login_required
 @api
 def api_correlate():
+    """Look for the gateway logs again. With ``scene_id`` and the ``result_ids`` of its run the
+    answer has the ``closing_line`` too: a log that was found can turn it into the scene's own."""
+    data = request_body()
+    scene_id = text_field(data, "scene_id", label="The scene", max_len=64, pattern=ID_RE)
+    result_ids = data.get("result_ids") or []
+    if not isinstance(result_ids, list):
+        raise BadInput("result_ids must be a list", field="result_ids")
     _owner, _entry, sess = use_session("look for the logs again", connected=True)
     rate_limit("correlate", "log search")
     failure = match_logs(sess)
+    run = [r for r in sess.results if r.id in result_ids]
     return ok_response({"results": result_views(sess, list(sess.results)),
+                        "closing_line": sess.closing_line(scene_id, run) if scene_id else "",
                         "summary": sess.summary(), "warnings": [failure] if failure else [],
                         "correlate_error": sess.correlate_error})
 
@@ -85,12 +95,14 @@ def api_correlate():
 @login_required
 @api
 def api_tls_check():
-    """TLS handshake towards a provider through the gateway (no prompt is sent)."""
+    """TLS handshake towards a provider through the gateway (no prompt is sent). It opens a
+    connection to that provider, so the page only asks for it when the user does."""
     data = request_body()
     provider = provider_field(data)
     _owner, _entry, sess = use_session("check again", create=True)
     rate_limit("tls-check", "TLS check")
-    return ok_response({"tls": sess.tls_check(provider), "provider": provider})
+    tls = sess.tls_check(provider)
+    return ok_response({"tls": tls, "text": tls_text(tls), "provider": provider})
 
 
 @bp.route("/api/results/clear", methods=["POST"])

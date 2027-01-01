@@ -33,6 +33,7 @@ from aiguard.engine import GUARD_KEY_WARNING, WILL_VALIDATE_LATER, Session  # no
 from aiguard.errors import AiguardError, ApprovalError, LakeraError  # noqa: E402
 from aiguard.plan import PlanOptions  # noqa: E402
 from aiguard.probe import ProbeResult  # noqa: E402
+from aiguard.steps import web_form  # noqa: E402
 
 PROVIDER_ENV = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY")
 RULES = [
@@ -230,6 +231,8 @@ def test_end_to_end_demo_flow(make_session, mgmt, pki, provider, lakera_srv, aig
     assert "connection terminated" in scene[1].evidence
     assert scene[2].evidence == "timeout"
     assert [p[1] for p in progress] == ["running", "done"] * 3
+    done = [web_form(p[3]) for p in progress if p[1] == "done"]
+    assert done[0] == "Blocked, as expected" and done[2] == "Not clear, not as expected"
 
     # one gateway log per prompt sent (same source IP, same time, dst = host). Log times
     # have one-second precision, so which log pairs with which prompt may vary; every
@@ -477,7 +480,7 @@ def test_detect_log_explains_allowed_prompt(make_session, mgmt, pki, provider):
     assert r.log_match and r.log_match["action"] == "Detect"
     reasons = session.diagnose(r)
     assert reasons == ["the gateway detected it but the profile action is Detect",
-                       "the provider answered 401 quickly; re-test with a real key"]
+                       "the prompt was sent with a placeholder key; re-test with a real key"]
     assert session.summary()["unexpected"][0]["reasons"] == reasons
 
 
@@ -1254,7 +1257,6 @@ def test_closing_line_claims_a_block_only_with_proof(make_session):
     session = make_session()
     after = engine_mod._scenes.get_scene("injection").after
 
-
     def result(verdict, expect, **kw):
         values = {f.name: None for f in dataclasses.fields(ProbeResult)
                   if f.default is dataclasses.MISSING}
@@ -1262,7 +1264,7 @@ def test_closing_line_claims_a_block_only_with_proof(make_session):
         return ProbeResult(**values)
 
     block = result("BLOCKED", "block", evidence="usercheck")
-    session._proves_enforcement = lambda r: r.evidence == "usercheck"
+    session.proves_enforcement = lambda r: r.evidence == "usercheck"
     assert session.closing_line("injection", [block, block]) == after
     unsure = dataclasses.replace(block, evidence="timeout")
     missed = result("ALLOWED", "block")
@@ -1273,6 +1275,9 @@ def test_closing_line_claims_a_block_only_with_proof(make_session):
     everyday = engine_mod._scenes.get_scene("everyday").after
     assert session.closing_line("everyday", [fine]) == everyday
     assert session.closing_line("everyday", [dataclasses.replace(fine, inspected=None)]) != everyday
+    assert [session.assess(r) for r in (block, unsure, missed, fine)] == [
+        "expected", "unproven", "unexpected", "expected"]
+    assert session.assess(dataclasses.replace(fine, inspected=False)) == "unproven"
 
 
 def test_report_redacts_a_prompt_before_it_shortens_it():
@@ -1399,6 +1404,18 @@ def test_demo_policy_state_reads_the_rollback_points(statuses, state):
     assert found["state"] == state and found["text"]
 
 
+@pytest.mark.parametrize("parts,state", [
+    ({"threat_prevention": "not installed"}, "not_installed"),
+    ({"threat_prevention": "unknown"}, "unknown"),
+    ({"access": "not installed", "threat_prevention": "installed"}, "unknown"),
+])
+def test_an_installation_with_an_unknown_end_is_not_called_not_installed(parts, state):
+    from aiguard.state import demo_policy_state
+
+    found = demo_policy_state([{"id": "a", "status": "published", "install_status": parts}])
+    assert found["state"] == state
+
+
 # --------------------------------------------------------------------------- review
 
 
@@ -1442,3 +1459,12 @@ def test_status_lists_this_servers_points_behind_those_of_another(make_session, 
     for _ in range(10):
         session.state.add_rollback({"server": "192.0.2.77", "status": "installed", "objects": []})
     assert [p["id"] for p in session.status()["rollbacks"]] == [ours]
+
+
+def test_the_progress_of_a_scene_says_blocked_only_with_proof(make_session):
+    session = make_session()
+    proven = fake_result(verdict="BLOCKED", inspected=True)
+    bare = fake_result(verdict="BLOCKED", inspected=None, evidence="connection terminated by reset")
+    assert web_form(session._progress_text(proven)) == "Blocked, as expected"
+    assert "Nothing proves a block" in web_form(session._progress_text(bare))
+    assert str(session._progress_text(bare)) == "BLOCKED (as expected)"
