@@ -1,6 +1,7 @@
 """Rules for the package guardrails/ that its code cannot show by itself."""
 
 import ast
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent.parent / "guardrails"
@@ -20,3 +21,14 @@ def test_nothing_in_the_package_imports_app():
     assert files
     offenders = [str(path) for path in files if "app" in imported_modules(path)]
     assert offenders == []
+
+
+def test_settings_and_runs_work_in_a_background_thread(app_module, save_settings, no_runs):
+    # Gateway Mode jobs read settings and record runs outside any request.
+    save_settings(DEMO_PROJECT_ID="project-from-settings")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        project = pool.submit(app_module.get_setting, "DEMO_PROJECT_ID").result()
+        entry = pool.submit(app_module.record_gateway_log, {"prompt": "hello"}).result()
+    assert project == "project-from-settings"
+    with app_module.app.app_context():
+        assert app_module.Log.query.filter_by(uuid=entry["id"]).count() == 1
