@@ -71,7 +71,9 @@ test("a change of the list: new runs, or another change", () => {
 });
 
 test("menus always offer what is chosen", () => {
-  assert.deepEqual(kindChoices(["benchmark", "gateway", "playground"], "").map(([id]) => id), ["playground", "gateway", "benchmark", "playground,gateway"]);
+  assert.deepEqual(kindChoices(["benchmark", "gateway", "playground"], "").map(([id]) => id), ["playground,gateway", "playground", "gateway", "benchmark"]);
+  assert.deepEqual(kindChoices(["benchmark", "playground"], "")[0], ["playground,gateway", "All but Benchmark"]);
+  for (const only of ["benchmark", "playground"]) assert.equal(kindChoices([only], "").length, 1);
   assert.deepEqual(kindChoices(["playground"], "playground,benchmark").at(-1), ["playground,benchmark", "Playground, Benchmark"]);
   assert.deepEqual(valueChoices(["b"], "a"), [["a", "a"], ["b", "b"]]);
 });

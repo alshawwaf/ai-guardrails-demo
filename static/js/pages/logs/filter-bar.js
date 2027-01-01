@@ -16,11 +16,11 @@ const SINCE = "since"; // the one that a link of the Dashboard adds
 const localDay = (date = new Date()) => [date.getFullYear(), date.getMonth() + 1, date.getDate()]
   .map((part) => String(part).padStart(2, "0")).join("-");
 
-/** The choices for "Source". Every one that occurs, and all without the benchmark. */
+/** The choices for "Source": every one that occurs, and first all without the benchmark, when that
+    leaves something out and something over. */
 export function kindChoices(kinds, chosen) {
   const choices = KIND_IDS.filter((id) => kinds.includes(id) || chosen === id).map((id) => [id, kindLabel(id)]);
-  const guarded = "playground,gateway";
-  if (kinds.includes("benchmark") && kinds.length > 2) choices.push([guarded, "All but Benchmark"]);
+  if (kinds.includes("benchmark") && kinds.length > 1) choices.unshift(["playground,gateway", "All but Benchmark"]);
   if (chosen && !choices.some(([value]) => value === chosen)) {
     choices.push([chosen, chosen.split(",").map(kindLabel).join(", ")]);
   }
