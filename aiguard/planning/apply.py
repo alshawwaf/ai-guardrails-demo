@@ -343,7 +343,7 @@ def apply_plan(client: Any, plan: Plan, *, approved_plan_id: str,
             objects.append(entry)
             try:
                 if rid:
-                    _mark(state, log, rid, objects=objects)
+                    state.mark_rollback(rid, objects=objects)   # not _mark: it hides a failure
                 else:
                     rid = state.add_rollback(_point(plan, objects))
                     result.rollback_id = rid

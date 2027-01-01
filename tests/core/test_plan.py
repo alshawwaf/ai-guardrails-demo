@@ -1460,3 +1460,18 @@ def test_a_failed_rollback_is_not_reported_as_complete(connect, runlog, state):
     srv.scenarios = set(srv.scenarios) | {"install_fails"}
     failed = rollback(client, applied.rollback_id, log=runlog, state=state).to_dict()
     assert failed["ok"] is False and failed["complete"] is False
+
+
+def test_an_undo_that_cannot_be_recorded_is_reported(connect, runlog, state, monkeypatch):
+    srv, client = connect()
+    real = state.mark_rollback
+
+    def mark(rid, **kw):
+        if "objects" in kw:
+            raise OSError(28, "No space left on device")
+        return real(rid, **kw)
+
+    monkeypatch.setattr(state, "mark_rollback", mark)
+    applied = apply_ok(client, demo_plan(client, runlog, moderation=True), runlog, state)
+    assert any(w.startswith("Could not record how to undo step moderation")
+               for w in applied.warnings)
