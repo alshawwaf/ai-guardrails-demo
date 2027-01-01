@@ -30,6 +30,15 @@
 </div>
 {%- endmacro %}
 
-{% macro configured_pill(is_set) -%}
-<span class="pill tone-{{ 'ok' if is_set else 'neutral' }}">{{ icon("check" if is_set else "off") }}{{ "Configured" if is_set else "Not set" }}</span>
+{#- State of a service in Settings. "Key set" says that it is entered, not that it works. -#}
+{% macro state_pill(state, text="") -%}
+{%- set label, tone, name = {
+  "set": ("Key set", "ok", "check"),
+  "partial": ("Incomplete", "warn", "alert"),
+  "address": ("Address set", "neutral", "info"),
+  "none": ("Not set", "neutral", "off"),
+}.get(state, ("", "", "")) -%}
+{%- if label -%}
+<span class="pill tone-{{ tone }}" data-state="{{ state }}">{{ icon(name) }}{{ text or label }}</span>
+{%- endif -%}
 {%- endmacro %}

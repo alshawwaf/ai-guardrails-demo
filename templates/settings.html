@@ -1,25 +1,28 @@
 {% extends "base.html" %}
-{% from "macros/ui.html" import callout, configured_pill, icon %}
+{% from "macros/ui.html" import callout, icon, state_pill %}
 {% block title %}Settings{% endblock %}
 {% block page %}settings{% endblock %}
 {% block head_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/pages/settings.css') }}" />
 {% endblock %}
 
+{#- ---------------------------------------------------------------- fields -#}
+
 {#- Secret inputs are write-only: the saved value is never rendered. The page
     only shows a masked hint (****abcd) taken from secret_setting_status(). -#}
-{% macro secret_input(field, label, empty_placeholder="", help="") -%}
+{% macro secret_input(field, label="API key", empty_placeholder="") -%}
   {%- set s = secrets[field] -%}
   <div class="field">
     <label class="field__label" for="{{ field }}">{{ label }}</label>
     <input class="input" type="password" id="{{ field }}" name="{{ field }}" value=""
-           autocomplete="new-password" spellcheck="false"{% if help %} aria-describedby="{{ field }}-help"{% endif %}
-           placeholder="{% if s.source == 'saved' %}Saved ({{ s.masked }}). Leave blank to keep.{% elif s.source == 'env' %}Set in the server environment ({{ s.masked }}). Leave blank to keep.{% else %}{{ empty_placeholder }}{% endif %}">
-    {% if help %}<p class="help" id="{{ field }}-help">{{ help }}</p>{% endif %}
-    {% if s.source == 'saved' %}
+           autocomplete="new-password" spellcheck="false"{% if s.source == 'env' %} aria-describedby="{{ field }}-state"{% endif %}
+           placeholder="{% if s.source == 'saved' %}Saved ({{ s.masked }}). Leave blank to keep.{% elif s.source == 'env' %}Leave blank to keep.{% else %}{{ empty_placeholder }}{% endif %}">
+    {% if s.source == 'env' %}
+    <p class="small muted" id="{{ field }}-state">The server environment sets the key <code>{{ s.masked }}</code>. A key you save here is used instead.</p>
+    {% elif s.source == 'saved' %}
     <label class="check" for="clear_{{ field }}">
-      <input type="checkbox" id="clear_{{ field }}" name="clear_{{ field }}" value="1">
-      Delete the saved key. A key from the server environment applies again.
+      <input type="checkbox" id="clear_{{ field }}" name="clear_{{ field }}" value="1" data-clears="{{ field }}">
+      Delete the saved key with the next save
     </label>
     {% endif %}
   </div>
@@ -34,86 +37,152 @@
   </div>
 {%- endmacro %}
 
-{#- (pane, name, what it is, is it configured) -#}
-{% set panes = [
-  ("guardrails", "AI Guardrails", "Check Point. Scans prompts and replies.", secrets.api_key.configured),
-  ("openai", "OpenAI", "GPT models in the OpenAI cloud.", secrets.openai_api_key.configured),
-  ("azure-openai", "Azure OpenAI", "A GPT deployment in your Azure subscription.", secrets.azure_openai_api_key.configured),
-  ("gemini", "Google Gemini", "Gemini models in the Google cloud.", secrets.gemini_api_key.configured),
-  ("anthropic", "Anthropic Claude", "Claude models in the Anthropic cloud.", secrets.anthropic_api_key.configured),
-  ("ollama", "Ollama", "Open models on your own server.", values.ollama_api_url),
-  ("azure-cs", "Azure Content Safety", "Used for comparison on the Benchmark page.", secrets.azure_cs_key.configured),
-] %}
+{#- ---------------------------------------------------------------- state of each service
+
+    "set"      everything the service needs is entered. Nobody has tried it yet.
+    "partial"  there is a key, but an address or a name is missing
+    "address"  Ollama: an address, no key
+    "none"     nothing entered
+    ""         not known: after a refused save the fields hold values that were not saved -#}
+
+{% macro key_state(is_set) -%}{{ "set" if is_set else "none" }}{%- endmacro %}
+{% macro azure_state(has_key, is_complete) -%}
+{%- if not has_key -%}none{%- elif errors -%}{%- elif is_complete -%}set{%- else -%}partial{%- endif -%}
+{%- endmacro %}
+
+{%- set azure_openai_complete = values.azure_openai_endpoint.startswith("https://") and values.azure_openai_deployment -%}
+{%- set groups = [
+  ("Protection", [
+    {"id": "guardrails", "name": "AI Guardrails", "about": "Check Point. Scans prompts and replies.",
+     "state": key_state(secrets.api_key.configured)},
+  ]),
+  ("Models", [
+    {"id": "openai", "name": "OpenAI", "about": "GPT models in the OpenAI cloud.",
+     "state": key_state(secrets.openai_api_key.configured)},
+    {"id": "azure-openai", "name": "Azure OpenAI", "about": "A GPT deployment in your Azure subscription.",
+     "state": azure_state(secrets.azure_openai_api_key.configured, azure_openai_complete)},
+    {"id": "gemini", "name": "Google Gemini", "about": "Gemini models in the Google cloud.",
+     "state": key_state(secrets.gemini_api_key.configured)},
+    {"id": "anthropic", "name": "Anthropic Claude", "about": "Claude models in the Anthropic cloud.",
+     "state": key_state(secrets.anthropic_api_key.configured)},
+    {"id": "ollama", "name": "Ollama", "about": "Open models on your own server. No key needed.",
+     "state": "" if errors else ("address" if values.ollama_api_url else "none")},
+  ]),
+  ("Comparison", [
+    {"id": "azure-cs", "name": "Azure Content Safety", "about": "Optional. Compared with AI Guardrails on the Benchmark page.",
+     "state": azure_state(secrets.azure_cs_key.configured, values.azure_cs_endpoint.startswith("https://"))},
+  ]),
+] -%}
+
+{#- ---------------------------------------------------------------- page -#}
 
 {% block content %}
 <div class="page-head">
   <div>
     <h1>Settings</h1>
-    <p class="page-head__lead">Choose a service and enter its key. Keys are encrypted on this server and are never shown again.</p>
+    <p class="page-head__lead">Keys are stored encrypted on this server. They are never shown again.</p>
   </div>
 </div>
 
-<div class="stack">
+<div class="stack stack--loose">
   {% if success %}{% call callout("ok", "Settings saved successfully") %}{% endcall %}{% endif %}
   {% if errors %}
-  {% call callout("bad", "Nothing was saved.") %}<ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endcall %}
+  {% call callout("bad", "Nothing was saved.") %}
+    <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+    <p>Correct this and save again. If you entered a new key, enter it again too.</p>
+  {% endcall %}
   {% endif %}
   {% if warnings %}
   {% call callout("warn", "Check these settings.") %}<ul>{% for warning in warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endcall %}
   {% endif %}
 
-  <form class="split settings-form" method="POST" action="{{ url_for('settings') }}" autocomplete="off">
+  {#- What a first demo needs. Only says what is entered, not that it works. -#}
+  {% set models = groups[1][1] %}
+  {% set ollama = models[-1].state %}
+  {% set ready_models = models|selectattr("state", "equalto", "set")|map(attribute="name")|list %}
+  <section class="card card--tight needs" id="readiness" aria-label="What a demo needs">
+    <div class="needs__item" data-need="guard">
+      <p class="needs__title">1. A key for AI Guardrails {{ state_pill(groups[0][1][0].state) }}</p>
+      <p class="needs__text">{{ "The first scan shows whether it works." if secrets.api_key.configured else "Without it, nothing is scanned." }}</p>
+    </div>
+    <div class="needs__item" data-need="model">
+      <p class="needs__title">2. A model that answers {{ state_pill("set") if ready_models else state_pill(ollama, "Ollama only" if ollama == "address") }}</p>
+      <p class="needs__text">
+        {%- if ready_models %}{{ ready_models|join(", ") }}.
+        {%- else %}Enter a key for one model service, or use Ollama. Ollama must be running and have a model.
+        {%- endif -%}
+      </p>
+    </div>
+  </section>
+
+  <form class="split settings-form" method="POST" action="{{ url_for('settings') }}" autocomplete="off"{% if errors %} data-refused{% endif %}>
     <div class="tabs tabs--vertical settings-tabs" role="tablist" aria-label="Services" aria-orientation="vertical">
-      {% for id, name, about, is_set in panes %}
-      <button class="tab sp-item" type="button" role="tab" id="tab-{{ id }}" aria-controls="pane-{{ id }}"
-              aria-selected="{{ 'true' if loop.first else 'false' }}" data-pane="{{ id }}">
-        <span class="settings-tabs__name">{{ name }}</span>
-        {% if is_set %}<span class="settings-tabs__set">{{ icon("check") }}<span class="sr-only">configured</span></span>{% endif %}
+      {% for group, services in groups %}
+      <span class="settings-tabs__group" role="presentation">{{ group }}</span>
+      {% for service in services %}
+      <button class="tab sp-item" type="button" role="tab" id="tab-{{ service.id }}" aria-controls="pane-{{ service.id }}"
+              aria-selected="{{ 'true' if service.id == 'guardrails' else 'false' }}" data-pane="{{ service.id }}">
+        <span class="settings-tabs__name">{{ service.name }}</span>
+        <span class="settings-tabs__state" data-state="{{ service.state }}">
+          {%- if service.state == "set" %}{{ icon("check") }}<span class="sr-only">Key set</span>
+          {%- elif service.state == "partial" %}{{ icon("alert") }}<span class="sr-only">Incomplete</span>
+          {%- endif -%}
+        </span>
       </button>
+      {% endfor %}
       {% endfor %}
     </div>
 
     {#- Every pane stays in the form, so one Save sends all fields. -#}
     <div class="card">
-      {% for id, name, about, is_set in panes %}
-      <section class="stack stack--loose sp-pane" role="tabpanel" id="pane-{{ id }}" data-pane="{{ id }}"{% if not loop.first %} hidden{% endif %}>
+      {% for group, services in groups %}{% for service in services %}
+      {% set id = service.id %}
+      <section class="stack stack--loose sp-pane" role="tabpanel" id="pane-{{ id }}" data-pane="{{ id }}"{% if id != "guardrails" %} hidden{% endif %}>
         <div class="card__head">
           <div>
-            <h2>{{ name }}</h2>
-            <p class="card__lead">{{ about }}</p>
+            <h2>{{ service.name }}</h2>
+            <p class="card__lead">{{ service.about }}</p>
           </div>
-          {{ configured_pill(is_set) }}
+          {{ state_pill(service.state) }}
         </div>
         {% if id == "guardrails" %}
-          {{ secret_input("api_key", "API key") }}
+          {{ secret_input("api_key") }}
           {{ text_input("project_id", "Project ID", help="Optional. Without it, the default policy of your account applies.") }}
         {% elif id == "openai" %}
-          {{ secret_input("openai_api_key", "API key", "sk-...") }}
+          {{ secret_input("openai_api_key", empty_placeholder="sk-...") }}
         {% elif id == "azure-openai" %}
-          {{ secret_input("azure_openai_api_key", "API key") }}
+          {{ secret_input("azure_openai_api_key") }}
           {{ text_input("azure_openai_endpoint", "Endpoint URL", "https://...", "Must start with https://, because the key is sent to this address.") }}
           {{ text_input("azure_openai_deployment", "Deployment name") }}
         {% elif id == "gemini" %}
-          {{ secret_input("gemini_api_key", "API key") }}
+          {{ secret_input("gemini_api_key") }}
         {% elif id == "anthropic" %}
-          {{ secret_input("anthropic_api_key", "API key", "sk-ant-...") }}
+          {{ secret_input("anthropic_api_key", empty_placeholder="sk-ant-...") }}
         {% elif id == "ollama" %}
-          {{ text_input("ollama_api_url", "Server URL", "http://ollama-cpu:11434") }}
+          {{ text_input("ollama_api_url", "Server URL", "http://localhost:11434", "The address as this app reaches it. The model must already be on that server.") }}
           <div class="field">
             <label class="field__label" for="ollama_timeout">Timeout in seconds</label>
-            <input class="input settings-number" type="number" id="ollama_timeout" name="ollama_timeout" value="{{ values.ollama_timeout }}" min="1" max="3600">
+            <input class="input settings-number" type="number" id="ollama_timeout" name="ollama_timeout" value="{{ values.ollama_timeout }}" min="1" max="3600" aria-describedby="ollama_timeout-help">
+            <p class="help" id="ollama_timeout-help">How long to wait for an answer. Large models on a small server need more.</p>
           </div>
         {% elif id == "azure-cs" %}
+          {{ secret_input("azure_cs_key") }}
           {{ text_input("azure_cs_endpoint", "Endpoint URL", "https://...", "Must start with https://, because the key is sent to this address.") }}
-          {{ secret_input("azure_cs_key", "API key") }}
         {% endif %}
+        {#- For the Test button of this service and its answer. Takes no space while it is empty. -#}
+        <div class="settings-check" data-check="{{ id }}"></div>
       </section>
-      {% endfor %}
+      {% endfor %}{% endfor %}
       <div class="settings-save">
         <button class="btn btn--primary" type="submit">Save changes</button>
-        <p class="help">Saves the changes of all services.</p>
+        <p class="muted small" id="settings-changes" role="status">One save for all services.</p>
       </div>
     </div>
   </form>
+
+  <p class="help">
+    Choose the default model on the <a href="{{ url_for('playground') }}">Playground</a>.
+    Download the LLM Guard models on the <a href="{{ url_for('benchmarking') }}">Benchmark</a> page.
+  </p>
 </div>
 {% endblock %}

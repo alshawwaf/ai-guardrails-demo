@@ -1,20 +1,40 @@
 @layer pages {
+  /* What a demo needs: two facts side by side */
+  .needs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: var(--sp-4) var(--sp-5); }
+  .needs__title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); font-weight: 600; }
+  .needs__text { margin-top: var(--sp-1); color: var(--text-muted); font-size: var(--fs-sm); }
+
+  /* The list of services */
+  .settings-tabs__group { padding: var(--sp-3) calc(var(--sp-3) + 3px) 0; color: var(--text-muted); font-size: var(--fs-xs); font-weight: 600; }
+  .settings-tabs__group:first-child { padding-top: 0; }
+  .settings-tabs .tab { min-height: var(--control-h); }
   .settings-tabs__name { flex: 1; }
-  .settings-tabs__set { color: var(--ok); }
+  .settings-tabs__state:empty { display: none; }
+  .settings-tabs__state[data-state="set"] { color: var(--ok); }
+  .settings-tabs__state[data-state="partial"] { color: var(--warn); }
+  .tab.is-edited .settings-tabs__name::after { content: " (edited)"; color: var(--text-muted); font-weight: 400; }
+
+  /* One service */
+  .sp-pane .card__head { align-items: start; margin: 0; }
+  .sp-pane .field { max-width: 40rem; }
   .settings-number { max-width: 10rem; }
+  .settings-check { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+  .settings-check:empty { display: none; }
   .settings-save {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--sp-4);
+    gap: var(--sp-3) var(--sp-4);
     margin-top: var(--sp-5);
     padding-top: var(--sp-5);
     border-top: 1px solid var(--border);
   }
-  .sp-pane .card__head { margin: 0; }
-  .sp-pane .field { max-width: 40rem; }
 
   /* The list becomes a scrolling row above the form */
   @media (max-width: 899px) {
-    .settings-tabs { flex-direction: row; overflow-x: auto; }
+    .settings-tabs { flex-direction: row; border-bottom: 1px solid var(--border); overflow-x: auto; }
+    .settings-tabs .tab { border-left: 0; border-bottom: 2px solid transparent; border-radius: 0; }
+    .settings-tabs .tab[aria-selected="true"] { border-bottom-color: var(--accent-text); background: none; }
+    .settings-tabs__group { display: none; }
   }
 }

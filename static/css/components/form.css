@@ -16,6 +16,7 @@
     background: var(--surface-2);
     color: var(--text);
     font-size: var(--fs-md);
+    text-overflow: ellipsis;
     transition: border-color var(--fast);
   }
   .input:hover,
