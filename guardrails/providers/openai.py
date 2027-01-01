@@ -53,6 +53,7 @@ def _names(answer):
 
 
 def complete(messages, model=None, tools=None):
+    """Ask through the chat completions API."""
     key = _key()
     body = {"model": model or default_model(), "messages": messages}
     if tools:

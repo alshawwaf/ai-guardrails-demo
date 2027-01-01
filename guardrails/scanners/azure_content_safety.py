@@ -25,6 +25,7 @@ TIMEOUT_SECONDS = 2 * (REQUEST_TIMEOUT_SECONDS + 10) + 5
 
 
 def read_config():
+    """What a scan needs from the settings."""
     return {
         "endpoint": keyed_endpoint("AZURE_CONTENT_SAFETY_ENDPOINT"),
         "key": setting_value("AZURE_CONTENT_SAFETY_KEY").strip(),
@@ -32,6 +33,7 @@ def read_config():
 
 
 def setup_problem(config):
+    """Why a scan cannot run, or None."""
     if config["key"] and https_endpoint(config["endpoint"] or ""):
         return None
     return "Azure Content Safety not configured"

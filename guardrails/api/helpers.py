@@ -28,6 +28,7 @@ class ApiError(Exception):
 
 
 def answer_api_error(error):
+    """The JSON answer for a request that a route refused with ApiError."""
     return jsonify({"error": error.message, **error.extra}), error.status
 
 

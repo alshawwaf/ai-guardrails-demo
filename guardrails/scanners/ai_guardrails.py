@@ -27,11 +27,13 @@ _KIND_OF_GROUP = {"prompt_attack": "prompt_attack", "moderated_content": "harmfu
 
 
 def read_config():
+    """What a scan needs from the settings."""
     key, project = guard_credentials()
     return {"api_key": key, "project_id": project, "url": guard_api_url()}
 
 
 def setup_problem(config):
+    """Why a scan cannot run, or None."""
     return None if config["api_key"] else "AI Guardrails API key not configured"
 
 

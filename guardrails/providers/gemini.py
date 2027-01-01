@@ -61,6 +61,7 @@ def _names(answer):
 
 
 def complete(messages, model=None, tools=None):
+    """Ask through generateContent of the Gemini API."""
     key = _key()
     model = (model or default_model()).replace("models/", "", 1)
     body = {"contents": _contents(messages)}

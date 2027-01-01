@@ -31,6 +31,7 @@ def is_api_path(path):
 
 @login_manager.unauthorized_handler
 def unauthorized():
+    """401 as JSON for the API, the sign-in page for everything else."""
     if is_api_path(request.path):
         return jsonify({"error": "Sign in required"}), 401
     return redirect(url_for("auth.login"))

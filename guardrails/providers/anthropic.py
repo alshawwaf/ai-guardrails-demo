@@ -54,6 +54,7 @@ def _names(answer):
 
 
 def complete(messages, model=None, tools=None):
+    """Ask through the Messages API."""
     key = _key()
     body = {
         "model": model or default_model(),

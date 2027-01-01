@@ -91,6 +91,7 @@ def _base_url():
 
 
 def default_model():
+    """OLLAMA_MODEL, else the model named in DEFAULT_MODEL. It has to be installed in Ollama."""
     return os.getenv("OLLAMA_MODEL") or DEFAULT_MODEL
 
 
@@ -104,6 +105,7 @@ def _names(answer):
 
 
 def complete(messages, model=None, tools=None):
+    """Ask through /api/chat, when a turn is free."""
     names = tool_names(messages)
     body = {
         "model": model or default_model(),

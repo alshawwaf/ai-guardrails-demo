@@ -231,6 +231,7 @@ def configure(instance_dir: PathLike | None = None) -> None:
 
 
 def instance_dir() -> Path:
+    """The folder of the key files: from configure(), INSTANCE_DIR, or next to this file."""
     if _instance_dir is not None:
         return _instance_dir
     env_dir = os.getenv("INSTANCE_DIR")
@@ -255,6 +256,7 @@ def decode_key(text: str) -> bytes:
 
 
 def generate_key_text() -> str:
+    """A new random key in the form SETTINGS_ENCRYPTION_KEY accepts."""
     return base64.b64encode(_secrets.token_bytes(KEY_BYTES)).decode("ascii")
 
 

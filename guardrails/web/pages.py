@@ -26,24 +26,28 @@ def _render_playground():
 @bp.route("/")
 @login_required
 def index():
+    """The start page is the playground."""
     return _render_playground()
 
 
 @bp.route("/playground")
 @login_required
 def playground():
+    """The playground under its own address."""
     return _render_playground()
 
 
 @bp.route("/dashboard")
 @login_required
 def dashboard():
+    """The dashboard. Its script loads the numbers."""
     return render_template("dashboard.html")
 
 
 @bp.route("/logs")
 @login_required
 def logs():
+    """The logs. Its script loads the runs."""
     return render_template("logs.html")
 
 

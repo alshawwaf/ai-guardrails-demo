@@ -25,10 +25,12 @@ NOT_INSTALLED = "LLM Guard is not installed on this server"
 
 
 def read_config():
+    """The scanners that are switched on."""
     return {"active": service.active_scanners()}
 
 
 def setup_problem(config):
+    """Why a scan cannot run, or None."""
     if not service.is_installed():
         return NOT_INSTALLED
     if not config["active"]:
