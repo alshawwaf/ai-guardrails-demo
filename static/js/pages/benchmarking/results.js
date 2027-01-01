@@ -90,7 +90,7 @@ export function foundNames(row) {
 }
 
 /** Rows of an item for the vendors that were used, in their order. */
-export const rowsOf = (job, item) => job.vendors.filter((v) => v.state === "used").map((v) => item.results[v.id]).filter(Boolean);
+const rowsOf = (job, item) => job.vendors.filter((v) => v.state === "used").map((v) => item.results[v.id]).filter(Boolean);
 
 const ALONE = { detected: "detected a threat", passed: "found nothing", not_covered: "has no check for it here" };
 

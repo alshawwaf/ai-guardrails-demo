@@ -34,7 +34,7 @@ export function installParts(status) {
 // ------------------------------------------------------------------ preflight
 
 export const findCheck = (report, id) => ((report && report.checks) || []).find((check) => check.id === id) || null;
-export const isBlocking = (check) => check.status === "fail" && Boolean(check.blocking);
+const isBlocking = (check) => check.status === "fail" && Boolean(check.blocking);
 const isWarning = (check) => check.id !== "workforce_ai" && (check.status === "warn" || (check.status === "fail" && !check.blocking));
 
 export const blockingChecks = (report) => ((report && report.checks) || []).filter(isBlocking);

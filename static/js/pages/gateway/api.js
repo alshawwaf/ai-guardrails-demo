@@ -45,7 +45,7 @@ export function errorDetail(error) {
 }
 
 /** Turn a failure of core/api.js into a GatewayError. `method` decides what is known. */
-export function asGatewayError(error, method) {
+function asGatewayError(error, method) {
   if (!(error instanceof ApiError)) return error;
   const unanswered = error.status === 0 || (PROXY_FAILURES.includes(error.status) && !error.data);
   if (unanswered) return new GatewayError(LOST[method === "GET" ? "read" : "write"], 0);

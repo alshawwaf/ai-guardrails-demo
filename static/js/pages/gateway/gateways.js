@@ -32,7 +32,7 @@ const gatewayTable = (rows) => el("div", { class: "table-wrap" }, el("table", { 
   el("tbody", {}, rows)));
 
 /** The gateway chosen in this session, else the one set by the operator, else the first. */
-export function preselected(s, card) {
+function preselected(s, card) {
   const names = (s.gateways || []).map((gateway) => gateway.name);
   const preferred = (s.defaults && s.defaults.gateway) || card.dataset.defaultGateway;
   if (s.gateway && names.includes(s.gateway.name)) return s.gateway.name;
