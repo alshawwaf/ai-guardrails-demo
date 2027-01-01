@@ -169,7 +169,7 @@ test("a vendor state looks the same on every page, and an unknown one is not a p
 });
 
 test("a custom rule has one name, also in old rows that lost its group", () => {
-  assert.deepEqual(["pii/custom", "moderated_content/custom", "custom"].map((type) => detectorInfo(type).label), ["Custom rule", "Custom rule", "Custom rule"]);
+  assert.deepEqual(["pii/custom", "moderated_content/custom", "custom"].map((type) => [detectorInfo(type).label, detectorInfo(type).family]), Array(3).fill(["Custom rule", "other"]));
 });
 
 test("what a deletion removes, in words", () => {
