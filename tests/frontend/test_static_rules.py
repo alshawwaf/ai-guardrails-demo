@@ -91,6 +91,11 @@ def test_sizes_that_are_defined_are_used():
     assert {name for name in spaces if "var(%s)" % name not in sheets} == set()
 
 
+def test_stripes_are_drawn_on_paper():
+    """Chromium leaves a repeating gradient out of a printed page, so a failed result looked empty there."""
+    assert [ids(p) for p in own_files(STATIC / "css", "*.css") if "repeating-linear-gradient" in without_comments(text(p))] == []
+
+
 # ---- CSS ------------------------------------------------------------------------
 
 

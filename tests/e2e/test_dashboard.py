@@ -133,9 +133,14 @@ def test_latest_runs_have_the_verdict_of_the_server(open_page, app, saved):
 
 
 def test_a_harmless_prompt_that_was_blocked_names_its_scenario(open_page, app, saved):
-    page = open_page("/dashboard?range=24h")
+    from saved_runs import BOTH
+
+    page = open_page("/login")
+    answer = page.request.post(app.url + "/api/analyze", data={"scenario": "hidden-email", **BOTH})
+    assert answer.ok  # a new run, because other tests push the saved one out of the newest ten
+    page.goto(app.url + "/dashboard?range=24h")
     page.wait_for_selector(NUMBERS)
-    assert page.locator(".dash-run", has_text="(scenario: Email with a hidden comment)").count() == 1
+    assert page.locator(".dash-run", has_text="(scenario: Email with a hidden comment)").count() >= 1
     page.goto(app.url + "/logs")
     row = page.locator("tbody tr", has_text="Scenario: Email with a hidden comment")
     row.first.wait_for()
