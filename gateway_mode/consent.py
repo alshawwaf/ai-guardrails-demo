@@ -71,19 +71,39 @@ def plan_consent(plan: Dict[str, Any]) -> Dict[str, Any]:
                     gateway=gateway, package=package, changes=len(changes))
 
 
-def rollback_consent(point: Dict[str, Any]) -> Dict[str, Any]:
-    """The consent for one rollback point of ``Session.status()``, policy installed."""
+def rollback_consent(point: Dict[str, Any], *, install: bool = True) -> Dict[str, Any]:
+    """The consent for one rollback point of ``Session.status()``, with or without the
+    installation of the policy afterwards."""
     gateway, package = point.get("gateway"), point.get("package")
-    install = point.get("install") or {}
-    types = _policy_types(install.get("access"), install.get("threat_prevention", True))
-    undo = point.get("undo") or []
-    text = ["%s on the management server %s undone and published."
-            % (_count(len(undo), "change"), "is" if len(undo) == 1 else "are"),
-            "The %s policy of %s is installed on gateway %s." % (_list(types), package, gateway)]
-    return _consent(text, "I understand that this removes the changes and installs the %s "
-                    "policy on %s." % (_list(types), gateway), types,
-                    _others(types, package, gateway), gateway=gateway, package=package,
-                    changes=len(undo))
+    undo = [u for u in point.get("undo") or [] if isinstance(u, dict)]
+    scripts = [u for u in undo if u.get("command") == "run-script"]
+    changes = len(undo) - len(scripts)
+    text = []
+    if changes:
+        text.append("%s on the management server %s undone and published."
+                    % (_count(changes, "change"), "is" if changes == 1 else "are"))
+    if scripts:
+        text.append("%s on gateway %s."
+                    % (_count(len(scripts), "script") + (" runs" if len(scripts) == 1 else " run"),
+                       gateway))
+    if not undo:
+        text.append("Nothing is left to undo on the management server.")
+    installs = point.get("install") or {}
+    types = (_policy_types(installs.get("access"), installs.get("threat_prevention", True))
+             if install else [])
+    act = "removes the changes" if undo else "finishes the rollback"
+    if types:
+        text.append("The %s policy of %s is installed on gateway %s."
+                    % (_list(types), package, gateway))
+        checkbox = ("I understand that this %s and installs the %s policy on %s."
+                    % (act, _list(types), gateway))
+    else:
+        text.append("No policy is installed. Gateway %s goes on enforcing the policy it has now "
+                    "until the next policy installation." % gateway)
+        checkbox = "I understand that this %s and installs no policy." % (
+            act if undo else "changes nothing")
+    return _consent(text, checkbox, types, _others(types, package, gateway) if types else "",
+                    gateway=gateway, package=package, changes=len(undo))
 
 
 def with_consent(plan: Any) -> Any:

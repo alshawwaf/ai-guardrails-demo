@@ -18,7 +18,7 @@ from ..guards import (
 )
 from ..inputs import ID_RE, choice_field, request_body, text_field
 from ..limits import rate_limit
-from ..services.demo import SceneRun, match_logs, result_views, send_prompt
+from ..services.demo import SceneRun, match_logs, result_views, send_prompt, tls_text
 from ..status import status_payload
 from . import bp
 
@@ -85,12 +85,14 @@ def api_correlate():
 @login_required
 @api
 def api_tls_check():
-    """TLS handshake towards a provider through the gateway (no prompt is sent)."""
+    """TLS handshake towards a provider through the gateway (no prompt is sent). It opens a
+    connection to that provider, so the page only asks for it when the user does."""
     data = request_body()
     provider = provider_field(data)
     _owner, _entry, sess = use_session("check again", create=True)
     rate_limit("tls-check", "TLS check")
-    return ok_response({"tls": sess.tls_check(provider), "provider": provider})
+    tls = sess.tls_check(provider)
+    return ok_response({"tls": tls, "text": tls_text(tls), "provider": provider})
 
 
 @bp.route("/api/results/clear", methods=["POST"])

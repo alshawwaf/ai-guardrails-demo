@@ -1178,7 +1178,7 @@ class Session(object):
         if not scene.after:
             return ""
         proven = bool(results) and all(
-            r.matched and (self._proves_enforcement(r) if r.verdict == "BLOCKED"
+            r.matched and (self.proves_enforcement(r) if r.verdict == "BLOCKED"
                            else r.inspected is True) for r in results)
         return scene.after if proven else _scenes.NOT_PROVEN
 
@@ -1221,11 +1221,11 @@ class Session(object):
             r = self.run_prompt(p.text, provider=provider, expect="block", prompt_id=p.id,
                                 annotate=False)
             reasons: List[str] = []
-            if not self._proves_enforcement(r) and self.client is not None \
+            if not self.proves_enforcement(r) and self.client is not None \
                     and self.client.logged_in:
                 # With the earlier results, so that each log goes to the prompt it fits best.
                 self._correlate_results(list(self.results))
-            confirmed = self._proves_enforcement(r)
+            confirmed = self.proves_enforcement(r)
             if not confirmed:
                 reasons = self.diagnose(r) or [
                     "the connection ended after the prompt was sent, but nothing shows that the "
@@ -1241,7 +1241,9 @@ class Session(object):
             return r
 
     @staticmethod
-    def _proves_enforcement(r: ProbeResult) -> bool:
+    def proves_enforcement(r: ProbeResult) -> bool:
+        """True when this result shows that the gateway stopped the prompt: a block page or
+        redirect, a dropped connection it had decrypted, or its own log for this prompt."""
         if r.verdict != "BLOCKED":
             return False
         log = r.log_match or {}

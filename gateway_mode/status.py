@@ -8,6 +8,7 @@ from . import store as _store
 from .consent import rollback_consent, with_consent
 from .guards import Key, gateway_context, user_id
 from .jobs import file_name
+from .services.demo import result_views
 
 IDLE_MINUTES = int(_store.IDLE_SECONDS // 60)
 SYSTEM_DATA = "system data"
@@ -47,6 +48,7 @@ def status_payload(owner: Optional[Key], entry: Optional[_store.Entry]) -> Dict[
     ctx = gateway_context()
     if entry is not None:
         st = dict(entry.session.status())
+        st["results"] = result_views(entry.session, list(entry.session.results))
     else:
         st = {k: (dict(v) if isinstance(v, dict) else list(v) if isinstance(v, list) else v)
               for k, v in _EMPTY_STATUS.items()}
@@ -56,7 +58,9 @@ def status_payload(owner: Optional[Key], entry: Optional[_store.Entry]) -> Dict[
     st["connection"] = web_connection(st.get("connection"))
     st["plan"] = with_consent(st.get("plan"))
     st["https_plan"] = with_consent(st.get("https_plan"))
-    st["rollbacks"] = [dict(p, consent=rollback_consent(p)) for p in st.get("rollbacks") or []]
+    st["rollbacks"] = [dict(p, consent=rollback_consent(p),
+                            consent_without_install=rollback_consent(p, install=False))
+                       for p in st.get("rollbacks") or []]
     st["job"] = job.to_dict() if job is not None else None
     st["web"] = {
         "session": entry is not None,

@@ -1262,7 +1262,7 @@ def test_closing_line_claims_a_block_only_with_proof(make_session):
         return ProbeResult(**values)
 
     block = result("BLOCKED", "block", evidence="usercheck")
-    session._proves_enforcement = lambda r: r.evidence == "usercheck"
+    session.proves_enforcement = lambda r: r.evidence == "usercheck"
     assert session.closing_line("injection", [block, block]) == after
     unsure = dataclasses.replace(block, evidence="timeout")
     missed = result("ALLOWED", "block")
