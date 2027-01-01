@@ -43,7 +43,8 @@ def get_analytics():
       200:
         description: >
           total_runs counts every playground and Gateway Mode run, total_scans those in
-          which at least one scan gave an answer, also when the model failed afterwards. success_rate is the blocked share of total_scans in percent.
+          which at least one scan gave an answer, also when the model failed afterwards.
+          success_rate is the blocked share of total_scans in percent.
           timeline_points has every interval in order, also the empty ones. latency.steps and
           models have the median and the time that 95 percent of the runs do not exceed.
           recent_runs are the newest runs of the time asked for, recent_logs the newest of all
