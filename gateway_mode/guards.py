@@ -200,6 +200,7 @@ def api(fn: Callable[..., Any]) -> Callable[..., Any]:
         try:
             if request.method == "POST":
                 g.gw_body = _json_body()
+                g.gw_operation = operation
             response = fn(*args, **kwargs)
             if request.method == "POST" and response.status_code == 200:    # 202: a job
                 gateway_context().store.resolve_error(owner_key(), operation)

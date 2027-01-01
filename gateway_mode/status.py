@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from flask import g
+
 from . import store as _store
 from .consent import rollback_consent, with_consent
 from .guards import Key, gateway_context, user_id
@@ -44,6 +46,12 @@ _EMPTY_STATUS: Dict[str, Any] = {
 }
 
 
+def _open_error(error: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The last error. A status inside the answer of an operation is only sent when that operation
+    worked, but it is built before the error is forgotten: leave out what the operation settles."""
+    return None if error and _store.settles(g.get("gw_operation"), error) else error
+
+
 def status_payload(owner: Optional[Key], entry: Optional[_store.Entry]) -> Dict[str, Any]:
     ctx = gateway_context()
     if entry is not None:
@@ -66,7 +74,7 @@ def status_payload(owner: Optional[Key], entry: Optional[_store.Entry]) -> Dict[
         "session": entry is not None,
         "mgmt_ca": bool(entry is not None and entry.mgmt_ca),
         "outbound_ca": bool(entry is not None and entry.outbound_ca),
-        "last_error": hist.get("last_error"),
+        "last_error": _open_error(hist.get("last_error")),
         "log_path": st.get("log_path") or hist.get("log_path"),
         "log_file": file_name(st.get("log_path") or hist.get("log_path")),
         "saved_key": ctx.saved_key_view(sess),

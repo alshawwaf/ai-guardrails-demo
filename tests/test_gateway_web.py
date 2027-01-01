@@ -2013,7 +2013,8 @@ def test_last_error_has_a_time_and_ends_when_the_operation_works(logged_in_clien
     assert resp.status_code != 200
     last = c.get("/gateway/api/status").get_json()["web"]["last_error"]
     assert last["operation"] == "connect" and last["at"].endswith("Z")
-    _connect(c, mgmt(), pki)
+    answer = _connect(c, mgmt(), pki)
+    assert answer["web"]["last_error"] is None    # the page draws from this one
     assert c.get("/gateway/api/status").get_json()["web"]["last_error"] is None
     # an error of something else stays
     job = c.post("/gateway/api/rollback", {"rollback_id": "abc123", "acknowledge": True}).get_json()["job"]
