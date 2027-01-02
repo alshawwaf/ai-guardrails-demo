@@ -79,11 +79,12 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
     rowKey: (item) => item.id,
     onOpen: (item) => open(item),
     canOpen: (item) => Boolean(item.run_id),
+    keepUnchanged: true, // the table is drawn again at every look at the server while a batch runs
     empty: { title: "Nothing with this outcome" },
     columns: [
       { key: "title", label: "Scenario", sortable: true, size: "wide", render: (item) => [
         item.run_id ? el("button", { class: "table__open batch__open", type: "button", onclick: () => open(item) }, item.title, icon("right")) : item.title,
-        hasLibraryReply(batch, item) && el("span", { class: "batch__note" }, "Scans a reply from the library"),
+        item.hasLibraryReply && el("span", { class: "batch__note" }, "Scans a reply from the library"),
       ] },
       { key: "expect", label: "Expected", sortable: true, render: (item) => expectation(item.expect) },
       { key: "verdict", label: "Result", sortable: true, render: (item) => {
@@ -122,7 +123,8 @@ export function createBatch(root, { scenarios, onProgress, onFinished }) {
 
   const drawRows = () => {
     const shown = batch.items.filter((item) => !filter || item.outcome === filter);
-    table.setRows(shown);
+    // A row carries all it is drawn from, so that the table can keep the rows that did not change.
+    table.setRows(shown.map((item) => ({ ...item, hasLibraryReply: hasLibraryReply(batch, item) })));
   };
 
   const draw = () => {

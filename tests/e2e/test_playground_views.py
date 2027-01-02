@@ -229,6 +229,26 @@ def test_run_all_with_pause_filter_export_and_drill_down(playground, tmp_path):
     assert page.evaluate("document.activeElement.textContent") == "Email with a hidden comment"
 
 
+def test_a_finished_row_stays_in_the_page_while_run_all_goes_on(playground):
+    """The table is drawn again at every look at the server. A finished row that was replaced each
+    time lost a click that fell between pressing and releasing the button."""
+    page = playground("run-all")
+    page.locator("#batch .batch__actions button:visible").first.click()
+    page.wait_for_selector("#batch tbody tr.is-open-able")
+    button(page, "Pause").click()
+    page.wait_for_selector(".batch__now >> text=Paused")
+    finished = page.query_selector("#batch tbody tr.is-open-able")
+    for _ in range(2):  # the page goes on asking while the run is paused
+        with page.expect_response("**/api/scenarios/runs/*"):
+            pass
+    assert finished.evaluate("row => row.isConnected")
+    finished.click(position={"x": 5, "y": 5})
+    page.wait_for_selector("#batch .trace .verdict")
+    button(page, "All results").click()
+    button(page, "Cancel").click()
+    page.wait_for_selector(".batch__headline >> text=Cancelled after")
+
+
 def test_run_all_can_be_cancelled_and_is_still_there_after_a_reload(playground):
     page = playground("run-all")
     page.locator("#batch .batch__actions button:visible").first.click()

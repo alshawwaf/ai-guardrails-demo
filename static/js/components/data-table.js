@@ -38,12 +38,17 @@ export function pageList(page, total) {
  * The column with `opens` gets the button that opens the row (onOpen). A click beside it opens the row
  * too, unless canOpen(row) is false. A table without such a column needs a button of its own for the keyboard.
  *
+ * keepUnchanged is for a table that is refreshed while people use it: a row whose data is the same stays
+ * in the page untouched, so a click that is under way is not lost. Only for rows that are drawn from
+ * their own data alone.
+ *
  * @param {{caption: string, columns: object[], rowKey: (row) => string, onOpen?: (row) => void, canOpen?: (row) => boolean,
- *   empty?: {title: string, text?: string, action?: Node}}} settings
+ *   empty?: {title: string, text?: string, action?: Node}, keepUnchanged?: boolean}} settings
  */
-export function createDataTable({ caption, columns, rowKey, onOpen, canOpen = () => true, empty = { title: "Nothing here yet" } }) {
+export function createDataTable({ caption, columns, rowKey, onOpen, canOpen = () => true, empty = { title: "Nothing here yet" }, keepUnchanged = false }) {
   let rows = [];
   let sort = null; // {column, direction}
+  let drawn = new Map(); // row key -> {data, node}, only with keepUnchanged
 
   const headers = columns.map((column) => el("th", { scope: "col", class: cellClass(column) },
     column.sortable
@@ -75,10 +80,20 @@ export function createDataTable({ caption, columns, rowKey, onOpen, canOpen = ()
     }
     return node;
   };
+  const rowNode = (row) => {
+    const data = JSON.stringify(row);
+    const old = drawn.get(rowKey(row));
+    return old?.data === data ? old : { data, node: renderRow(row), key: rowKey(row) };
+  };
   const render = () => {
     const focus = rememberFocus(body);
     const sorted = sort ? sortRows(rows, (row) => (sort.column.value ? sort.column.value(row) : row[sort.column.key]), sort.direction) : rows;
-    body.replaceChildren(...sorted.map(renderRow));
+    if (keepUnchanged) {
+      const next = sorted.map(rowNode);
+      drawn = new Map(next.map((entry) => [entry.key, entry]));
+      placeRows(body, next.map((entry) => entry.node));
+    }
+    else body.replaceChildren(...sorted.map(renderRow));
     focus?.();
     showNotice(rows.length ? null : emptyState(empty.title, empty.text, empty.action));
   };
@@ -110,6 +125,14 @@ export function createDataTable({ caption, columns, rowKey, onOpen, canOpen = ()
       showNotice(errorState("Could not load the data", message, onRetry));
     },
   };
+}
+
+// Puts the nodes in this order and removes the others, without touching a node that is already in its place.
+function placeRows(body, nodes) {
+  nodes.forEach((node, i) => {
+    if (body.children[i] !== node) body.insertBefore(node, body.children[i] ?? null);
+  });
+  while (body.children.length > nodes.length) body.lastChild.remove();
 }
 
 const cellClass = (column) => [column.align === "num" && "is-num", column.size && `is-${column.size}`].filter(Boolean).join(" ") || null;
