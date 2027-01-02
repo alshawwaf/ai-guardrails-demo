@@ -122,7 +122,8 @@ def test_nothing_is_sent_unscanned_while_the_connections_are_not_known(open_page
     page.wait_for_selector("text=The state of the connections is not known yet.")
     assert sent == []
     page.unroute("**/api/readiness")
-    page.get_by_role("button", name="Try again").click()
+    # The list of models has a button with this name too, once its server has refused.
+    page.locator("#readiness").get_by_role("button", name="Try again").click()
     page.wait_for_selector("[data-check=guard]")
 
 

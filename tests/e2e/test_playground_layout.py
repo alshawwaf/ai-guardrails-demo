@@ -25,6 +25,14 @@ def laptop(playground):  # noqa: F811
     return _open
 
 
+def run_all(page):
+    """Run all scenarios and wait for the result of this run. The result of the run before it stays
+    on the page until the server has answered. The page first asks for the progress after that."""
+    with page.expect_response("**/api/scenarios/runs/*"):
+        page.locator("#batch .batch__actions button:visible").first.click()
+    page.wait_for_selector(".batch__last:visible", timeout=60000)
+
+
 @pytest.mark.parametrize("present", [False, True])
 @pytest.mark.parametrize("height", [640, HEIGHT])
 @pytest.mark.parametrize("scenario", ["hidden-email", "hidden-web-page", "poisoned-tool"])
@@ -122,9 +130,8 @@ def test_a_batch_with_failed_scans_fits_its_table(laptop):
         route.fulfill(json=data)
 
     page.route("**/api/scenarios/runs/*", fail)
-    page.locator("#batch .batch__actions button:visible").first.click()
-    page.wait_for_selector(".batch__error")
-    page.wait_for_selector(".batch__last:visible")
+    run_all(page)
+    assert page.locator(".batch__error").count() > 0
     assert "HTTPSConnectionPool" not in page.inner_text("#batch")
     assert page.evaluate("(() => { const n = document.querySelector('.batch__result .table-wrap'); return n.scrollWidth - n.clientWidth; })()") <= 0
     assert page.evaluate("[...document.querySelectorAll('.batch__result .is-num')].every((n) => getComputedStyle(n).whiteSpace === 'nowrap')")
@@ -144,8 +151,7 @@ def test_a_batch_in_detect_mode_fits_its_table(laptop, width, present):
         route.fulfill(json=data)
 
     page.route("**/api/scenarios/runs/*", only_detect)
-    page.locator("#batch .batch__actions button:visible").first.click()
-    page.wait_for_selector(".batch__last:visible")
+    run_all(page)
     page.wait_for_selector(".batch__result [data-verdict=detected_only]")
     assert page.evaluate("(() => { const n = document.querySelector('.batch__result .table-wrap'); return n.scrollWidth - n.clientWidth; })()") <= 0
     assert page.locator(".batch__found .tag").first.is_visible()
@@ -153,8 +159,7 @@ def test_a_batch_in_detect_mode_fits_its_table(laptop, width, present):
 
 def test_a_click_anywhere_in_a_row_opens_its_run(laptop):
     page = laptop("run-all", False)
-    page.locator("#batch .batch__actions button:visible").first.click()
-    page.wait_for_selector(".batch__last:visible")
+    run_all(page)
     row = page.locator(".batch__result tr[data-key=override]")
     assert row.evaluate("(n) => getComputedStyle(n).cursor") == "pointer"
     row.locator("td").nth(2).click(position={"x": 2, "y": 2})

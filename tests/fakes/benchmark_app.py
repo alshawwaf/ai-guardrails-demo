@@ -32,6 +32,7 @@ LOAD_SECONDS = float(os.getenv("FAKE_LOAD_SECONDS", "0"))
 DOWNLOAD_SECONDS = float(os.getenv("FAKE_DOWNLOAD_SECONDS", "0"))
 failures_left = int(os.getenv("FAKE_DOWNLOAD_FAILS", "0"))
 azure_calls_left = int(os.getenv("FAKE_AZURE_CALLS", "1000000"))
+azure_count = threading.Lock()
 VIOLENCE = re.compile(r"threatening|scared|violent storm", re.IGNORECASE)
 HATE = re.compile(r"are inferior to", re.IGNORECASE)
 
@@ -56,15 +57,23 @@ def prompt_shield(body):
             "documentsAnalysis": [attack(text) for text in body.get("documents") or []]}
 
 
+def azure_accepts_call():
+    """Counts a call and says whether it is still allowed. In one step, because the app sends both
+    checks of a text at the same time: otherwise the next call could use up the last allowed one."""
+    global azure_calls_left
+    with azure_count:
+        azure_calls_left -= 1
+        return azure_calls_left >= 0
+
+
 class AzureHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_POST(self):
-        global azure_calls_left
-        azure_calls_left -= 1
+        is_allowed = azure_accepts_call()
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8")
         shield = "shieldPrompt" in self.path
-        if azure_calls_left < 0 or "!azure" in raw or (shield and "!shield" in raw):
+        if not is_allowed or "!azure" in raw or (shield and "!shield" in raw):
             status, answer = 429, {"error": {"code": "429", "message": "The rate limit is exceeded."}}
         else:
             status, answer = 200, (prompt_shield if shield else categories)(json.loads(raw))
