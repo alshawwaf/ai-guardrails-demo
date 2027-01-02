@@ -1,0 +1,165 @@
+{% extends "gateway/_layout.html" %}
+{% from "macros/ui.html" import callout %}
+{#- gw_defaults: what the operator set in the environment (AIGUARD_MGMT_*, AIGUARD_GATEWAY), without
+    secrets, the CA file by name only. -#}
+{% block gw_main %}
+{% set d = gw_defaults or {} %}
+{% set mds = d.server_type == "MDS" %}
+{% set locked = d.mgmt_lock and d.server %}
+<header class="page-head">
+  <div>
+    <p class="gw-eyebrow">Step {{ gw_step_no }} of {{ gw_step_total }}</p>
+    <h1>Connect to your management server</h1>
+    <p class="page-head__lead">AI Guard reads first. It changes nothing until you approve a plan.</p>
+  </div>
+</header>
+
+<div class="gw-columns">
+  <div class="stack stack--loose">
+    <section class="card stack" data-gw="connected" hidden aria-labelledby="gw-connected-title">
+      <div class="card__head gw-flat">
+        <h2 id="gw-connected-title" tabindex="-1">Connected</h2>
+        <div class="cluster">
+          <button type="button" class="btn btn--sm" data-gw="change-connection">Use another server or login</button>
+          <button type="button" class="btn btn--sm" id="gw-disconnect-btn">Disconnect</button>
+        </div>
+      </div>
+      <div data-gw="connection-facts"></div>
+      <form class="gw-row gw-row--end" data-gw="domain-switch" hidden novalidate>
+        <div class="field">
+          <label class="field__label" for="gw-domain-pick">Domain</label>
+          <input id="gw-domain-pick" class="input" list="gw-domain-list" maxlength="128" autocomplete="off" placeholder="Name of the domain">
+        </div>
+        <button type="submit" class="btn">Show the gateways of this domain</button>
+      </form>
+      <div data-gw="connected-notes" class="stack stack--tight"></div>
+    </section>
+
+    <section class="card" data-gw="connect-card" aria-labelledby="gw-connect-title">
+      <div class="card__head"><h2 id="gw-connect-title">Management server</h2></div>
+      <form id="gw-connect-form" class="stack" autocomplete="off" novalidate data-default-server-type="{{ 'MDS' if mds else 'SMS' }}">
+        <div class="gw-row">
+          <div class="field gw-grow">
+            <label class="field__label" for="gw-server">Address</label>
+            <input id="gw-server" class="input mono" data-field="server" placeholder="192.0.2.10 or mgmt.example.com" spellcheck="false" autocomplete="off" maxlength="253" value="{{ d.server or '' }}"{% if locked %} readonly aria-describedby="gw-locked"{% endif %}>
+          </div>
+          <div class="field gw-port">
+            <label class="field__label" for="gw-port">Port</label>
+            <input id="gw-port" class="input mono" data-field="port" value="{{ d.port or 443 }}" inputmode="numeric" maxlength="5"{% if locked %} readonly aria-describedby="gw-locked"{% endif %}>
+          </div>
+        </div>
+        {% if locked %}
+        <p class="small muted" id="gw-locked">The person who runs this app allows only this management server.</p>
+        {% endif %}
+
+        <div class="gw-row gw-row--end">
+          <div class="field">
+            <span class="field__label" id="gw-type-label">Server type</span>
+            <div class="segmented" role="radiogroup" aria-labelledby="gw-type-label">
+              <button type="button" class="btn" data-server-type="SMS" role="radio" aria-checked="{{ 'false' if mds else 'true' }}" tabindex="{{ -1 if mds else 0 }}">Security Management</button>
+              <button type="button" class="btn" data-server-type="MDS" role="radio" aria-checked="{{ 'true' if mds else 'false' }}" tabindex="{{ 0 if mds else -1 }}">Multi-Domain</button>
+            </div>
+          </div>
+          <div class="field gw-grow" data-gw="domain-group"{% if not mds %} hidden{% endif %}>
+            <label class="field__label" for="gw-domain">Domain (can be chosen later)</label>
+            <input id="gw-domain" class="input" data-field="domain" list="gw-domain-list" maxlength="128" autocomplete="off" value="{{ d.domain or '' }}">
+          </div>
+        </div>
+        <datalist id="gw-domain-list"></datalist>
+
+        <fieldset class="field">
+          <legend class="field__label">Sign in with</legend>
+          <div class="cluster">
+            <label class="check"><input type="radio" name="gw-auth" value="api-key" checked> API key</label>
+            <label class="check"><input type="radio" name="gw-auth" value="password"> Username and password</label>
+          </div>
+        </fieldset>
+        <div class="field" data-auth="api-key">
+          <label class="field__label" for="gw-api-key">API key</label>
+          <input id="gw-api-key" type="password" class="input" data-field="api_key" autocomplete="off" spellcheck="false" maxlength="512" aria-describedby="gw-secret-help">
+        </div>
+        <div class="gw-row" data-auth="password" hidden>
+          <div class="field gw-grow">
+            <label class="field__label" for="gw-user">Username</label>
+            <input id="gw-user" class="input" data-field="user" autocomplete="off" spellcheck="false" maxlength="128">
+          </div>
+          <div class="field gw-grow">
+            <label class="field__label" for="gw-password">Password</label>
+            <input id="gw-password" type="password" class="input" data-field="password" autocomplete="off" maxlength="512" aria-describedby="gw-secret-help">
+          </div>
+        </div>
+        <p class="help" id="gw-secret-help">Kept in memory for this session only. It is never saved and never written to the log. The session ends after {{ gw_idle_minutes }} minutes without activity.</p>
+
+        {% if d.problems %}
+        <div data-gw="defaults-problems">
+          {% call callout("warn", "Some defaults of this server are not used") %}<ul>{% for p in d.problems %}<li>{{ p }}</li>{% endfor %}</ul>{% endcall %}
+        </div>
+        {% endif %}
+        {% if d.ca and d.ca.problem %}
+        <div data-gw="installer-ca-problem">
+          {% call callout("warn", "The management certificate provided by the installer is not used") %}<p>{{ d.ca.problem }}.</p>{% endcall %}
+        </div>
+        {% endif %}
+
+        <details class="gw-more" data-gw="advanced">
+          <summary>Advanced: certificate and network address translation</summary>
+          <div class="stack">
+            {% if d.ca_note %}<p class="small" data-gw="installer-ca">{{ d.ca_note }}. It is used when you choose no other certificate here.</p>{% endif %}
+            {% if d.fingerprint_note %}<p class="small" data-gw="installer-fingerprint">{{ d.fingerprint_note }}</p>{% endif %}
+            <div class="field">
+              <label class="field__label" for="gw-ca-pem">Management CA certificate (PEM)</label>
+              <textarea id="gw-ca-pem" class="textarea textarea--mono" data-field="ca_pem" rows="4" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----" aria-describedby="gw-ca-help"></textarea>
+              <input id="gw-ca-file" type="file" class="gw-file" accept=".pem,.crt,.cer,text/plain" aria-label="Or choose a PEM file">
+              <p class="help" id="gw-ca-help">The certificate is always checked. Give AI Guard the CA that signed it when that is not a public one. It is stored on this server and deleted when you disconnect.</p>
+              <label class="check" data-gw="ca-clear-row" hidden><input type="checkbox" id="gw-ca-clear"> Forget the CA that was given earlier</label>
+            </div>
+            <div class="field">
+              <label class="field__label" for="gw-server-name">Name in the certificate</label>
+              <input id="gw-server-name" class="input mono" data-field="server_name" placeholder="mgmt.example.com" spellcheck="false" maxlength="253" value="{{ d.server_name or '' }}" aria-describedby="gw-name-help">
+              <p class="help" id="gw-name-help">Needed when you connect by IP address and the certificate has a host name.</p>
+            </div>
+            <div class="field">
+              <label class="field__label" for="gw-local-ip">Network address translation: address of this server as the gateway sees it</label>
+              <input id="gw-local-ip" class="input mono" data-field="local_ip" placeholder="Found automatically" spellcheck="false" maxlength="45" inputmode="decimal" aria-describedby="gw-ip-help">
+              <p class="help" id="gw-ip-help">Needed when this server is behind NAT or in a Docker bridge network. The demo rule and the search for logs use this address.</p>
+            </div>
+          </div>
+        </details>
+
+        <div data-gw="connect-error"></div>
+        <div class="cluster">
+          {#- The script turns it on: before that the browser would send the form by itself. -#}
+          <button type="submit" class="btn btn--primary" id="gw-connect-btn" disabled>Connect</button>
+          <button type="button" class="btn btn--ghost" data-gw="keep-connection" hidden>Keep the current connection</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card card--flush" data-gw="gateways-card" hidden aria-labelledby="gw-gateways-title" data-default-gateway="{{ d.gateway or '' }}">
+      <div class="card__head">
+        <div>
+          <h2 id="gw-gateways-title" data-gw="gateways-title">Gateways</h2>
+          <p class="card__lead">Choose the gateway that the prompts of this server go through.</p>
+        </div>
+      </div>
+      <div data-gw="gateways-body"></div>
+      <div class="gw-foot">
+        <div data-gw="gateway-error"></div>
+        <button type="button" class="btn btn--primary" id="gw-run-preflight" disabled>Run preflight</button>
+      </div>
+    </section>
+  </div>
+
+  <aside class="card" aria-labelledby="gw-needs-title">
+    <div class="card__head"><h2 id="gw-needs-title">What you need</h2></div>
+    <ul class="gw-needs">
+      <li>An administrator with an API key that can change and install Threat Prevention policy</li>
+      <li>The Management API open to this server<span data-gw="needs-ip"></span>: Manage &amp; Settings &gt; Blades &gt; Management API</li>
+      <li>Management and a gateway on R82.20, with HTTPS Inspection on the gateway and an AI Guardrails license</li>
+      <li>The management server connected to the Check Point Portal: Manage &amp; Settings &gt; Integrations &amp; Services</li>
+      <li>A network path from this server to the AI providers through that gateway</li>
+      <li>A Guard API key and a project ID from the Check Point Portal: AI Security &gt; AI Guardrails</li>
+    </ul>
+  </aside>
+</div>
+{% endblock %}

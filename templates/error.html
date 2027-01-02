@@ -1,0 +1,27 @@
+{#- One page for every HTTP error of a page. Needs `code`; the texts are here. -#}
+{% extends "base.html" %}
+{% from "macros/ui.html" import icon %}
+{%- set title, text = {
+  400: ("The server did not understand this request", "Go back, reload the page and try again."),
+  403: ("This is not allowed", "Open the app from its own address and try again."),
+  404: ("There is no page at this address", "Check the address, or choose a page in the menu."),
+  405: ("This address cannot be opened as a page", "Choose a page in the menu."),
+  413: ("That was too long for the server", "Go back, shorten the text and try again."),
+  429: ("Too many requests", "Wait a minute, then try again."),
+  500: ("The app made a mistake", "Nothing you can fix here. Try again. If it happens again, look in the application log."),
+}.get(code, ("This did not work", "Go back and try again.")) %}
+{% block title %}{{ title }}{% endblock %}
+
+{% block content %}
+<section class="state error-page">
+  {{ icon("alert", "icon--lg") }}
+  <h1>{{ title }}</h1>
+  <p>{{ text }}</p>
+  {% if current_user.is_authenticated %}
+  <a class="btn btn--primary" href="{{ url_for('pages.playground') }}">Go to the Playground</a>
+  {% else %}
+  <a class="btn btn--primary" href="{{ url_for('auth.login') }}">Go to the sign-in page</a>
+  {% endif %}
+  <p class="small">Error {{ code }}</p>
+</section>
+{% endblock %}

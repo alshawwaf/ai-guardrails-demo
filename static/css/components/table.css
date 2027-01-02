@@ -1,0 +1,41 @@
+/* Tables and pagination. The wrapper scrolls, so no column is ever cut off. */
+@layer components {
+  .table-wrap { position: relative; overflow-x: auto; }
+  .table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+  .table th,
+  .table td { padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+  .table th { background: var(--surface-2); color: var(--text-muted); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
+  .table tbody th { background: none; color: var(--text); font-size: inherit; white-space: normal; }
+  .table tbody tr:last-child > * { border-bottom: 0; }
+  .table .is-num { text-align: right; }
+  .table td.is-num { white-space: nowrap; }
+  .table .is-fit { width: 1%; white-space: nowrap; }
+  .table .is-wide { min-width: 16rem; overflow-wrap: anywhere; }
+
+  .table tr.is-open-able { cursor: pointer; }
+  .table tr.is-open-able:hover > * { background: var(--surface-2); }
+  .table tr[aria-selected="true"] > * { background: var(--accent-bg); }
+
+  /* A row opens with this button; the click on the row is a shortcut for the mouse */
+  .table__open { padding: 0; border: 0; background: none; color: inherit; font-weight: 500; text-align: left; overflow-wrap: anywhere; }
+  .table__open:hover { text-decoration: underline; }
+
+  .table__sort { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0; border: 0; background: none; font-weight: inherit; }
+  .table__sort:hover { color: var(--text); }
+  .table__sort .icon { width: 0.875rem; height: 0.875rem; opacity: 0.35; }
+  [aria-sort="ascending"] .table__sort,
+  [aria-sort="descending"] .table__sort { color: var(--text); }
+  [aria-sort="ascending"] .icon { opacity: 1; }
+  [aria-sort="descending"] .icon { opacity: 1; transform: rotate(180deg); }
+
+  .table-wrap[aria-busy="true"] .table { opacity: 0.6; }
+
+  .pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--border); color: var(--text-muted); font-size: var(--fs-sm); }
+  .pagination__pages { display: flex; align-items: center; gap: var(--sp-1); }
+  .pagination .btn[aria-current="page"] { background: var(--accent-bg); color: var(--accent-text); }
+
+  @media (max-width: 640px) {
+    .table th,
+    .table td { padding: var(--sp-2) var(--sp-3); }
+  }
+}

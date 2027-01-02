@@ -1,0 +1,37 @@
+{% extends "gateway/_layout.html" %}
+{% block gw_main %}
+<header class="page-head">
+  <div>
+    <p class="gw-eyebrow">Step {{ gw_step_no }} of {{ gw_step_total }}</p>
+    <h1>Approve and install</h1>
+    <p class="page-head__lead">Read what will change, then approve it. A rollback point is saved before anything is published.</p>
+  </div>
+</header>
+
+<div class="stack stack--loose">
+  <div data-gw="inst-notice" class="stack"></div>
+  <section class="card stack" data-gw="inst-progress" hidden aria-labelledby="gw-inst-progress-title">
+    <h2 id="gw-inst-progress-title" tabindex="-1" data-gw="inst-progress-title">Progress</h2>
+    <div data-gw="inst-result" class="stack" aria-live="polite"></div>
+    <div data-gw="inst-steps"></div>
+  </section>
+
+  <div class="gw-columns gw-columns--even" data-gw="inst-main" hidden>
+    <section class="card stack" aria-labelledby="gw-inst-changes-title">
+      <h2 id="gw-inst-changes-title">What will change</h2>
+      <div data-gw="inst-plan" class="stack"></div>
+    </section>
+    <section class="card card--accent stack gw-approve" aria-labelledby="gw-inst-approval-title">
+      <h2 id="gw-inst-approval-title">Your approval</h2>
+      <div data-gw="inst-approval" class="stack"></div>
+    </section>
+  </div>
+
+  <section class="card stack" data-gw="rb-card" hidden aria-labelledby="gw-inst-rb-title">
+    <h2 id="gw-inst-rb-title">Rollback points</h2>
+    <p class="muted">One is saved before each installation. Nothing is undone before you agree to it.</p>
+    <div data-gw="rb-progress" class="stack"></div>
+    <div data-gw="rb-list"></div>
+  </section>
+</div>
+{% endblock %}

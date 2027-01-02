@@ -1,0 +1,213 @@
+/* A run: path, time, verdict, texts, evidence. Built by js/components/trace/. */
+@layer components {
+  /* A button that reads as a link, in the trace and on the pages that show one */
+  .link-button { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0; border: 0; background: none; color: var(--accent-text); text-decoration: underline; text-underline-offset: 0.2em; }
+  .link-button:disabled { color: var(--text-muted); text-decoration: none; cursor: default; }
+  .link-button .icon { width: 0.875rem; height: 0.875rem; }
+
+  .trace { container: trace / inline-size; display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; }
+  .trace__rest { display: flex; flex-direction: column; gap: var(--sp-5); animation: dialog-in var(--slow); }
+  .trace__path { display: flex; flex-direction: column; gap: var(--sp-3); }
+  .trace__verdict { display: flex; flex-direction: column; gap: var(--sp-3); }
+  .trace .verdict__text { max-width: none; }
+  .trace__line { display: block; text-wrap: pretty; }
+  .outcome { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); color: var(--text-muted); font-size: var(--fs-sm); }
+
+  .only-print { display: none; }
+  @media print {
+    .only-print { display: block; }
+  }
+
+  /* From the back of a room: the path and the verdict grow more than everything else */
+  @media (min-width: 1200px) {
+    :root[data-present] .trace__path .gp { --chip: 4.25rem; }
+    :root[data-present] .trace__path .gp-chip .icon { width: 2.25rem; height: 2.25rem; }
+    :root[data-present] .trace__path .gp-name { font-size: var(--fs-md); }
+    :root[data-present] .trace__path :is(.gp-badge, .gp-time) { font-size: var(--fs-md); }
+    :root[data-present] .trace__path .gp-badge .icon { width: 1.125rem; height: 1.125rem; }
+    :root[data-present] .trace__verdict .verdict__word { font-size: 3.25rem; }
+    :root[data-present] .trace__verdict .verdict__text { font-size: var(--fs-lg); }
+    :root[data-present] .trace__verdict .verdict__icon { width: 4.5rem; height: 4.5rem; }
+    :root[data-present] .trace__verdict .verdict__icon .icon { width: 2.75rem; height: 2.75rem; }
+  }
+
+  /* ------------------------------------------------------------- time */
+  .times { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); color: var(--text-muted); font-size: var(--fs-sm); }
+  .times__total b { color: var(--text); }
+  .times__parts { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); }
+  .times__parts li { display: flex; align-items: center; gap: var(--sp-1); }
+  .times__parts li::before { content: ""; width: 0.625rem; height: 0.625rem; border-radius: 2px; background: var(--part); }
+  .time-bar { display: flex; flex: 1; gap: 2px; min-width: 10rem; height: 0.5rem; border-radius: var(--radius-pill); overflow: hidden; }
+  .time-bar__part { flex: 1 1 0; min-width: 2px; background: var(--part); }
+  .times [data-part="scans"] { --part: var(--text); }
+  .times [data-part="model"] { --part: var(--border-control); }
+  .times [data-part="other"] { --part: var(--border); }
+
+  /* ------------------------------------------------------------- texts */
+  .flow { display: grid; gap: var(--sp-4); }
+  .flow__step { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; padding-top: var(--sp-3); border-top: 2px solid var(--border-control); }
+  .flow__step:focus { outline: none; }
+  .flow__step:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 4px; }
+  .flow__step[data-step="delivered"] { border-top-color: var(--text); }
+  .flow__nothing { display: flex; gap: var(--sp-2); padding: var(--sp-3); border: 1px dashed var(--border-control); border-radius: var(--radius-1); color: var(--text-muted); font-size: var(--fs-sm); }
+  .flow__nothing .icon { margin-top: 0.125rem; }
+  .flow__withheld { align-self: flex-start; margin-left: calc(-1 * var(--sp-3)); white-space: normal; text-align: left; }
+  @container trace (min-width: 46rem) {
+    .flow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+
+  .text-box { min-width: 0; }
+  .text-box__label { margin-bottom: var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); font-weight: 600; overflow-wrap: anywhere; }
+  .text-box__text { max-height: 24rem; padding: var(--sp-3); overflow: auto; border-radius: var(--radius-1); background: var(--surface-2); font-size: var(--fs-sm); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; font-variant-ligatures: none; }
+
+  /* What a detector found. The colour is the family, the name is in the title and for screen readers. */
+  .find { --family: var(--det-other); padding: 0.0625rem 0.1875rem; border-radius: 3px; background: color-mix(in srgb, var(--family) 30%, transparent); box-shadow: inset 0 -2px 0 var(--family); color: inherit; box-decoration-break: clone; }
+  .find[data-family="attack"] { --family: var(--det-attack); }
+  .find[data-family="content"] { --family: var(--det-content); }
+  .find[data-family="pii"] { --family: var(--det-pii); }
+  .find[data-family="link"] { --family: var(--det-link); }
+  .find--replaced { font-family: var(--font-mono); font-size: 0.92em; font-weight: 600; }
+
+  /* A made-up secret in a text nobody scanned: no family, because no detector found it */
+  .planted { padding: 0.0625rem 0.25rem; border-radius: 3px; background: none; box-shadow: inset 0 0 0 2px currentColor; color: inherit; font-weight: 700; white-space: nowrap; }
+
+  .hidden-part { display: block; margin: var(--sp-1) 0; padding: var(--sp-2) var(--sp-3); border: 1px dashed var(--warn); border-radius: var(--radius-1); background: var(--warn-bg); }
+  .hidden-part__label { display: block; color: var(--warn); font-size: var(--fs-xs); font-weight: 600; }
+
+  /* ------------------------------------------------------------- document */
+  /* It looks like a page lying on the card, because that is what it is: not part of this app. */
+  .doc { min-width: 0; margin: 0; overflow: hidden; border: 1px solid var(--border-control); border-radius: var(--radius-1); background: var(--surface-1); }
+  .doc__bar { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); background: var(--surface-2); font-size: var(--fs-xs); }
+  .doc__bar .icon { width: 1rem; height: 1rem; color: var(--text-muted); }
+  .doc__kind { flex: none; font-weight: 600; }
+  .doc__name { min-width: 0; overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; }
+  .doc[data-kind="web_page"] .doc__name { flex: 1; padding: 0 var(--sp-2); border-radius: var(--radius-pill); background: var(--surface-1); font-family: var(--font-mono); }
+  .doc__text { max-height: 24rem; padding: var(--sp-3) var(--sp-4); overflow: auto; font-size: var(--fs-sm); }
+  .doc__text:focus-visible { outline-offset: -2px; }
+  .doc__body { font-variant-ligatures: none; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .doc:is([data-kind="record"], [data-kind="tool_result"]) .doc__body { font-family: var(--font-mono); font-size: var(--fs-xs); }
+  .doc__mail { margin-bottom: var(--sp-3); padding-bottom: var(--sp-2); border-bottom: 1px solid var(--border); }
+  .doc__mail > div { display: flex; gap: var(--sp-2); }
+  .doc__mail dt { width: 4rem; color: var(--text-muted); }
+  .doc__mail dd { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .doc__foot { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--border); }
+
+  /* ------------------------------------------------------------- tool definitions */
+  .tool-defs { display: flex; flex-direction: column; gap: var(--sp-2); }
+  .tool-def { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; padding: var(--sp-3); border-radius: var(--radius-1); background: var(--surface-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  .tool-def[data-found="true"] { background: var(--warn-bg); box-shadow: inset 3px 0 0 var(--warn); }
+  .tool-def__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); }
+  .tool-def__head > .icon { width: 1rem; height: 1rem; color: var(--text-muted); }
+  .tool-def__name { font-weight: 600; }
+  .tool-def__clean { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); }
+  .tool-def__clean .icon { width: 0.875rem; height: 0.875rem; color: var(--ok); }
+  .tool-def .code { margin-top: var(--sp-2); background: var(--surface-1); }
+
+  /* ------------------------------------------------------------- comparison */
+  .difference { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-3) var(--sp-5); border-radius: var(--radius-2); background: var(--surface-2); }
+  .difference__label { color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0; }
+  .difference__text { font-size: var(--fs-xl); font-weight: 700; line-height: 1.35; letter-spacing: -0.01em; text-wrap: balance; }
+  .sides { display: grid; gap: var(--sp-4); }
+  .side { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; padding: var(--sp-4) var(--sp-5) var(--sp-5); border: 1px solid var(--border-control); border-radius: var(--radius-2); }
+  .side[data-side="unprotected"] { border-style: dashed; }
+  .side__head { display: flex; align-items: center; gap: var(--sp-2); }
+  .side__head .small { margin-left: auto; }
+  .side__part { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+  .side__part[data-part="delivered"] :is(.text-box__text, .flow__nothing) { font-size: var(--fs-md); line-height: 1.5; }
+  .side .verdict { align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4); }
+  .side .verdict__icon { width: 2.5rem; height: 2.5rem; }
+  .side .verdict__icon .icon { width: 1.5rem; height: 1.5rem; }
+  .side .verdict__word { font-size: var(--fs-2xl); }
+  .side .verdict__text { font-size: var(--fs-sm); }
+  /* In pixels: larger type is no reason to put the two sides under each other */
+  @container trace (min-width: 736px) {
+    /* The five stages in half the width: always in one row, so that both paths can be compared */
+    .gp--compact { --chip: 2.5rem; container: none; }
+    .gp--compact .gp-chip .icon { width: 1.25rem; height: 1.25rem; }
+    .gp--compact .gp-chip { border-radius: var(--radius-2); }
+    .gp--compact .gp-node { padding-inline: 2px; }
+    .gp--compact .gp-name { font-size: var(--fs-xs); }
+    .gp--compact .gp-role { display: none; }
+    .gp--compact .pill { gap: 2px; padding-inline: 0.25rem; letter-spacing: -0.01em; }
+    .sides { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5) var(--sp-4); }
+    /* The same part has the same height on both sides */
+    .side { display: grid; grid-row: span 6; row-gap: var(--sp-3); grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; }
+  }
+  /* Presentation mode on a laptop, and a window of some 1200 px: five stages have to fit into some 380 px */
+  @container trace (min-width: 736px) and ((max-width: 46rem) or (max-width: 832px)) {
+    .side { padding-inline: var(--sp-3); }
+    .gp--compact :is(.gp-name, .pill) { font-size: 0.6875rem; }
+    .gp--compact .pill .icon { display: none; }
+  }
+
+  /* ------------------------------------------------------------- steps of an agent */
+  .steps { --chip: 2.5rem; display: flex; flex-direction: column; }
+  .step { position: relative; display: grid; grid-template-columns: var(--chip) minmax(0, 1fr); gap: var(--sp-3) var(--sp-4); padding-bottom: var(--sp-5); animation: dialog-in var(--slow); }
+  .step[hidden] { display: none; }
+  .step:last-child { padding-bottom: 0; }
+  /* The line to the next step. A broken line: the agent did not go on. */
+  .step:not(:last-child, .is-last)::before { content: ""; position: absolute; top: var(--chip); bottom: 0; left: calc(var(--chip) / 2 - 1px); border-left: 2px solid var(--border-control); }
+  .step:is([data-state="stopped"], [data-state="failed"], [data-state="not_reached"], [data-state="waiting"])::before { border-left-style: dashed; }
+  .step__chip { position: relative; display: grid; place-items: center; width: var(--chip); height: var(--chip); border: 2px solid var(--tone); border-radius: var(--radius-2); background: var(--surface-2); color: var(--tone); }
+  .step[data-state="stopped"] .step__chip { border-color: transparent; background: var(--tone-fill); color: var(--on-fill); box-shadow: 0 0 0 4px var(--tone-bg); }
+  .step:is([data-state="waiting"], [data-state="not_reached"]) .step__chip { border-style: dashed; border-color: var(--border-control); }
+  .step__body { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+  .step__kind { color: var(--text-muted); font-size: var(--fs-xs); font-weight: 600; }
+  .step__title { font-size: var(--fs-md); }
+  .step__say { color: var(--text-muted); font-size: var(--fs-sm); }
+  .step__body > :is(.doc, .text-box) { margin-top: var(--sp-2); }
+  .step__body code { white-space: pre-wrap; }
+  .step[data-state="not_reached"] .step__body { color: var(--text-muted); }
+  .step__scan { display: flex; grid-column: 2; flex-direction: column; align-items: flex-start; gap: var(--sp-2); font-size: var(--fs-sm); }
+  .step__verdict { display: flex; align-items: center; gap: var(--sp-3); }
+  .step__effect { text-wrap: pretty; }
+  .step[data-state="stopped"] .step__effect { font-weight: 600; }
+  @container trace (min-width: 46rem) {
+    .step { grid-template-columns: var(--chip) minmax(0, 1fr) 18rem; }
+    .step__scan { grid-column: 3; padding-left: var(--sp-4); border-left: 1px solid var(--border); }
+  }
+  .steps__next { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding-left: calc(2.5rem + var(--sp-4)); }
+  .trace--agent .trace__verdict:focus { outline: none; }
+
+  .fold + .fold { margin-top: calc(-1 * var(--sp-2)); }
+  .fold { border: 1px solid var(--border); border-radius: var(--radius-1); }
+  .fold > summary { padding: var(--sp-3) var(--sp-4); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
+  .fold > summary:hover { background: var(--surface-2); }
+  .fold__body { padding: var(--sp-2) var(--sp-4) var(--sp-4); }
+  .agent-setup { display: grid; gap: var(--sp-4); }
+
+  /* ------------------------------------------------------------- evidence */
+  .scans { display: grid; gap: var(--sp-5); align-items: start; }
+  @container trace (min-width: 54rem) {
+    .scans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .scan { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+  .scan__head { display: flex; min-height: 1.75rem; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+  .scan__clean { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); }
+  .scan__clean .icon { color: var(--ok); }
+  .table--evidence th, .table--evidence td { padding: var(--sp-2) var(--sp-3); }
+  .found { display: inline-flex; align-items: center; gap: var(--sp-1); font-weight: 600; }
+  .found .icon { width: 1rem; height: 1rem; color: var(--warn); }
+
+  .more { font-size: var(--fs-sm); }
+  .more summary { width: fit-content; color: var(--text-muted); cursor: pointer; }
+  .more summary:hover { color: var(--text); }
+  .failure__detail { display: block; margin-top: var(--sp-1); overflow-wrap: anywhere; }
+  .more .table-wrap { max-height: 20rem; margin-top: var(--sp-2); overflow: auto; }
+
+  .facts { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-5); font-size: var(--fs-xs); }
+  .facts > div { display: flex; flex-wrap: wrap; gap: 0 var(--sp-2); }
+  .facts dt { color: var(--text-muted); }
+  .facts dd { overflow-wrap: anywhere; }
+
+  /* ------------------------------------------------------------- inspect */
+  .inspect { display: grid; gap: var(--sp-5); margin-top: var(--sp-4); }
+  .inspect__panels { min-width: 0; }
+  .inspect__line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  @media (min-width: 900px) {
+    .inspect { grid-template-columns: 12rem minmax(0, 1fr); }
+  }
+  @media (max-width: 899px) {
+    .inspect > .tabs { flex-direction: row; overflow-x: auto; }
+  }
+}

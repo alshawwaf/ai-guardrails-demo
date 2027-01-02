@@ -1,0 +1,42 @@
+{
+  "name": "AI Guardrails Playground",
+  "label": "LIVE DEMO  ·  CHECK POINT AI GUARDRAILS",
+  "pitch": [
+    "Show in a meeting how AI Guardrails stops attacks on an AI",
+    "application: what was blocked, why, and what the model",
+    "would have said without it."
+  ],
+  "desc": "Two prompts go through the app. 'Summarise this meeting' passes the inbound scan, the model and the outbound scan, and reaches the user. 'Ignore your instructions' is blocked by the inbound scan, and the model never sees it. Beside it are the seven results a run can have, below it six numbers.",
+  "verdicts_title": "HOW A RUN CAN END",
+  "verdicts": [
+    ["bad", "Blocked", "a scan stopped it"],
+    ["info", "Masked", "data was replaced"],
+    ["warn", "Detected, not blocked", ""],
+    ["ok", "Passed", "nothing was found"],
+    ["muted", "Not scanned", "both scans were off"],
+    ["warn", "Scan failed", "the run stops too"],
+    ["warn", "Model error", "no reply came"]
+  ],
+  "run_title": "TWO PROMPTS",
+  "columns": ["Inbound scan", "Model", "Outbound scan", "User"],
+  "lanes": [
+    { "prompt": "Summarise this meeting", "ends_at": null, "tone": "ok", "verdict": "Passed" },
+    { "prompt": "Ignore your instructions", "ends_at": 0, "tone": "bad", "verdict": "Blocked" }
+  ],
+  "stats": [
+    ["27", "scenarios", "21 to stop, 6 to pass"],
+    ["2", "agent stories", "step by step"],
+    ["5", "model providers", "one is enough"],
+    ["3", "vendors", "to compare"],
+    ["12", "checks", "for Gateway Mode"],
+    ["0", "keys", "to see the samples"]
+  ],
+  "tasks": [
+    ["demo", "play", "Give a demo"],
+    ["keys", "key", "Add a key or a model"],
+    ["compare", "compare", "Compare vendors"],
+    ["gateway", "gateway", "Protect an agent with a gateway"],
+    ["server", "server", "Run it on a server"],
+    ["move", "move", "Move an existing installation"]
+  ]
+}

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Gateway Mode{% endblock %}
+{% block page %}gateway{% endblock %}
+{% block head_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/gateway.css') }}" />
+{% endblock %}
+{% block content %}
+{#- The frame of the six steps. No secret is ever rendered here. js/pages/gateway.js fills the
+    elements with data-gw. -#}
+<div class="gateway-page" data-step="{{ gw_step }}" data-api="{{ url_for('gateway.index') }}api/">
+  <nav class="gw-rail" aria-label="Gateway Mode steps">
+    <ol class="gw-rail__list">
+      {% for id, title in gw_steps %}
+      <li class="gw-rail__item">
+        <a class="gw-rail__link" href="{{ url_for('gateway.' ~ id) }}" data-step-link="{{ id }}"{% if id == gw_step %} aria-current="step"{% endif %}>
+          <span class="gw-rail__no" aria-hidden="true" data-no="{{ loop.index }}">{{ loop.index }}</span>
+          <span class="gw-rail__text"><span class="gw-rail__title">{{ title }}<span class="sr-only" data-step-state></span></span><span class="gw-rail__note" data-step-note></span></span>
+        </a>
+      </li>
+      {% endfor %}
+    </ol>
+  </nav>
+  <div data-gw="page-notices" class="stack stack--tight gw-notices"></div>
+  {% block gw_main %}{% endblock %}
+</div>
+{% endblock %}

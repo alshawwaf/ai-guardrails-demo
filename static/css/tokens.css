@@ -1,0 +1,159 @@
+/* Design tokens: the only file with colour values. Everything else uses the names.
+
+   Breakpoints: 640, 900 and 1200 px. Two pages need another one, where their own columns stop
+   fitting: 1000 px for the library beside the Playground, 1100 px for the Dashboard and Logs.
+   Custom properties do not work in media queries, so the numbers are written out. */
+
+@font-face {
+  font-family: "Inter";
+  src: url("../vendor/fonts/inter-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+2002, U+2009, U+200B,
+    U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+202F, U+2032-2033, U+2039-203A, U+2044,
+    U+20AC, U+2122, U+2191, U+2193, U+2212, U+FEFF;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("../vendor/fonts/inter-latin-ext-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+100-130, U+132-151, U+154-2BA, U+2BD-2C5, U+2C7-2CC, U+2CE-2D7, U+2DD-2FF,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../vendor/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+  unicode-range: U+0-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+FEFF;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../vendor/fonts/jetbrains-mono-latin-ext-wght-normal.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+  unicode-range: U+100-130, U+132-151, U+154-2C5, U+2C7-2D9, U+1E00-1EFF, U+20A0-20AB, U+20AD-20C0;
+}
+
+@layer tokens {
+  :root {
+    color-scheme: dark;
+
+    /* Surfaces and text */
+    --bg: #0E0B10;
+    --surface-1: #1B161C;
+    --surface-2: #262028;
+    --border: #2E2630;
+    --border-control: #766C7B;
+    --text: #F7F4F8;
+    --text-muted: #BDB5C2;
+
+    /* Brand: identity and the one primary action. Never a verdict. */
+    --accent-text: #FF7AA6;
+    --brand: #EE0C5D;
+    --accent-fill: #D60B54;
+    --accent-fill-hover: #B70D4E;
+    --on-fill: #FFFFFF;
+
+    /* Status: text and icons, then fills that carry white text */
+    --ok: #3DDC84;
+    --bad: #FF7A66;
+    --warn: #FFB84D;
+    --info: #7CB8FF;
+    --ok-fill: #0B7A3E;
+    --bad-fill: #C62828;
+    --warn-fill: #8A4F00;
+    --info-fill: #0B5CAD;
+
+    /* Detector families in tags and charts. Always shown next to their name. */
+    --det-attack: #7F5AE0;
+    --det-content: #C98A14;
+    --det-pii: #45A0EA;
+    --det-link: #118A6E;
+    --det-other: #8E8494;
+
+    --backdrop: rgb(5 3 6 / 0.72);
+    --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-2: 0 12px 32px rgb(0 0 0 / 0.55);
+
+    /* The same in both themes from here on */
+    --accent-bg: color-mix(in srgb, var(--accent-text) 12%, transparent);
+    --ok-bg: color-mix(in srgb, var(--ok) 14%, transparent);
+    --bad-bg: color-mix(in srgb, var(--bad) 14%, transparent);
+    --warn-bg: color-mix(in srgb, var(--warn) 14%, transparent);
+    --info-bg: color-mix(in srgb, var(--info) 14%, transparent);
+
+    --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, Consolas, Menlo, monospace;
+
+    --fs-xs: 0.8125rem;
+    --fs-sm: 0.875rem;
+    --fs-md: 1rem;
+    --fs-lg: 1.125rem;
+    --fs-xl: 1.375rem;
+    --fs-2xl: 1.75rem;
+    --fs-3xl: 2.25rem;
+
+    --sp-1: 0.25rem;
+    --sp-2: 0.5rem;
+    --sp-3: 0.75rem;
+    --sp-4: 1rem;
+    --sp-5: 1.5rem;
+    --sp-6: 2rem;
+    --sp-7: 3rem;
+
+    --radius-1: 6px;
+    --radius-2: 10px;
+    --radius-3: 16px;
+    --radius-pill: 999px;
+
+    --ease: cubic-bezier(0.2, 0, 0, 1);
+    --fast: 120ms var(--ease);
+    --slow: 200ms var(--ease);
+
+    --z-header: 100;
+    --z-menu: 200;
+    --z-toast: 400;
+
+    --control-h: 2.5rem;
+    --header-h: 3.5rem;
+    --page-max: 90rem;
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+
+    --bg: #F7F4F6;
+    --surface-1: #FFFFFF;
+    --surface-2: #F0EBEF;
+    --border: #E6DFE5;
+    --border-control: #8A7A84;
+    --text: #24121F;
+    --text-muted: #5E4E58;
+
+    --accent-text: #AC0C49;
+
+    --ok: #096533; /* darker than --ok-fill: text on --ok-bg needs 4.5:1, also on --surface-2 */
+    --bad: #A8211A;
+    --warn: #8A4F00;
+    --info: #0B5CAD;
+
+    --det-attack: #5B3FD1;
+    --det-content: #C98500;
+    --det-pii: #2E8FE0;
+    --det-link: #0E8F6E;
+    --det-other: #85767F;
+
+    --backdrop: rgb(36 18 31 / 0.5);
+    --shadow-1: 0 1px 2px rgb(36 18 31 / 0.08);
+    --shadow-2: 0 12px 32px rgb(36 18 31 / 0.18);
+  }
+
+  /* Presentation mode. Sizes are in rem, so one rule enlarges everything. */
+  :root[data-present] {
+    font-size: 20px;
+  }
+}

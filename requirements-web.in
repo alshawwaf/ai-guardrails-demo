@@ -1,0 +1,15 @@
+# What the app itself imports, without the machine learning packages for LLM Guard.
+# requirements.in and requirements-dev.in both start from this list.
+# After a change: make lock
+Flask
+Flask-Login
+Flask-SQLAlchemy
+Flask-Limiter
+Flask-CORS
+flasgger
+requests
+python-dotenv
+# Encrypts the saved API keys (secure_settings.py).
+cryptography>=50
+gunicorn
+redis

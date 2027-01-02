@@ -1,0 +1,37 @@
+{% extends "gateway/_layout.html" %}
+{% block gw_main %}
+<header class="page-head">
+  <div>
+    <p class="gw-eyebrow">Step {{ gw_step_no }} of {{ gw_step_total }}</p>
+    <h1>Preflight</h1>
+    <p class="page-head__lead">Checks the management server, the gateway and the path to the AI providers. Nothing is changed.</p>
+  </div>
+  <div class="cluster" data-gw="pf-actions" hidden>
+    <span class="small muted" data-gw="pf-time"></span>
+    <button type="button" class="btn" id="gw-pf-run">Run the checks</button>
+  </div>
+</header>
+
+<div class="stack stack--loose">
+  <div data-gw="pf-verdict" class="stack"></div>
+  <section class="card" data-gw="pf-progress" hidden aria-label="Running checks"></section>
+  <div data-gw="pf-error"></div>
+
+  <section class="card card--accent stack" data-gw="pf-fix" hidden aria-labelledby="gw-pf-fix-title">
+    <h2 id="gw-pf-fix-title" tabindex="-1">Turn on HTTPS Inspection</h2>
+    <p class="muted">The gateway can only read prompts when it decrypts the traffic of this server. AI Guard can turn that on. It asks for your approval first.</p>
+    <label class="check"><input type="checkbox" id="gw-pf-fix-rule"> Also add an Inspect rule for this server at the top of the HTTPS Inspection policy</label>
+    <div data-gw="pf-fix-body" class="stack"></div>
+  </section>
+
+  <div data-gw="pf-install" aria-live="polite"></div>
+  <div data-gw="pf-blocking" class="stack"></div>
+  <div data-gw="pf-warnings" class="stack"></div>
+  <div data-gw="pf-passed"></div>
+
+  <div class="gw-next" data-gw="pf-next" hidden>
+    <p class="muted" data-gw="pf-next-text"></p>
+    <a class="btn btn--primary" id="gw-pf-continue" href="{{ url_for('gateway.configure') }}">Continue to Configure</a>
+  </div>
+</div>
+{% endblock %}

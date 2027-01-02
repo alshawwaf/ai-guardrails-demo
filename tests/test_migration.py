@@ -1,71 +1,53 @@
-import unittest
-import os
-import sys
-import json
-from datetime import datetime
+"""The one-time import of runs that very old versions kept in application.log."""
 
-import logging
+import pytest
 
-# Set test DB URL
-db_path = os.path.join(os.getcwd(), 'logs', 'test_logs.db').replace('\\', '/')
-os.environ['DATABASE_URL'] = f'sqlite:///{db_path}'
+from guardrails.extensions import db
+from guardrails.models import Log
+from guardrails.runs.legacy_import import migrate_logs_from_file
 
-# Add parent dir to path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+LEGACY_LINES = (
+    '2023-10-27 10:00:00\tTest Prompt 1\tSuccess\t'
+    '{"breakdown": [{"detected": true, "detector_type": "moderated_content/crime"}]}\n'
+    "2023-10-27 10:05:00\tTest Prompt 2\tError\tSome error message\n"
+    "2023-10-27 10:06:00\tAdmin signed in from 192.0.2.1\n"
+)
 
-# Create dummy log file
-log_file = 'logs/application.log'
-os.makedirs('logs', exist_ok=True)
-with open(log_file, 'w') as f:
-    f.write('2023-10-27 10:00:00\tTest Prompt 1\tSuccess\t{"breakdown": [{"detected": true, "detector_type": "moderated_content/crime"}]}\n')
-    f.write('2023-10-27 10:05:00\tTest Prompt 2\tError\tSome error message\n')
 
-# Import app after setting env var and creating log file
-from app import app, db, Log
+@pytest.fixture
+def legacy_log(app, monkeypatch, tmp_path):
+    """An application.log of an old install that was never imported."""
+    monkeypatch.setattr("guardrails.runs.legacy_import.log_path", str(tmp_path / "application.log"))
+    monkeypatch.setattr("guardrails.runs.legacy_import.LOG_IMPORT_MARKER_PATH",
+                        str(tmp_path / ".logs_imported"))
+    path = tmp_path / "application.log"
+    path.write_text(LEGACY_LINES, encoding="utf-8")
+    return path
 
-class TestMigration(unittest.TestCase):
-    def setUp(self):
-        self.app_context = app.app_context()
-        self.app_context.push()
 
-    def tearDown(self):
-        # Close logging handlers to release file lock
-        logger = logging.getLogger()
-        for handler in logger.handlers[:]:
-            handler.close()
-            logger.removeHandler(handler)
+def import_logs(app):
+    with app.app_context():
+        migrate_logs_from_file()
+        return Log.query.order_by(Log.timestamp).all()
 
-        db.session.remove()
-        db.drop_all()
-        db.engine.dispose()
-        self.app_context.pop()
-        # Clean up files
-        if os.path.exists('logs/test_logs.db'):
-            os.remove('logs/test_logs.db')
-        # We don't remove application.log here because other tests might need it or it's fine to leave empty
-        # But for cleanliness:
-        if os.path.exists(log_file):
-            os.remove(log_file)
 
-    def test_migration(self):
-        # Check if logs are in DB
-        logs = Log.query.all()
-        self.assertEqual(len(logs), 2)
-        
-        # Verify first log
-        log1 = Log.query.filter_by(prompt='Test Prompt 1').first()
-        self.assertIsNotNone(log1)
-        self.assertIn('crime', log1.attack_vectors)
-        
-        # Verify second log
-        log2 = Log.query.filter_by(prompt='Test Prompt 2').first()
-        self.assertIsNotNone(log2)
-        self.assertEqual(log2.error, 'Some error message')
-        
-        # Verify file is truncated
-        with open(log_file, 'r') as f:
-            content = f.read()
-        self.assertEqual(content, '')
+def test_old_runs_are_imported(app, legacy_log):
+    first, second = import_logs(app)
+    assert first.prompt == "Test Prompt 1" and first.attack_vectors == ["crime"]
+    assert second.prompt == "Test Prompt 2" and second.error == "Some error message"
 
-if __name__ == '__main__':
-    unittest.main()
+
+def test_the_log_file_is_never_emptied_and_read_only_once(app, legacy_log):
+    assert len(import_logs(app)) == 2
+    assert legacy_log.read_text(encoding="utf-8") == LEGACY_LINES
+    assert len(import_logs(app)) == 2  # the next start imports nothing twice
+
+
+def test_a_failed_import_is_tried_again(app, legacy_log, monkeypatch):
+    def broken_commit():
+        raise RuntimeError("database is locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db.session, "commit", broken_commit)
+        assert import_logs(app) == []
+    assert len(import_logs(app)) == 2

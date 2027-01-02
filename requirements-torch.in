@@ -1,0 +1,3 @@
+# torch and what it needs, for an image layer of its own.
+# The versions come from requirements.txt. After a change: make lock
+torch

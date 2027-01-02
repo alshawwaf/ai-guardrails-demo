@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56" width="56" height="56" role="img" aria-labelledby="t">
+<title id="t">Compare vendors</title>
+<rect x="1" y="1" width="54" height="54" rx="12" fill="#EE0C5D" fill-opacity="0.1" stroke="#EE0C5D" stroke-opacity="0.5"/>
+<g transform="translate(14 14) scale(1.16667)" fill="none" stroke="#EE0C5D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M6.5 8v8M17.5 12v4"/></g>
+</svg>

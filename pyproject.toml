@@ -1,0 +1,112 @@
+# Two things are here: packaging for the AI Guard Demo Kit command line (the `aiguard`
+# package), and the settings of ruff, pytest and coverage for the whole repository.
+# The Flask app is not packaged; run it with app.py or Docker.
+#
+#   pip install .        ->  `aiguard` on PATH (same as `python -m aiguard`)
+#
+# The kit is stdlib-only: no runtime dependencies.
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aiguard-demo-kit"
+dynamic = ["version"]
+description = "AI Guard Demo Kit: set up and demonstrate Check Point AI Agent Security on a gateway"
+requires-python = ">=3.8"
+readme = "docs/GATEWAY_CLI.md"  # README.md is about the web app
+license = {text = "MIT"}
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Environment :: Console",
+]
+
+[project.urls]
+Source = "https://github.com/alshawwaf/ai-guardrails-demo"
+
+[project.scripts]
+aiguard = "aiguard.cli:main"
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"  # the web app
+
+[tool.ruff.per-file-target-version]
+# The kit also runs on the Python of older lab hosts.
+"aiguard/**" = "py38"
+"tests/core/**" = "py38"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "C4", "C90", "PIE", "RET", "SIM", "UP"]
+ignore = [
+    "UP031",  # "%" formatting is used everywhere, also where a text becomes a log line
+    "SIM105", "SIM108",  # try/pass and if/else are often easier to read than the short form
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+# Written before these rules. Only real errors are reported here (syntax, unknown and unused names,
+# wrong format strings).
+"aiguard/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "PIE", "RET", "SIM", "UP"]
+"gateway_mode/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "PIE", "RET", "SIM", "UP"]
+"scripts/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "C90", "PIE", "RET", "SIM", "UP"]
+"tests/core/**" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "PIE", "RET", "SIM", "UP"]
+"tests/test_gateway_web.py" = ["E1", "E2", "E3", "E4", "E5", "E7", "W", "F4", "I", "B", "C4", "PIE", "RET", "SIM", "UP"]
+# These still hold a function with more than 10 branches. Split it, then remove the line; a new
+# file does not get on this list.
+"aiguard/cli/app.py" = ["C90"]
+"aiguard/cli/checks.py" = ["C90"]
+"aiguard/cli/commands/info.py" = ["C90"]
+"aiguard/cli/commands/trust_ca.py" = ["C90"]
+"aiguard/cli/demo.py" = ["C90"]
+"aiguard/cli/failures.py" = ["C90"]
+"aiguard/cli/plans.py" = ["C90"]
+"aiguard/correlate.py" = ["C90"]
+"aiguard/engine.py" = ["C90"]
+"aiguard/envdefaults.py" = ["C90"]
+"aiguard/gateways.py" = ["C90"]
+"aiguard/lakera.py" = ["C90"]
+"aiguard/mgmt.py" = ["C90"]
+"aiguard/planning/failures.py" = ["C90"]
+"aiguard/preflight.py" = ["C90"]
+"aiguard/redact.py" = ["C90"]
+"aiguard/runlog.py" = ["C90"]
+"aiguard/templates/__init__.py" = ["C90"]
+"aiguard/tlsutil.py" = ["C90"]
+"gateway_mode/webtext.py" = ["C90"]
+"tests/core/fakes.py" = ["C90"]
+# Names the tests read from here.
+"app.py" = ["F401"]
+# Sample prompts and answers are long lines, and a fake may take a shortcut.
+"tests/**" = ["B007", "C408", "E501", "PIE807", "SIM117"]
+
+[tool.setuptools]
+packages = ["aiguard", "aiguard.cli", "aiguard.cli.commands", "aiguard.planning",
+            "aiguard.templates"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+"aiguard.templates" = ["*.json"]
+
+[tool.setuptools.dynamic]
+version = {attr = "aiguard.__version__"}
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers --strict-config"
+# Needs pytest-timeout (requirements-dev.txt): one hanging test must not hang the run.
+timeout = 300
+
+[tool.coverage.run]
+branch = true
+source = ["app", "guardrails", "secure_settings", "gateway_mode", "aiguard"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = ["if __name__ == .__main__.:"]

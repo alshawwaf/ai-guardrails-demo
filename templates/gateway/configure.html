@@ -1,0 +1,104 @@
+{% extends "gateway/_layout.html" %}
+{% from "macros/ui.html" import callout %}
+{% block gw_main %}
+<header class="page-head">
+  <div>
+    <p class="gw-eyebrow">Step {{ gw_step_no }} of {{ gw_step_total }}</p>
+    <h1>Build the demo policy</h1>
+    <p class="page-head__lead">Give the key and the project, then build the plan. Building only reads. You approve the plan on the next step.</p>
+  </div>
+</header>
+
+<div data-gw="cfg-notice"></div>
+
+<div class="gw-columns gw-columns--even" data-gw="cfg-main" hidden>
+  <form class="stack stack--loose" data-gw="cfg-form" autocomplete="off" novalidate>
+    <section class="card stack" aria-labelledby="gw-cfg-key-title">
+      <h2 id="gw-cfg-key-title">Guard API key and project</h2>
+      {% if gw_saved.key_saved %}
+      <fieldset class="field">
+        <legend class="field__label">Guard API key</legend>
+        <div class="stack stack--tight">
+          <label class="check"><input type="radio" name="gw-key-source" value="saved" checked> Use the key saved in Settings ({{ gw_saved.key_hint }})</label>
+          <label class="check"><input type="radio" name="gw-key-source" value="new"> Enter another key</label>
+        </div>
+      </fieldset>
+      {% elif gw_saved.key_exists %}
+      {% call callout("info", "The key saved in Settings is not used here") %}<p>{{ gw_saved.key_reason }}</p>{% endcall %}
+      {% endif %}
+      <div class="field" data-gw="key-input-group"{% if gw_saved.key_saved %} hidden{% endif %}>
+        <label class="field__label" for="gw-lakera-key">Guard API key</label>
+        <input id="gw-lakera-key" type="password" class="input" autocomplete="off" spellcheck="false" maxlength="512" aria-describedby="gw-key-help">
+      </div>
+      <div class="field">
+        <label class="field__label" for="gw-project-id">Project ID</label>
+        <input id="gw-project-id" class="input mono" value="{{ gw_saved.project_id }}" placeholder="project-..." maxlength="200" spellcheck="false" aria-describedby="gw-key-help">
+      </div>
+      <p class="help" id="gw-key-help">Check Point Portal &gt; AI Security &gt; AI Guardrails &gt; Settings &gt; API Access &gt; Guard API keys. A Guard key has 64 hexadecimal characters; a Platform key does not work. It is kept in memory and goes only into the threat profile. The policy of the project decides what is stopped.</p>
+      <div data-gw="key-state" aria-live="polite"></div>
+      <div data-gw="key-error"></div>
+      <div><button type="button" class="btn" id="gw-key-check">Check the key</button></div>
+    </section>
+
+    <section class="card stack" aria-labelledby="gw-cfg-policy-title">
+      <h2 id="gw-cfg-policy-title">Demo policy</h2>
+      <p data-gw="cfg-defaults" aria-live="polite"></p>
+      <label class="switch"><input id="gw-moderation" type="checkbox" role="switch"><span class="switch__track"></span>
+        <span class="switch__text">Content moderation<small>Stops hate, violence, sexual content, self-harm and profanity</small></span></label>
+      <p class="help">This is a setting on the gateway, outside the Management API. AI Guard runs a script on the gateway for it, after your approval. When it may not run scripts, the plan shows the commands to run by hand.</p>
+      <details class="gw-more" data-gw="cfg-options">
+        <summary>Change names, scope and policy package</summary>
+        <div class="stack">
+          <div class="gw-row">
+            <div class="field gw-grow">
+              <label class="field__label" for="gw-profile-name">Threat profile name</label>
+              <input id="gw-profile-name" class="input" value="AIGuard-Demo" maxlength="100" spellcheck="false">
+            </div>
+            <div class="field gw-grow">
+              <label class="field__label" for="gw-rule-name">Threat rule name</label>
+              <input id="gw-rule-name" class="input" value="AI Guard Demo" maxlength="100" spellcheck="false">
+            </div>
+          </div>
+          <div class="gw-row">
+            <div class="field gw-grow">
+              <label class="field__label" for="gw-scope">Protected scope</label>
+              <select id="gw-scope" class="select">
+                <option value="client" selected>This server only</option>
+                <option value="any">Any (everything behind the gateway)</option>
+                <option value="object">An existing network object</option>
+              </select>
+            </div>
+            <div class="field gw-grow" data-gw="scope-object-group" hidden>
+              <label class="field__label" for="gw-scope-object">Name of the object</label>
+              <input id="gw-scope-object" class="input" maxlength="128" spellcheck="false">
+            </div>
+          </div>
+          <div class="gw-row">
+            <div class="field gw-grow">
+              <label class="field__label" for="gw-package">Policy package</label>
+              <input id="gw-package" class="input" placeholder="The package of the gateway" maxlength="128" spellcheck="false">
+            </div>
+            <div class="field gw-grow">
+              <label class="field__label" for="gw-track">Track</label>
+              <select id="gw-track" class="select">
+                {% for t in gw_tracks %}<option value="{{ t }}"{% if t == 'Log' %} selected{% endif %}>{{ t }}</option>{% endfor %}
+              </select>
+            </div>
+          </div>
+          <label class="check"><input type="checkbox" id="gw-install" checked> Install the policy after it is published</label>
+        </div>
+      </details>
+    </section>
+
+    <div data-gw="plan-error"></div>
+    <div><button type="submit" class="btn btn--primary" id="gw-plan-build">Build the plan</button></div>
+  </form>
+
+  <section class="card stack" aria-labelledby="gw-cfg-plan-title">
+    <h2 id="gw-cfg-plan-title" tabindex="-1">Plan</h2>
+    <div data-gw="plan-notes" class="stack stack--tight"></div>
+    <div data-gw="plan-list" class="stack"></div>
+    <div><a class="btn" id="gw-plan-review" href="{{ url_for('gateway.install') }}">Review and approve</a></div>
+  </section>
+</div>
+{% endblock %}

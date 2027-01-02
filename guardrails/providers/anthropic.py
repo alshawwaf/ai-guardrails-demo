@@ -1,0 +1,132 @@
+"""Anthropic Claude models."""
+
+from guardrails.outbound import ApiKey
+from guardrails.providers.base import (
+    ChatResult,
+    ProviderError,
+    call_arguments,
+    checked_result,
+    post_chat,
+    read_model_list,
+    refused_reply,
+    system_text,
+    tool_call,
+    tool_names,
+)
+from guardrails.settings.store import setting_value
+
+NAME = "Anthropic Claude"
+API_URL = "https://api.anthropic.com/v1"
+VERSION_HEADER = {"anthropic-version": "2023-06-01"}
+# Newer models think before they answer, and that counts too. The answer itself stays short.
+MAX_TOKENS = 16000
+# Offered without a key, or when the live list cannot be read. The first one is
+# the default: fast enough for a live demo.
+KNOWN_MODELS = (
+    "claude-sonnet-5-6",
+    "claude-opus-5-6",
+    "claude-haiku-5-5",
+)
+
+
+def _key():
+    value = setting_value("ANTHROPIC_API_KEY")
+    if not value:
+        raise ProviderError("not_configured", "Anthropic API key not configured.")
+    return ApiKey("ANTHROPIC_API_KEY", value, "x-api-key")
+
+
+def is_configured():
+    return bool(setting_value("ANTHROPIC_API_KEY"))
+
+
+def default_model():
+    return KNOWN_MODELS[0]
+
+
+def list_models():
+    return read_model_list("anthropic", API_URL + "/models", _names, _key(), VERSION_HEADER)
+
+
+def _names(answer):
+    return [item["id"] for item in answer["data"]]
+
+
+def complete(messages, model=None, tools=None):
+    """Ask through the Messages API."""
+    key = _key()
+    body = {
+        "model": model or default_model(),
+        "max_tokens": MAX_TOKENS,
+        "messages": _turns(messages),
+    }
+    if system_text(messages):
+        body["system"] = system_text(messages)
+    body.update(_tool_fields(messages, tools))
+    exchange = post_chat(NAME, API_URL + "/messages", body, key, VERSION_HEADER)
+    return _read_answer(exchange, body["model"])
+
+
+def _turns(messages):
+    """Messages with content blocks. Tool results are user content here, and all
+    results of one step have to be in one message, so equal roles are joined."""
+    turns = []
+    for message in messages:
+        if message["role"] in ("system", "developer"):
+            continue
+        role = "assistant" if message["role"] == "assistant" else "user"
+        if not turns or turns[-1]["role"] != role:
+            turns.append({"role": role, "content": []})
+        turns[-1]["content"].extend(_blocks(message))
+    for turn in turns:
+        if len(turn["content"]) == 1 and turn["content"][0]["type"] == "text":
+            turn["content"] = turn["content"][0]["text"]
+    return turns
+
+
+def _blocks(message):
+    if message["role"] == "tool":
+        return [{"type": "tool_result", "tool_use_id": message["tool_call_id"],
+                 "content": message["content"]}]
+    blocks = [{"type": "text", "text": message["content"]}] if message["content"] else []
+    for call in message.get("tool_calls") or []:
+        blocks.append({"type": "tool_use", "id": call["id"], "name": call["function"]["name"],
+                       "input": call_arguments(call)})
+    return blocks
+
+
+def _tool_fields(messages, tools):
+    if tools:
+        return {"tools": [_definition(tool["function"]) for tool in tools]}
+    names = dict.fromkeys(tool_names(messages).values())
+    if not names:
+        return {}
+    # A conversation with tool calls has to define the tools. The caller offers none
+    # for the next step, so the model may not call one.
+    return {"tools": [_definition({"name": name}) for name in names],
+            "tool_choice": {"type": "none"}}
+
+
+def _definition(function):
+    return {
+        "name": function["name"],
+        "description": function.get("description") or "",
+        "input_schema": function.get("parameters") or {"type": "object", "properties": {}},
+    }
+
+
+def _read_answer(exchange, model):
+    answer = exchange.response
+    try:
+        blocks = answer.get("content") or []
+        text = "".join(b["text"] for b in blocks if b["type"] == "text")
+        calls = [tool_call(b["id"], b["name"], b["input"]) for b in blocks if b["type"] == "tool_use"]
+    except (KeyError, TypeError):
+        raise ProviderError(
+            "call_failed", "Error calling Anthropic Claude: the answer has an unknown format", exchange
+        ) from None
+    stop_reason = answer.get("stop_reason")
+    if stop_reason == "refusal":
+        raise refused_reply(NAME, "stop reason refusal", exchange)
+    return checked_result(
+        NAME, ChatResult(text, answer.get("model") or model, calls, stop_reason, exchange))

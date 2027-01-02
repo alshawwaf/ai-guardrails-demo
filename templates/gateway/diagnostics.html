@@ -1,0 +1,60 @@
+{% extends "gateway/_layout.html" %}
+{% block gw_main %}
+<header class="page-head">
+  <div>
+    <p class="gw-eyebrow">Step {{ gw_step_no }} of {{ gw_step_total }}</p>
+    <h1>Logs and report</h1>
+    <p class="page-head__lead">What went wrong last, and everything AI Guard did in this session. Keys and session IDs are masked.</p>
+  </div>
+  <button type="button" class="btn" id="gw-report-save">Save the report (JSON)</button>
+</header>
+
+<div class="stack stack--loose">
+  <section class="stack" aria-labelledby="gw-diag-error-title">
+    <h2 id="gw-diag-error-title">Last error</h2>
+    <div data-gw="diag-error" class="stack stack--tight"></div>
+  </section>
+
+  <div class="gw-columns gw-columns--even">
+    <section class="card stack" aria-labelledby="gw-diag-install-title">
+      <h2 id="gw-diag-install-title">Policy on the gateway</h2>
+      <div data-gw="diag-install"></div>
+    </section>
+    <section class="card stack" aria-labelledby="gw-diag-session-title">
+      <div class="card__head gw-flat">
+        <h2 id="gw-diag-session-title">This session</h2>
+        <span data-gw="session-copy"></span>
+      </div>
+      <div data-gw="diag-session"></div>
+    </section>
+  </div>
+
+  <section class="card card--flush" aria-labelledby="gw-diag-log-title">
+    <div class="card__head">
+      <div>
+        <h2 id="gw-diag-log-title">Log</h2>
+        <p class="card__lead mono gw-break" data-gw="diag-log-path"></p>
+      </div>
+      <div class="cluster">
+        <div class="field gw-filter">
+          <label class="sr-only" for="gw-log-level">Level</label>
+          <select id="gw-log-level" class="select">
+            <option value="">All levels</option>
+            <option value="ERROR">Errors</option>
+            <option value="WARN">Warnings</option>
+            <option value="HINT">Hints</option>
+          </select>
+        </div>
+        <div class="field gw-filter">
+          <label class="sr-only" for="gw-log-component">Part</label>
+          <select id="gw-log-component" class="select"><option value="">All parts</option></select>
+        </div>
+        <button type="button" class="btn" id="gw-log-refresh">Refresh</button>
+        <span data-gw="log-copy"></span>
+        <label class="check"><input type="checkbox" id="gw-log-follow" checked> Follow while something runs</label>
+      </div>
+    </div>
+    <div class="gw-log" data-gw="log-view" role="log" aria-live="off" tabindex="0" aria-labelledby="gw-diag-log-title"></div>
+  </section>
+</div>
+{% endblock %}

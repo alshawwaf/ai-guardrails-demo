@@ -1,0 +1,34 @@
+/* Swagger UI sits in the base layer, so the rules below win without !important. */
+@import url("../../vendor/swagger-ui/swagger-ui.css") layer(base);
+
+@layer pages {
+  /* The page has its own heading, and the app has one address and one sign-in */
+  .swagger-ui .info,
+  .swagger-ui .scheme-container { display: none; }
+  .swagger-ui .wrapper { max-width: none; padding: 0; }
+  .swagger-ui { background: none; }
+  #swagger-ui:empty { min-height: 20rem; }
+
+  .swagger-ui,
+  .swagger-ui * { font-family: var(--font-sans); }
+  .swagger-ui .opblock-summary-path *,
+  .swagger-ui :is(code, pre, textarea),
+  .swagger-ui :is(code, pre) * { font-family: var(--font-mono); }
+  .swagger-ui :is(select, textarea, input) { border: 1px solid var(--border-control); background-color: var(--surface-2); color: var(--text); box-shadow: none; }
+  .swagger-ui :is(textarea, .microlight, table thead th) { font-size: var(--fs-xs); }
+  .swagger-ui .parameter__name.required span,
+  .swagger-ui .parameter__name.required::after { color: var(--bad); }
+  .swagger-ui table thead tr :is(td, th) { border-color: var(--border); }
+
+  /* Quiet rows in the colours of the app. The method is a word in its own tone. */
+  .swagger-ui .opblock-tag { padding: var(--sp-3) 0 var(--sp-2); border-bottom: 0; color: var(--text); font-size: var(--fs-lg); }
+  .swagger-ui .opblock { margin: 0 0 var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-1); background: var(--surface-1); box-shadow: none; }
+  .swagger-ui .opblock .opblock-summary { border-color: var(--border); }
+  .swagger-ui .opblock .opblock-section-header { border-block: 1px solid var(--border); background: var(--surface-2); box-shadow: none; }
+  .swagger-ui .opblock .opblock-summary-method { min-width: 5.5rem; border-radius: var(--radius-1); background: var(--tone-bg); color: var(--tone); font-size: var(--fs-xs); text-shadow: none; }
+  .swagger-ui .opblock .opblock-summary-path { color: var(--text); font-size: var(--fs-sm); }
+  .swagger-ui .opblock .opblock-summary-description { color: var(--text-muted); font-size: var(--fs-sm); }
+  .swagger-ui .opblock-get { --tone: var(--info); --tone-bg: var(--info-bg); }
+  .swagger-ui .opblock-post { --tone: var(--ok); --tone-bg: var(--ok-bg); }
+  .swagger-ui .opblock-delete { --tone: var(--bad); --tone-bg: var(--bad-bg); }
+}

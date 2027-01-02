@@ -1,30 +1,44 @@
-.env
-.venv/
-venv/
-env/
-__pycache__/
-instance/
-logs/
-backups/
-*.pyc
-.DS_Store
-.pytest_cache/
-htmlcov/
-.coverage
-*.egg-info/
+# Data of this installation. The leading "/" matters: the package has folders
+# with names like these (guardrails/runs, guardrails/samples), and they belong in git.
+/instance/
+/logs/
+/backups/
+/models_cache/
+.aiguard/
 
-# IDEs and Editors
+# Settings, keys and certificates
+.env
+.env.*
+!.env.example
+/nginx/ssl/
+/certs/*.crt
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Python
+/.venv/
+/venv/
+/env/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+/htmlcov/
+
+# Built files (scripts/make_lab_installer.sh) and scratch folders
+/dist/
+/build/
+/tmp/
+
+# Editors and operating systems
 .vscode/
 .idea/
+.gemini/
 *.swp
 *.swo
-
-# OS Files
+.DS_Store
 Thumbs.db
-
-# Local Development
-.gemini/
-tmp/
-models_cache/
-data/
-instance/

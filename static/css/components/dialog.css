@@ -1,0 +1,35 @@
+/* The native <dialog>. The browser keeps the focus inside and closes it with Escape. */
+@layer components {
+  .dialog {
+    width: min(40rem, calc(100vw - 2 * var(--sp-4)));
+    max-width: none;
+    max-height: calc(100dvh - 2 * var(--sp-5));
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-3);
+    background: var(--surface-1);
+    color: var(--text);
+    box-shadow: var(--shadow-2);
+  }
+  .dialog--sm { width: min(28rem, calc(100vw - 2 * var(--sp-4))); }
+  .dialog--lg { width: min(64rem, calc(100vw - 2 * var(--sp-4))); }
+
+  /* Only when open: a closed dialog must stay display: none */
+  .dialog[open] { display: flex; flex-direction: column; animation: dialog-in var(--slow); }
+  .dialog::backdrop { background: var(--backdrop); animation: dialog-in var(--slow); }
+  @keyframes dialog-in { from { opacity: 0; } }
+
+  .dialog__head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--border); }
+  .dialog__title { font-size: var(--fs-lg); }
+  .dialog__body { flex: 1; min-height: 0; padding: var(--sp-5); overflow-y: auto; overflow-wrap: anywhere; }
+  .dialog__body:focus-visible { outline-offset: -2px; }
+  .dialog__foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-top: 1px solid var(--border); }
+
+  /* Payloads: requests, responses, model replies */
+  .code { max-height: 24rem; padding: var(--sp-4); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-1); background: var(--surface-2); font-family: var(--font-mono); font-size: var(--fs-xs); font-variant-ligatures: none; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  @media (max-width: 640px) {
+    .dialog__head, .dialog__body, .dialog__foot { padding-inline: var(--sp-4); }
+    .dialog__foot .btn { flex: 1; }
+  }
+}

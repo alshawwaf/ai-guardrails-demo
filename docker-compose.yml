@@ -1,174 +1,171 @@
-# Full production-ready environment with all services
-# Usage: docker compose -f docker-compose.production.yml up -d
+# The app as Dokploy deploys it: the service "web" answers on port 9000 inside
+# the container. No port is published here; a proxy (Traefik) in front reaches it.
+#
+#   docker compose up -d     on your own computer. Compose then also reads
+#                            docker-compose.override.yml, which opens port 9000.
+#   make prod                this file + docker-compose.prod.yml (nginx, port 80)
+#
+# Settings come from .env beside this file (see .env.example). Needs Docker
+# Compose 2.24 or later. Run one web container only: Gateway Mode keeps its
+# management sessions in the memory of one process.
+#
+# Coming from a version that kept its data in ./instance? Run
+# scripts/migrate_to_volumes.sh on the host BEFORE the first start of this file.
+
+# Dokploy rewrites this file before it starts it. Older Dokploy versions do not
+# understand YAML merge keys ("<<") and add their routing only to a list of
+# labels, so "web" spells everything out.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
 
 services:
-  # Main application
   web:
-    image: ghcr.io/alshawwaf/ai-guardrails-demo:latest
+    image: ghcr.io/alshawwaf/ai-guardrails-demo:${APP_TAG:-latest}
     pull_policy: always
-    # build disabled: prebuilt + published by .github/workflows/publish-image.yml; uncomment to build locally.
-    # build: .
-    ports:
-      - "${APP_PORT:-9000}:${APP_PORT:-9000}"
-    # Lets the default OLLAMA_API_URL (host.docker.internal) reach an Ollama
-    # running on the host, on Linux as well as Docker Desktop.
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    environment:
-      # Application
-      - APP_PORT=${APP_PORT:-9000}
-      - LOGS_DIR=${LOGS_DIR:-logs}
-      - LOG_FILENAME=${LOG_FILENAME:-application.log}
-      - HF_HOME=/app/models_cache
-
-      # API Keys (from .env)
-      - LAKERA_API_KEY
-      - LAKERA_PROJECT_ID
-      - LAKERA_API_URL=${LAKERA_API_URL:-https://api.lakera.ai/v2/guard}
-      - OPENAI_API_KEY
-      - OPENAI_API_URL=${OPENAI_API_URL:-https://api.openai.com/v1/chat/completions}
-      - AZURE_OPENAI_API_KEY
-      - AZURE_OPENAI_ENDPOINT
-      - AZURE_OPENAI_DEPLOYMENT=${AZURE_OPENAI_DEPLOYMENT:-gpt-4o-mini-2024-07-18}
-      - GEMINI_API_KEY
-      - AZURE_CONTENT_SAFETY_KEY
-      - AZURE_CONTENT_SAFETY_ENDPOINT
-
-      # Ollama (local LLM). Point OLLAMA_API_URL at your Ollama host. The
-      # recommended target model is uncensored on purpose (see .env.example).
-      - OLLAMA_API_URL=${OLLAMA_API_URL:-http://host.docker.internal:11434}
-      - OLLAMA_TIMEOUT=${OLLAMA_TIMEOUT:-300}
-      - OLLAMA_MODEL=${OLLAMA_MODEL:-richardyoung/mythos-9b-unhinged-abliterated:latest}
-
-      # Playground default LLM (used when the browser has no saved choice)
-      - DEFAULT_LLM_PROVIDER=${DEFAULT_LLM_PROVIDER:-ollama}
-      - DEFAULT_LLM_MODEL=${DEFAULT_LLM_MODEL:-richardyoung/mythos-9b-unhinged-abliterated:latest}
-
-      # CORS
-      - CORS_ORIGINS=${CORS_ORIGINS:-*}
-
-      # Rate Limiting (using Redis)
-      - RATE_LIMIT_DAILY=${RATE_LIMIT_DAILY:-1000000}
-      - RATE_LIMIT_HOURLY=${RATE_LIMIT_HOURLY:-100000}
-      - RATE_LIMIT_STORAGE=redis://redis:6379/0
-
-      # Gunicorn
-      - GUNICORN_WORKERS=${GUNICORN_WORKERS:-1}
-      - GUNICORN_TIMEOUT=${GUNICORN_TIMEOUT:-600}
-      - GUNICORN_BIND=0.0.0.0:${APP_PORT:-9000}
-
-    volumes:
-      - ./:/app
-      - ./instance:/app/instance
-      - ./logs:/app/logs
-      - ./data:/app/data
-      - ./backups:/app/backups
-      - ./models_cache:/app/models_cache
-
-    depends_on:
-      redis:
-        condition: service_healthy
-
-    networks:
-      - guardrails-network
-
-    healthcheck:
-      test: [ "CMD", "curl", "-f", "http://localhost:${APP_PORT:-9000}/health" ]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-
     restart: unless-stopped
-
-    labels:
-      - "com.aiguardrails.demo=true"
-      - "com.aiguardrails.service=web"
-
-  # Redis for distributed rate limiting
-  redis:
-    image: redis:7-alpine
-    command: redis-server --appendonly yes
-    ports:
-      - "6380:6379"
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    expose: ["9000"]
+    networks: [guardrails-network]
+    # Lets the app reach an Ollama that runs on the Docker host.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    # Everything in .env reaches the app. "environment" wins over it, and lists
+    # only what differs in a container or must not arrive empty.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_PORT: "9000"
+      # 1 is safe only because this file publishes no port: every request comes
+      # through the proxy, which writes the client address itself.
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
+      OLLAMA_API_URL: ${OLLAMA_API_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-richardyoung/mythos-9b-unhinged-abliterated:latest}
+      # A large model on a computer without a graphics card needs minutes.
+      OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT:-300}
+      OPENAI_API_URL: ${OPENAI_API_URL:-https://api.openai.com/v1/chat/completions}
+      AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-gpt-4o-mini-2024-07-18}
+      DEFAULT_LLM_PROVIDER: ${DEFAULT_LLM_PROVIDER:-ollama}
+      DEFAULT_LLM_MODEL: ${DEFAULT_LLM_MODEL:-richardyoung/mythos-9b-unhinged-abliterated:latest}
+      RATE_LIMIT_DAILY: ${RATE_LIMIT_DAILY:-1000000}
+      RATE_LIMIT_HOURLY: ${RATE_LIMIT_HOURLY:-100000}
+      RATE_LIMIT_STORAGE: ${RATE_LIMIT_STORAGE:-memory://}
+      LOG_FILENAME: ${LOG_FILENAME:-application.log}
+      # Fixed, so a value in .env cannot move the data out of the volumes.
+      INSTANCE_DIR: /app/instance
+      LOGS_DIR: /app/logs
+      HF_HOME: /app/models_cache
+      AIGUARD_HOME: /app/logs/aiguard
     volumes:
-      - redis-data:/data
-    networks:
-      - guardrails-network
+      - instance:/app/instance
+      - logs:/app/logs
+      - backups:/app/backups
+      - models:/app/models_cache
+    # Time for open requests and for Gateway Mode to discard unpublished changes
+    # and sign out (see scripts/gunicorn.conf.py).
+    stop_grace_period: 30s
+    logging: *logging
+    labels:
+      - com.aiguardrails.demo=true
+      - com.aiguardrails.service=web
+
+  # One backup a day into the backups volume, the newest 14 are kept.
+  backup:
+    image: ghcr.io/alshawwaf/ai-guardrails-demo:${APP_TAG:-latest}
+    pull_policy: always
+    restart: unless-stopped
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["python", "scripts/backup.py", "--every", "24h"]
+    networks: [guardrails-network]
+    # No env_file: the other keys and the sign-in password are not for this container.
+    environment:
+      INSTANCE_DIR: /app/instance
+      LOGS_DIR: /app/logs
+      BACKUP_DIR: /app/backups
+      AIGUARD_HOME: /app/logs/aiguard
+      # Where the database is, when .env moves it.
+      DATABASE_URL: ${DATABASE_URL:-}
+      DB_PATH: ${DB_PATH:-}
+      # A backup notes that the key is in .env. It does not need the key itself.
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:+set}
+    volumes:
+      - instance:/app/instance
+      - logs:/app/logs
+      - backups:/app/backups
     healthcheck:
-      test: [ "CMD", "redis-cli", "ping" ]
+      # Unhealthy when the newest backup is older than two days.
+      test: ["CMD", "python", "scripts/backup.py", "--check", "48h"]
+      interval: 1h
+      retries: 1
+    logging: *logging
+    labels:
+      - com.aiguardrails.demo=true
+      - com.aiguardrails.service=backup
+
+  # Off by default: one web process can count its rate limits in memory. To use
+  # Redis, set REDIS_PASSWORD and RATE_LIMIT_STORAGE in .env (see .env.example)
+  # and start with: docker compose --profile redis up -d
+  redis:
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    profiles: [redis, debug]
+    restart: unless-stopped
+    user: redis
+    networks: [guardrails-network]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    # The password goes into a file, so it does not show in the process list.
+    command:
+      - sh
+      - -ec
+      - |
+        [ -n "$$REDIS_PASSWORD" ] || { echo "Set REDIS_PASSWORD in .env first." >&2; exit 1; }
+        umask 077
+        printf 'save ""\nrequirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf
+        exec redis-server /tmp/redis.conf
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 3s
       retries: 3
-    restart: unless-stopped
-    labels:
-      - "com.aiguardrails.demo=true"
-      - "com.aiguardrails.service=redis"
 
-  # Redis Commander - Web UI for Redis
+  # A web page to look into Redis: docker compose --profile debug up -d, then
+  # http://localhost:8082 on the Docker host. It has no sign-in of its own, so it
+  # stays on this host's loopback address.
   redis-commander:
-    image: rediscommander/redis-commander:latest
+    image: ghcr.io/joeferner/redis-commander:1.0.2@sha256:eccef9bc82cebd2551f576fd0bf4c26bd8c6639f167ff7c8acf606f946ac2958
+    profiles: [debug]
+    restart: unless-stopped
+    networks: [guardrails-network]
     environment:
-      - REDIS_HOSTS=local:redis:6379
-    ports:
-      - "8082:8081"
-    networks:
-      - guardrails-network
-    depends_on:
-      - redis
-    restart: unless-stopped
-    labels:
-      - "com.aiguardrails.demo=true"
-      - "com.aiguardrails.service=redis-ui"
+      REDIS_HOSTS: local:redis:6379:0:${REDIS_PASSWORD:-}
+    ports: ["127.0.0.1:8082:8081"]
+    depends_on: [redis]
 
-  # Nginx reverse proxy (optional - for production)
-  nginx:
-    image: nginx:alpine
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/ssl:/etc/nginx/ssl:ro
-    depends_on:
-      - web
-    networks:
-      - guardrails-network
-    restart: unless-stopped
-    labels:
-      - "com.aiguardrails.demo=true"
-      - "com.aiguardrails.service=nginx"
-    profiles:
-      - production
-
-  # Automated backup service
-  backup:
-    image: ghcr.io/alshawwaf/ai-guardrails-demo:latest
-    pull_policy: always
-    # build disabled: prebuilt + published by .github/workflows/publish-image.yml; uncomment to build locally.
-    # build: .
-    command: >
-      sh -c "while true; do
-        python scripts/backup_db.py;
-        sleep 86400;
-      done"
-    volumes:
-      - ./instance:/app/instance
-      - ./backups:/app/backups
-    networks:
-      - guardrails-network
-    restart: unless-stopped
-    labels:
-      - "com.aiguardrails.demo=true"
-      - "com.aiguardrails.service=backup"
-    profiles:
-      - production
-
+# Do not change this entry either, not even "driver", which is the default. Compose
+# removes a network whose definition changed, after it stopped the app. That fails
+# while a container it does not manage, such as an old Redis, still uses the network.
 networks:
   guardrails-network:
     driver: bridge
     name: guardrails-network
 
+# Fixed names, so the data is easy to find and to fill in advance. Do not change
+# these entries on a running system: Compose may offer to recreate a volume whose
+# definition changed, and that deletes the data. VOLUME_PREFIX is for a second,
+# separate installation on the same host.
 volumes:
-  redis-data:
-    name: ai-guardrails-demo-redis-data
+  instance:
+    name: ${VOLUME_PREFIX:-ai-guardrails-demo}-instance
+  logs:
+    name: ${VOLUME_PREFIX:-ai-guardrails-demo}-logs
+  backups:
+    name: ${VOLUME_PREFIX:-ai-guardrails-demo}-backups
+  models:
+    name: ${VOLUME_PREFIX:-ai-guardrails-demo}-models

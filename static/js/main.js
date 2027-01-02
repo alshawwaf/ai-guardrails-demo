@@ -1,62 +1,41 @@
-// ============================================
-// Main Entry Point
-// ============================================
+// Starts every page: the header, then the module named by <body data-page="…">.
+// A page module exports init(). A page without a module (sign-in) has an empty data-page.
 
-import { getAttackColor } from './shared/utils.js';
-import { displayResults } from './shared/traffic-flow.js';
+import { el } from "./core/dom.js";
+import { watchTheme } from "./core/theme.js";
+import { initHeader } from "./components/header.js";
+import { callout } from "./components/status.js";
 
-// Expose utilities globally for backward compatibility
-window.getAttackColor = getAttackColor;
-window.displayResults = displayResults;
+const PAGES = {
+  playground: () => import("./pages/playground.js"),
+  dashboard: () => import("./pages/dashboard.js"),
+  logs: () => import("./pages/logs.js"),
+  benchmarking: () => import("./pages/benchmarking.js"),
+  gateway: () => import("./pages/gateway.js"),
+  settings: () => import("./pages/settings.js"),
+  run: () => import("./pages/run.js"),
+  apidocs: () => import("./pages/apidocs.js"),
+};
 
-document.addEventListener("DOMContentLoaded", () => {
-  // Mobile Menu Toggle
-  const mobileMenuToggle = document.getElementById("mobile-menu-toggle");
-  const mainNav = document.getElementById("main-nav");
+function showStartError() {
+  document.getElementById("main")?.prepend(callout("bad", "This page did not start",
+    el("p", {}, "A part of the page could not be loaded. Reload it. If that does not help, check that the app is running."),
+    el("div", {}, el("button", { class: "btn btn--sm", type: "button", onclick: () => window.location.reload() }, "Reload the page"))));
+}
 
-  if (mobileMenuToggle && mainNav) {
-    mobileMenuToggle.addEventListener("click", () => {
-      mobileMenuToggle.classList.toggle("active");
-      mainNav.classList.toggle("active");
-    });
-
-    // Close menu when clicking a nav link
-    const navLinks = mainNav.querySelectorAll("a");
-    navLinks.forEach((link) => {
-      link.addEventListener("click", () => {
-        mobileMenuToggle.classList.remove("active");
-        mainNav.classList.remove("active");
-      });
-    });
+async function start() {
+  watchTheme();
+  initHeader();
+  const page = document.body.dataset.page;
+  if (!page) return;
+  try {
+    if (!Object.hasOwn(PAGES, page)) throw new Error(`No page module named "${page}"`);
+    const { init } = await PAGES[page]();
+    await init();
+  } catch (error) {
+    console.error(error);
+    showStartError();
   }
+}
 
-  // Page routing - load appropriate module based on page
-  if (document.getElementById("prompt")) {
-    console.log("Initializing Playground...");
-    import('./pages/playground.js').then(module => {
-      module.initPlayground();
-    });
-  } else if (document.getElementById("total-scans")) {
-    console.log("Initializing Dashboard...");
-    import('./pages/dashboard.js').then(module => {
-      module.initDashboard();
-    });
-  } else if (document.getElementById("logs-table")) {
-    console.log("Initializing Logs...");
-    import('./pages/logs.js').then(module => {
-      module.initLogs();
-    });
-  } else if (document.querySelector(".benchmark-page")) {
-    console.log("Initializing Benchmarking...");
-    import('./pages/benchmarking.js?v=3').then(module => {
-      module.initBenchmarking();
-    });
-  } else if (document.querySelector(".settings-form")) {
-    console.log("Initializing Settings...");
-    import('./pages/settings.js').then(module => {
-      module.initSettings();
-    });
-  } else {
-    console.log("No specific page detected.");
-  }
-});
+start();

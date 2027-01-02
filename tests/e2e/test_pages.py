@@ -1,0 +1,188 @@
+"""Every page of the real app in a browser: it starts, stays on this host and fits the screen."""
+
+from __future__ import annotations
+
+import pytest
+
+# The pages of the header.
+PAGES = {
+    "playground": "/",
+    "gateway": "/gateway/",
+    "benchmarking": "/benchmarking",
+    "dashboard": "/dashboard",
+    "logs": "/logs",
+    "settings": "/settings",
+    "apidocs": "/apidocs/",
+}
+OTHER_PAGES = {
+    "login": "/login",
+    "error": "/no-such-page",
+    "run": "/runs/no-such-run",  # test_run_page.py opens a real run
+    **{"gateway-" + step: "/gateway/" + step for step in ("preflight", "configure", "install", "demo", "diagnostics")},
+}
+
+
+def open_named(open_page, name):
+    page = open_page({**PAGES, **OTHER_PAGES}[name], signed_in=name != "login")
+    if name in ("error", "run"):
+        page.watch.expected = ["404"]  # the browser logs the status itself
+    return page
+
+
+def fits(page):
+    return page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+@pytest.mark.parametrize("name", PAGES)
+def test_page_starts(open_page, name):
+    page = open_page(PAGES[name], real_files=name == "settings")  # one page is enough, and it has the fewest
+    assert page.get_attribute("body", "data-page") == name
+    assert page.locator("text=This page did not start").count() == 0
+    assert page.locator(".site-header [aria-current=page]").count() == 1
+    for width in (1366, 390):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert fits(page), width
+
+
+def test_the_page_of_a_run_belongs_to_logs(open_page):
+    assert open_named(open_page, "run").inner_text(".site-nav [aria-current=page]") == "Logs"
+
+
+@pytest.mark.parametrize("name", [*PAGES, *OTHER_PAGES])
+def test_presentation_mode_fits(open_page, name):
+    page = open_named(open_page, name)
+    page.click("#present-toggle")
+    for width in (1366, 800):
+        page.set_viewport_size({"width": width, "height": 768})
+        assert fits(page), width
+
+
+@pytest.mark.parametrize("name", [*PAGES, *OTHER_PAGES])
+def test_every_page_has_one_heading(open_page, name):
+    page = open_named(open_page, name)
+    if name == "apidocs":
+        page.click(".opblock-post .opblock-summary-control")
+        page.wait_for_selector(".opblock-body")
+    assert page.locator("main h1:visible").count() == 1
+
+
+def test_a_page_that_cannot_load_says_so(open_page):
+    page = open_page("/settings")
+    page.watch.expected = ["logs.js", "ERR_FAILED"]
+    page.route("**/js/pages/logs.js", lambda route: route.abort())
+    page.goto(page.url.replace("/settings", "/logs"))
+    page.wait_for_selector("text=This page did not start")
+
+
+# ---- header -------------------------------------------------------------------
+
+
+def test_header_menu_with_the_keyboard(open_page):
+    page = open_page("/settings")
+    button = page.get_by_role("button", name="Setup")
+    button.focus()
+    page.keyboard.press("Enter")
+    assert button.get_attribute("aria-expanded") == "true"
+    page.keyboard.press("Escape")
+    assert button.get_attribute("aria-expanded") == "false"
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    assert page.evaluate("document.activeElement.textContent") == "API docs"
+    with page.expect_navigation():
+        page.keyboard.press("Enter")
+    assert page.url.endswith("/apidocs/")
+
+
+def test_every_page_is_in_the_menu_on_a_phone(open_page):
+    page = open_page("/settings", viewport={"width": 390, "height": 844}, has_touch=True)
+    page.tap("#site-nav-toggle")
+    for name in ("Playground", "Gateway Mode", "Benchmark", "Dashboard", "Logs", "Settings", "API docs"):
+        assert page.locator("#site-nav").get_by_role("link", name=name, exact=True).is_visible(), name
+    page.locator("#site-nav").get_by_role("link", name="API docs").tap()
+    page.wait_for_url("**/apidocs/")
+
+
+@pytest.mark.parametrize("path, signed_in", [("/login", False), ("/settings", True), ("/apidocs/", True)])
+def test_theme_switch_is_kept(open_page, path, signed_in):
+    page = open_page(path, signed_in=signed_in, color_scheme="dark")
+    background = "getComputedStyle(document.body).backgroundColor"
+    dark = page.evaluate(background)
+    page.get_by_role("button", name="Change to light theme").click()
+    light = page.evaluate(background)
+    assert light != dark
+    page.reload()
+    assert page.evaluate(background) == light
+
+
+# ---- sign-in ---------------------------------------------------------------------
+
+
+def test_sign_in_and_out(open_page, app):
+    page = open_page("/settings", signed_in=False)
+    assert page.url.endswith("/login?next=/settings")
+    page.watch.expected = ["401"]  # the refused sign-in below
+    page.keyboard.type(app.email)  # the field has the focus
+    page.keyboard.press("Tab")
+    page.keyboard.type("wrong")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("[role=alert]")
+    assert page.input_value("#email") == app.email
+    page.wait_for_selector("#password:focus")  # the browser sets it after loading
+    page.keyboard.type(app.password)
+    page.keyboard.press("Enter")
+    page.wait_for_url("**/settings")
+    page.wait_for_load_state("networkidle")  # a request that is still on its way would get a 401
+    page.get_by_role("button", name="Sign out").click()
+    page.wait_for_url("**/login")
+    page.goto(app.url + "/settings")
+    assert page.url.endswith("/login?next=/settings")
+
+
+# ---- settings --------------------------------------------------------------------
+
+
+def test_a_refused_save_shows_why(open_page):
+    """Opening the pane again must not scroll the message away."""
+    page = open_page("/settings#azure-cs", viewport={"width": 1366, "height": 640})
+    page.watch.expected = ["400"]
+    page.fill("#azure_cs_endpoint", "http://cs.example.invalid")
+    page.click("text=Save changes")
+    page.wait_for_selector("text=Nothing was saved.")
+    page.wait_for_selector("#pane-azure-cs", state="visible")
+    assert page.evaluate("scrollY") == 0
+    assert page.inner_text("#settings-changes") == "These changes are not saved yet."
+
+
+def test_settings_name_the_services_with_changes(open_page):
+    page = open_page("/settings")
+    page.click("#tab-openai")
+    page.fill("#openai_api_key", "not-a-real-key")
+    page.click("#tab-ollama")
+    page.fill("#ollama_timeout", "33")
+    assert page.inner_text("#settings-changes") == "Not saved yet: OpenAI, Ollama."
+    page.fill("#ollama_timeout", page.evaluate("document.querySelector('#ollama_timeout').defaultValue"))
+    assert page.inner_text("#settings-changes") == "Not saved yet: OpenAI."
+
+
+def test_settings_save_and_delete_a_key(open_page):
+    page = open_page("/settings#anthropic")
+    page.fill("#anthropic_api_key", "not-a-real-key-ab12")
+    page.click("text=Save changes")
+    page.wait_for_selector("text=Settings saved successfully")
+    page.wait_for_selector("#pane-anthropic", state="visible")
+    assert "****ab12" in page.get_attribute("#anthropic_api_key", "placeholder")
+    assert "not-a-real-key" not in page.content()
+
+    page.click("text=Delete the saved key")
+    assert page.is_disabled("#anthropic_api_key")
+    page.click("text=Save changes")
+    page.wait_for_selector("text=Delete the saved key", state="detached")
+
+
+def test_a_wrong_field_opens_its_settings_pane(open_page):
+    page = open_page("/settings#ollama")
+    page.fill("#ollama_timeout", "0")
+    page.click("#tab-openai")
+    page.click("text=Save changes")
+    page.wait_for_selector("#pane-ollama", state="visible")
+    assert page.evaluate("location.hash") == "#ollama"
