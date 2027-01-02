@@ -14,6 +14,7 @@ import socket
 import ssl
 import stat
 import sys
+import threading
 import time
 
 import pytest
@@ -22,6 +23,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+import fakes  # noqa: E402
 from fakes import (  # noqa: E402
     DEFAULT_CA_CN,
     DEFAULT_CA_ORG,
@@ -676,6 +678,60 @@ def test_a_closed_client_connection_keeps_no_local_port(mgmt):
     with socket.create_connection(("127.0.0.1", srv.port), timeout=5) as sock:
         linger = sock.getsockopt(socket.SOL_SOCKET, socket.SO_LINGER, 4 if os.name == "nt" else 8)
     assert linger[0] == 1 and not any(linger[2 if os.name == "nt" else 4:])
+
+
+class _NoTls(object):
+    """Stands in for the TLS context of a fake server. Over TLS some Python versions hide a reset
+    from the server; over plain TCP every version reports it."""
+
+    @staticmethod
+    def wrap_socket(sock, server_side):
+        return sock
+
+
+def _errors_after_a_reset(srv, requests):
+    """The errors the server records for a client that sends ``requests`` requests, reads the
+    replies and resets the connection. Returns after the server has handled the connection."""
+    srv._httpd.ssl_ctx = _NoTls()
+
+    def client(port):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.connect()
+        for _ in range(requests):
+            conn.request("POST", "/web_api/show-session", body="{}")
+            conn.getresponse().read()
+        conn.close()  # a reset, see _release_local_ports in tests/conftest.py
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        thread = threading.Thread(target=client, args=(listener.getsockname()[1],), daemon=True)
+        thread.start()
+        connection, address = listener.accept()
+        if not requests:
+            thread.join(5)  # the reset is there before the server reads
+        srv._httpd.process_request_thread(connection, address)
+        thread.join(5)
+    return srv.errors
+
+
+@pytest.mark.parametrize("requests", [0, 1, 2])
+def test_a_reset_between_requests_is_a_normal_end(pki, requests):
+    with FakeMgmtServer(pki) as srv:
+        assert _errors_after_a_reset(srv, requests) == []
+        assert len(srv.calls) == requests
+
+
+def test_a_reset_during_a_request_is_recorded(pki, monkeypatch):
+    def parse_request(self):
+        raise ConnectionResetError("in the middle of a request")
+
+    monkeypatch.setattr(fakes._Handler, "parse_request", parse_request)
+    with FakeMgmtServer(pki) as srv:
+        srv._httpd.ssl_ctx = _NoTls()
+        client, connection = socket.socketpair()
+        with client:
+            client.sendall(b"POST /web_api/show-session HTTP/1.1\r\n\r\n")
+            srv._httpd.process_request_thread(connection, ("127.0.0.1", 0))
+        assert len(srv.errors) == 1 and "in the middle of a request" in srv.errors[0]
 
 
 def test_changes_belong_to_their_session_until_the_publish_ends(mgmt, pki):

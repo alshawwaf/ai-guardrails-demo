@@ -412,6 +412,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     do_GET = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_POST
 
+    def handle_one_request(self) -> None:
+        """A client that resets the connection between two requests has simply finished: the tests
+        close theirs that way (_release_local_ports in tests/conftest.py). Over TLS, Python 3.8 and
+        newer versions such as 3.15 report the reset, while 3.10 to 3.12 report a normal end."""
+        self.raw_requestline = b""  # still empty when the reset comes before a request
+        try:
+            super().handle_one_request()
+        except (ConnectionResetError, ConnectionAbortedError):
+            if self.raw_requestline:
+                raise
+            self.close_connection = True
+
     def _read_body(self) -> bytes:
         if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
             chunks = []
