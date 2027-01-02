@@ -10,7 +10,10 @@
 # version is deployed, there is nothing left to copy.
 #
 # The running container is only read. Everything is copied out of it, not out of
-# the folder on the host: a deploy may already have replaced that folder. The
+# the folder on the host: a deploy may already have replaced that folder. One
+# exception: if the old database has writes waiting in a "-wal" file and no
+# program has it open, SQLite moves them into the database file when the copy
+# is done. No row is lost, and the old app never switched that file on. The
 # script needs Docker and nothing else, and it can be used as a single file.
 #
 # Options:

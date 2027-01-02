@@ -99,8 +99,11 @@ def _reveal(page, app):
 
 
 def _run_all(page, app):
-    page.locator("#batch .batch__actions button:visible").first.click()
-    page.wait_for_selector("text=Run again", timeout=60000)
+    # An earlier run in the same app leaves "Run again" on the page, so wait for this run: the page
+    # asks for the progress only after it has drawn the new one.
+    with page.expect_response("**/api/scenarios/runs/*"):
+        page.locator("#batch .batch__actions button:visible").first.click()
+    page.wait_for_selector(".batch__last:visible", timeout=60000)
 
 
 def _agent(page, app, *choices):
