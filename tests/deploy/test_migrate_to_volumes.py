@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -13,22 +14,48 @@ import pytest
 
 SCRIPT = "scripts/migrate_to_volumes.sh"
 PREFIX = "ai-guardrails-demo"
+# The old app, as far as its database goes: it writes, then keeps the file open.
+OLD_DATABASE = """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("PRAGMA journal_mode=WAL")
+db.execute("CREATE TABLE logs (id INTEGER PRIMARY KEY, prompt TEXT)")
+db.execute("CREATE TABLE settings (key TEXT, value TEXT)")
+db.executemany("INSERT INTO logs (prompt) VALUES (?)", [("prompt %d" % n,) for n in range(25)])
+db.execute("INSERT INTO settings VALUES ('DEMO_API_KEY', 'not-a-real-key')")
+db.commit()
+print("ready", flush=True)
+if sys.stdin.read() == "crash":
+    os._exit(1)
+db.close()
+"""
 
 
 @pytest.fixture
-def old_app(shell, tmp_path):
-    """The /app folder of an old container, with a write still waiting in the database's log."""
+def old_process(tmp_path):
+    """The running old app, with a write still waiting in the database's log.
+
+    It must be a process of its own, as in real life. On Linux, a process that opens and closes a
+    file loses all its locks on it. If the test held the database and also read its bytes, the
+    script would find no lock, take itself for the last user and fold the log into the database.
+    """
+    instance = tmp_path / "fake" / "app" / "instance"
+    instance.mkdir(parents=True)
+    with subprocess.Popen([sys.executable, "-c", OLD_DATABASE, str(instance / "demo_logs.db")],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+        assert process.stdout.readline().strip() == "ready"
+        yield process
+        if process.poll() is None:
+            process.communicate()
+
+
+@pytest.fixture
+def old_app(shell, tmp_path, old_process):
+    """The /app folder of an old container that is running."""
     fake = tmp_path / "fake"
     app = fake / "app"
-    for folder in ("instance", "logs/aiguard", "backups", "models_cache/hub", "data"):
+    for folder in ("logs/aiguard", "backups", "models_cache/hub", "data"):
         (app / folder).mkdir(parents=True)
-    db = sqlite3.connect(str(app / "instance" / "demo_logs.db"))
-    db.execute("PRAGMA journal_mode=WAL")
-    db.execute("CREATE TABLE logs (id INTEGER PRIMARY KEY, prompt TEXT)")
-    db.execute("CREATE TABLE settings (key TEXT, value TEXT)")
-    db.executemany("INSERT INTO logs (prompt) VALUES (?)", [("prompt %d" % n,) for n in range(25)])
-    db.execute("INSERT INTO settings VALUES ('DEMO_API_KEY', 'not-a-real-key')")
-    db.commit()
     (app / "instance" / ".settings_key").write_text("fake settings key\n")
     (app / "instance" / ".flask_secret").write_text("fake session key\n")
     (app / "logs" / "aiguard" / "state.json").write_text("{}")
@@ -37,8 +64,7 @@ def old_app(shell, tmp_path):
     (fake / "volumes").mkdir()
     shell.program("docker", 'exec "$PYTHON" "$FAKE_DOCKER" "$@"\n')
     shell.env.update(FAKE=str(fake), FAKE_DOCKER=str(Path(__file__).with_name("fake_docker.py")))
-    yield app
-    db.close()
+    return app
 
 
 def volume(app, name):
@@ -58,6 +84,7 @@ def contents(folder):
 
 def test_everything_arrives_and_the_old_data_stays(shell, old_app):
     before = contents(old_app)
+    assert before["instance/demo_logs.db-wal"]
     result = shell.run("bash", SCRIPT)
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -74,6 +101,17 @@ def test_everything_arrives_and_the_old_data_stays(shell, old_app):
     assert "25 logs, 1 settings" in result.stdout
     assert "triggers.json was changed" in result.stdout
     assert contents(old_app) == before
+
+
+def test_rows_that_a_crashed_app_left_in_the_log_arrive_too(shell, old_app, old_process):
+    """Nobody has the database open then, so SQLite may fold the log into it. No row may be lost."""
+    old_process.communicate("crash")
+    assert contents(old_app)["instance/demo_logs.db-wal"]
+    result = shell.run("bash", SCRIPT)
+    assert result.returncode == 0, result.stdout + result.stderr
+    for database in (volume(old_app, "instance") / "demo_logs.db", old_app / "instance" / "demo_logs.db"):
+        assert rows(database, "logs") == 25
+        assert rows(database, "settings") == 1
 
 
 def test_everything_is_handed_to_the_user_of_the_image(shell, old_app):
